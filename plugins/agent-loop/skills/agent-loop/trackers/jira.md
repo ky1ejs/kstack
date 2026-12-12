@@ -16,6 +16,10 @@ Checked against Atlassian's docs and its MCP server's tool list on 2026-12-10, b
 | comments | yes, in Atlassian Document Format, with the author's account type (`atlassian` or `app`) |
 | assignees | users with access to the project. Agents can be assigned in an open beta **(unverified)**. |
 
+## Text format
+
+Every body the loop writes is Markdown, as `LOOP.md` says under Tracker conventions: epic and task descriptions, comments and decisions. Through the MCP tool, send it as written; the tool takes Markdown **(unverified)**. REST API v3 takes only Atlassian Document Format (ADF) for these fields, so over REST convert the Markdown: each paragraph to a paragraph node, each list to a `bulletList` or `orderedList` node whose `listItem` nodes each hold a paragraph node (Jira rejects text placed straight in a `listItem`), `**bold**` to a `strong` mark, inline code to a `code` mark, and a link to a `link` mark. After the first MCP write of each kind (description, comment), read it back as ADF over REST v3 (`GET /rest/api/3/issue/<key>`, or `/comment/<id>`). If a text node still holds a literal `**`, `- ` or `[text](url)`, the tool didn't take Markdown: replace that body in place over REST (`PUT` on the issue's description, or on `/rest/api/3/issue/<key>/comment/<id>`, so there is still one comment), and send every later body of that kind over REST too.
+
 ## Connecting
 
 Atlassian's Rovo MCP server (`https://mcp.atlassian.com/v2/mcp`) has the tools the loop needs: `createJiraIssue`, `editJiraIssue`, `getJiraIssue`, `searchJiraIssuesUsingJql`, `listJiraIssueTransitions`, `transitionJiraIssue`, `createJiraIssueLink`, `listJiraIssueLinkTypes`, `addOrEditJiraIssueComment`, `listJiraIssueComments`, `getJiraEntityProperty`, `editJiraEntityProperty` and `lookupJiraAccountId`. Names can change between versions: read its tool list first. It has no tool to delete a link, so unlink through REST (`DELETE /rest/api/3/issueLink/<link-id>`). Signed in with an API token instead of OAuth, the server may expose fewer tools **(unverified)**.
@@ -30,7 +34,7 @@ Issues of type Task (or the project's usual type) with `parent` set to the epic'
 
 ## Comments
 
-Every comment `LOOP.md` asks for goes on the task. The REST API takes the body in Atlassian Document Format, so a comment with a list, such as the round comment, sends its first line as a paragraph node and each item as a list item node; the MCP tool takes Markdown or plain text **(unverified)**. Author comments start with the owner ID in brackets, the parent's with `[loop]`.
+Every comment `LOOP.md` asks for goes on the task. Comments are Markdown, sent or converted as Text format says. Author comments start with the owner ID in brackets, the parent's with `[loop]`.
 
 ## Decisions
 
@@ -41,7 +45,7 @@ A decision is an issue in the same project:
 - **Not a child** of the epic, so it doesn't count as goal work.
 - **Blocks:** a Blocks link from the decision to each blocked task (below). A decision that blocks only a **Done when** check blocks the epic.
 - **Answer field:** "Reply in a comment, then move this issue to Done."
-- **Description:** the REST API takes Atlassian Document Format, so build each field as its own paragraph node, put its label in a text node with a `strong` mark rather than `**`, and build each list as a list node; through the MCP tool, write the Markdown from `DECISIONS.md` **(unverified)**. Read the description back once and check that the fields show as separate paragraphs with bold labels and no literal `**`.
+- **Description:** the Markdown from `DECISIONS.md`, sent or converted as Text format says.
 
 **Reading the answer.** Answered means a status in the Done category with an ordinary resolution (Done, not Won't Do). The answer is the newest comment that doesn't start with `[loop]` (or the human's words in an `[loop] Answered by the human in this session` comment, if that came later). Won't Do, Duplicate or a Done status with no such comment is closed with no answer: transition it back to To Do, as `DECISIONS.md` says.
 

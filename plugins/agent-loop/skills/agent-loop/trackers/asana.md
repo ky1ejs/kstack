@@ -18,6 +18,10 @@ Checked against Asana's API reference and MCP docs on 2026-12-10, but not run ag
 
 Search (`search_tasks`, or the REST search endpoint) needs a paid plan and can lag 10 to 60 seconds behind a write. After a write, read the task itself, never a search, to check it.
 
+## Text format
+
+Every body the loop writes is Markdown, as `LOOP.md` says under Tracker conventions: the project description, status update text, task `notes`, comment `text` and decisions. Asana shows these fields as plain text **(unverified)**, so the Markdown appears as written, `**` included; its blank lines and `- ` list items keep it readable. Don't use the `html_` fields.
+
 ## Connecting
 
 Asana's MCP server is `https://mcp.asana.com/v2/mcp`. Its tools include `get_task`, `get_tasks`, `create_tasks`, `update_tasks`, `add_comment`, `get_task_stories`, `search_tasks` and `create_project_status_update` **(names unverified)**: read its tool list first. The REST API (`https://app.asana.com/api/1.0`) is the fallback, and the endpoints named below are its own.
@@ -46,7 +50,7 @@ A decision is a task in the project's Decisions section:
 - **Assignee:** the decider.
 - **Blocks:** each blocked task gets the decision as a dependency (below).
 - **Answer field:** "Reply in a comment, then mark this task complete."
-- **Description:** the task's `notes` field is plain text, so write the fields from `DECISIONS.md` as plain text: blank lines between fields, labels without `**`, and list items starting `- `. The `html_notes` field takes a small set of HTML tags if you want headings and lists rendered **(unverified)**.
+- **Description:** the Markdown from `DECISIONS.md` in the task's `notes` field, as written (see Text format).
 
 **Reading the answer.** Answered means complete. The answer is the newest comment that doesn't start with `[loop]` (or the human's words in an `[loop] Answered by the human in this session` comment, if that came later). Complete with no such comment is closed with no answer: mark it incomplete, as `DECISIONS.md` says.
 
