@@ -46,6 +46,7 @@ A decision is a task in the project's Decisions section:
 - **Assignee:** the decider.
 - **Blocks:** each blocked task gets the decision as a dependency (below).
 - **Answer field:** "Reply in a comment, then mark this task complete."
+- **Description:** the task's `notes` field is plain text, so write the fields from `DECISIONS.md` as plain text: blank lines between fields, labels without `**`, and list items starting `- `. The `html_notes` field takes a small set of HTML tags if you want headings and lists rendered **(unverified)**.
 
 **Reading the answer.** Answered means complete. The answer is the newest comment that doesn't start with `[loop]` (or the human's words in an `[loop] Answered by the human in this session` comment, if that came later). Complete with no such comment is closed with no answer: mark it incomplete, as `DECISIONS.md` says.
 

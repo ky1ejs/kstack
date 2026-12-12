@@ -13,19 +13,31 @@ The loop never answers a decision. Only the decider does, even when the loop sig
 The item's title is the decision in a few words, such as "Keychain behaviour with ad hoc signing". Its description holds these fields, in this order:
 
 ```
-Question: <one decision, phrased so a letter or a word answers it>
-Kind: choose | approve | do | check
-Blocks: <task IDs>, or <a Done when check>, or nothing: <what it affects instead>
-Background: <why it came up and what is known, with a link to the evidence: a review thread, a CI run, a PR, a doc>
-What to do: <only for do and check: the steps, exact enough to follow without the run>
-Options:
-- A: <the choice>. Sets off: <what the loop does next, what it costs, what it rules out>.
-- B: <the choice>. Sets off: <...>.
-Recommend: <a letter>, because <the reason>. Or: none, because <why only the human can judge>.
-Meanwhile: <what the loop carries on with, and what waits for the answer>
-Decides: <who answers: the decider named in GOAL.md>
-Answer: <how to answer in this tracker, from the tracker guide>
+**Question:** <one decision, phrased so a letter or a word answers it>
+
+**Kind:** choose | approve | do | check
+
+**Blocks:** <task IDs>, or <a Done when check>, or nothing: <what it affects instead>
+
+**Background:** <why it came up and what is known, with a link to the evidence: a review thread, a CI run, a PR, a doc>
+
+**What to do:** <only for do and check: the steps, exact enough to follow without the run>
+
+**Options:**
+
+- **A:** <the choice>. Sets off: <what the loop does next, what it costs, what it rules out>.
+- **B:** <the choice>. Sets off: <...>.
+
+**Recommend:** <a letter>, because <the reason>. Or: none, because <why only the human can judge>.
+
+**Meanwhile:** <what the loop carries on with, and what waits for the answer>
+
+**Decides:** <who answers: the decider named in GOAL.md>
+
+**Answer:** <how to answer in this tracker, from the tracker guide>
 ```
+
+Where the tracker's field takes Markdown, write it so it reads the same rendered or raw. Each field is its own paragraph, with a blank line between fields, because many renderers join lines that only a single newline separates. A list inside a field, such as the open findings in Background, starts after a blank line and ends with one, because a line written straight after a list item joins that item. Leave out a field that doesn't apply, such as What to do for a choose decision. Where the field takes plain text, keep the blank lines and drop the `**` around labels; the tracker's file says which kind its fields take.
 
 ### The four kinds
 
