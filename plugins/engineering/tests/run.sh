@@ -355,6 +355,17 @@ expect "labels unreadable" 3 "$G" --repo o/r
 good_repo
 expect "no labeler config isn't checked" 0 "$G" --repo o/r
 if grep -q "labeler" "$WORK/out"; then FAILS=$((FAILS + 1)); echo "FAIL: labels checked with no labeler config"; cat "$WORK/out"; else PASS=$((PASS + 1)); fi
+good_repo
+touch "$FIX/repos_o_r_contents_.github_labeler.yml_ref_main.403"
+expect "labeler config unreadable" 3 "$G" --repo o/r
+expect_out "unreadable labeler config named" "unknown: every label in .github/labeler.yml exists (couldn't read it)"
+for form in '{backend: [{changed-files: [{any-glob-to-any-file: backend/**}]}]}\n' 'backend: &files\n  - changed-files:\n      - any-glob-to-any-file: backend/**\n'; do
+  good_repo
+  fix_file .github/labeler.yml "$form"
+  fix 'repos/o/r/labels?&per_page=100&page=1' '[]'
+  expect "label names it can't read: $form" 3 "$G" --repo o/r
+  expect_out "unreadable names said" "couldn't read its label names"
+done
 
 good_repo
 fix 'repos/o/r/rulesets?targets=tag&per_page=100&page=1' '[]'

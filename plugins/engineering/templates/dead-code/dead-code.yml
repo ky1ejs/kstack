@@ -79,6 +79,9 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Check for dead code
+        # Without pipefail, which the default shell lacks, a deadcode that fails
+        # (no main package, a load error, not in go.mod) would pass through tee.
         run: |
+          set -o pipefail
           go tool deadcode -test ./... | tee "$RUNNER_TEMP/deadcode.txt"
           test ! -s "$RUNNER_TEMP/deadcode.txt"

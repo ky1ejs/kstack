@@ -431,14 +431,22 @@ else
 fi
 
 # Area labels: every label .github/labeler.yml names must exist, since the
-# labeler's token can't create one and a missing label only warns. A repo with
-# no labeler config isn't checked: it may have one platform and one service.
-if LAB=$(file_text .github/labeler.yml) || LAB=$(file_text .github/labeler.yaml); then
+# labeler's token can't create one, and one missing label leaves the pull
+# request with none. Only .github/labeler.yml: the labeler reads no other name.
+# A repo with no labeler config isn't checked: it may have one platform and one
+# service.
+if LAB=$(file_text .github/labeler.yml); then
+  LAB=$(printf '%s\n' "$LAB" | tr -d '\r')
   # Top-level keys are the label names: "name:" alone on its line, maybe quoted.
-  want=$(printf '%s\n' "$LAB" | tr -d '\r' \
-    | sed -nE 's/^([^[:space:]#-][^#]*[^[:space:]#]|[^[:space:]#-]):[[:space:]]*(#.*)?$/\1/p' \
+  key='^([^[:space:]#-][^#]*[^[:space:]#]|[^[:space:]#-]):[[:space:]]*(#.*)?$'
+  want=$(printf '%s\n' "$LAB" | sed -nE "s/$key/\\1/p" \
     | sed -E "s/^\"(.*)\"\$/\\1/; s/^'(.*)'\$/\\1/")
-  if [ -z "$want" ]; then
+  # Any other top-level line, such as a flow mapping or a key with an anchor,
+  # would hide labels from that reading.
+  odd=$(printf '%s\n' "$LAB" | grep -E '^[^[:space:]#-]' | grep -Ev "$key" | grep -Ev '^\.\.\.[[:space:]]*$' || true)
+  if [ -n "$odd" ]; then
+    unknown "every label in .github/labeler.yml exists (couldn't read its label names: $(printf '%s' "$odd" | head -1))"
+  elif [ -z "$want" ]; then
     ok "every label in .github/labeler.yml exists (it names none)"
   elif HAVE=$(get_all "repos/$REPO/labels?"); then
     lacking=""

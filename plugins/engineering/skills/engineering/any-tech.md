@@ -27,7 +27,7 @@ Rules for every project, whatever its language or platform.
 - **Go: `deadcode`** from the Go team, recorded as a tool in `go.mod`. It finds functions that no program or test reaches, so it suits modules that build programs; it doesn't report unused types, fields or constants.
 - **Shell: ShellCheck,** which catches unused variables. No tool reliably finds unused shell functions, so review covers them.
 
-`templates/dead-code/dead-code.yml` has a CI job for each.
+`templates/dead-code/dead-code.yml` has a CI job for TypeScript, Swift and Go. Shell needs none of its own: the repo's ShellCheck run covers it.
 
 ## Dependencies
 
