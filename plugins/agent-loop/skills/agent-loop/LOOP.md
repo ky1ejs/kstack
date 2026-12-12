@@ -333,6 +333,8 @@ Use the tool's own features where it has them: parent and child items, relation 
 
 **The tracker guide.** Once the settings name the tool, read its guide, `trackers/<tool>.md` beside this file, and only that one: `orca.md`, `github-issues.md`, `linear.md`, `jira.md` or `asana.md`. The one pairing: GitHub Issues with a Projects board reads `github-projects.md` after `github-issues.md`. It says which of the tool's features hold each part below and how to call them, and where it differs from a fallback here, the guide wins. The settings win over the guide. With no guide for the tool, use the fallbacks here, and draft the mapping into the settings at intake for the human to confirm.
 
+**Text format.** Write every body the loop puts in the tracker as Markdown: goal and task descriptions, decisions, comments, round logs and status updates. Put a blank line between paragraphs and fields, and write lists as real list items with a blank line before and after them, since a line straight after a list item joins that item. Never use a tool's HTML field or write HTML. Where a field shows text as written, write the same Markdown, which still reads cleanly raw. Where an API takes only a rich-text format, convert the Markdown to it, as the tracker guide says.
+
 **Statuses.** Map the loop's stages onto the tool's states:
 
 | Loop stage | Tracker status | Set by |
