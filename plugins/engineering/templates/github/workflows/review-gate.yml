@@ -1,8 +1,10 @@
 name: Review gate
 
-# Sets the review-gate status that The default branch's ruleset requires on every PR. It passes when an admin approved the PR's
+# Sets the review-gate status that the default branch's ruleset requires on every PR. It passes when an admin approved the PR's
 # latest commit, or when an admin opened the PR from this repository and admins made every push to its branch.
-# In that case the approver app also approves the PR, so it can auto-merge once its checks pass. See github.md in the engineering rules (Review gate).
+# In that case the approver app also approves the PR, so it can auto-merge once its checks pass. It also passes Dependabot's
+# minor and patch updates outside GitHub Actions, which the approver app approves and sets to auto-merge.
+# See github.md in the engineering rules (Review gate, Dependencies).
 #
 # workflow_run runs this file and its script as they are on the default branch, never a PR's copy, so a PR can't change the gate.
 # A fork's PR can't set the status either: its own runs get a read-only token.
@@ -41,23 +43,34 @@ jobs:
 
   approve:
     needs: gate
-    # Only when admins made every push, and only once the app is set up.
+    # Only when the gate passed a PR without a person's approval, and only once the app is set up.
     if: needs.gate.outputs.approve && vars.APPROVER_APP_CLIENT_ID != ''
     runs-on: ubuntu-latest
     # Holds the approver app's key, and only the default branch can use it.
     environment: approver-app
-    # The job's own token does the reads. The app's token only approves.
+    # The job's own token does the reads. The app's token only approves, and sets Dependabot's updates to auto-merge.
     permissions:
       contents: read
       pull-requests: read
     steps:
       - name: Generate app token
         id: app-token
+        if: ${{ !fromJSON(needs.gate.outputs.approve).merge }}
         uses: actions/create-github-app-token@<commit sha> # v3
         with:
           client-id: ${{ vars.APPROVER_APP_CLIENT_ID }}
           private-key: ${{ secrets.APPROVER_APP_PRIVATE_KEY }}
           # Without owner or repositories, the token covers this repository only.
+          permission-pull-requests: write
+      # Setting a PR to auto-merge needs contents write as well, so only a Dependabot update gets it.
+      - name: Generate app token that can merge
+        id: merge-token
+        if: ${{ fromJSON(needs.gate.outputs.approve).merge }}
+        uses: actions/create-github-app-token@<commit sha> # v3
+        with:
+          client-id: ${{ vars.APPROVER_APP_CLIENT_ID }}
+          private-key: ${{ secrets.APPROVER_APP_PRIVATE_KEY }}
+          permission-contents: write
           permission-pull-requests: write
       - uses: actions/checkout@<commit sha> # v6
         with:
@@ -66,13 +79,13 @@ jobs:
         uses: actions/github-script@<commit sha> # v9
         env:
           APPROVAL: ${{ needs.gate.outputs.approve }}
-          APP_TOKEN: ${{ steps.app-token.outputs.token }}
-          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          APP_TOKEN: ${{ steps.app-token.outputs.token || steps.merge-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug || steps.merge-token.outputs.app-slug }}
         with:
           script: |
             const { approve } = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/review-gate.cjs`);
-            const { number, sha } = JSON.parse(process.env.APPROVAL);
+            const { number, sha, merge } = JSON.parse(process.env.APPROVAL);
             await approve(
               { github, context, core },
-              { approver: getOctokit(process.env.APP_TOKEN), appLogin: `${process.env.APP_SLUG}[bot]`, number, sha },
+              { approver: getOctokit(process.env.APP_TOKEN), appLogin: `${process.env.APP_SLUG}[bot]`, number, sha, merge },
             );

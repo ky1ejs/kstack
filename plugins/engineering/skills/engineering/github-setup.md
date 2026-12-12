@@ -74,7 +74,7 @@ gh api -X PUT repos/OWNER/REPO/actions/permissions -F enabled=true -f allowed_ac
 
 ## 3. The approver app
 
-Skip this step on a repo where only the people reviewing pull requests ever open them; the review gate works without the app, and every pull request then needs a person's approval.
+The app approves admins' pull requests and Dependabot's minor and patch updates, and sets those updates to auto-merge. Skip this step only on a repo where every pull request should wait for a person's approval; the review gate works without the app.
 
 1. Create a GitHub App, or reuse one only on repos that follow every rule in `github.md`. Give it read and write access to Contents and Pull requests and nothing else. Turn its webhook off. Generate a private key.
 2. Install it on the repo.

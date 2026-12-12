@@ -35,6 +35,7 @@ function stubGitHub(state) {
           return { data: [state.pull] };
         },
         get: async () => ({ data: state.pull }),
+        listCommits: async () => ({ data: (state.commits ?? []).map((message) => ({ commit: { message } })) }),
       },
     },
   };
@@ -192,4 +193,114 @@ test("approver approves once, and only the commit the gate checked", async () =>
   state.reviews = [review("approver-app[bot]", "APPROVED", "c")];
   await approve();
   assert.equal(created.length, 1);
+});
+
+// A Dependabot commit message updating each [name, update type], with the metadata block Dependabot writes.
+const bump = (...updates) =>
+  [
+    "Bump the npm group with updates",
+    "",
+    "Bumps [left-pad](https://github.com/example/left-pad).",
+    "",
+    "---",
+    "updated-dependencies:",
+    ...updates.flatMap(([name, type]) => [
+      `- dependency-name: ${name}`,
+      "  dependency-version: 1.2.3",
+      "  dependency-type: direct:production",
+      ...(type ? [`  update-type: ${type}`] : []),
+      "  dependency-group: npm",
+    ]),
+    "...",
+    "",
+    "Signed-off-by: dependabot[bot] <support@github.com>",
+  ].join("\n");
+const MINOR = "version-update:semver-minor";
+const PATCH = "version-update:semver-patch";
+const MAJOR = "version-update:semver-major";
+
+test("passes, approves and sets to auto-merge Dependabot's minor and patch updates outside GitHub Actions", async () => {
+  const branch = "dependabot/npm_and_yarn/npm-1a2b3c";
+  const state = {
+    pull: { number: 12, user: { login: "dependabot[bot]" }, head: { ref: branch, sha: "c", repo: { full_name: "example/repo" } } },
+    branch,
+    reviews: [],
+    activity: [push("c", "dependabot[bot]"), push("a", "dependabot[bot]", "branch_creation")],
+    commits: [bump(["left-pad", MINOR], ["right-pad", PATCH])],
+  };
+  const { github, statuses } = stubGitHub(state);
+  const run = () => gate.runGate({ github, context: contextFor("example", branch), core }, { attempts: 1, delayMs: 1 });
+  const last = () => statuses.at(-1).slice(0, 3);
+
+  assert.deepEqual(await run(), { number: 12, sha: "c", merge: true });
+  assert.deepEqual(last(), ["c", "success", "review-gate"]);
+
+  // Each of these waits for an admin's approval instead.
+  const base = structuredClone(state);
+  const needsApproval = {
+    "one dependency is a major": { commits: [bump(["left-pad", MINOR], ["right-pad", MAJOR])] },
+    "a dependency has no update type": { commits: [bump(["left-pad", MINOR], ["base-image", null])] },
+    "the commit has no metadata block": { commits: ["Bump left-pad\n\nSigned-off-by: dependabot[bot] <support@github.com>"] },
+    "the last block isn't Dependabot's metadata": { commits: [bump(["left-pad", PATCH]) + "\n---\nnot: metadata\n..."] },
+    "a second commit is a major": { commits: [bump(["left-pad", PATCH]), bump(["left-pad", MAJOR])] },
+    "the PR has no commits": { commits: [] },
+    "an admin pushed to the branch": { activity: [push("c", "alex"), push("a", "dependabot[bot]", "branch_creation")] },
+    "the log doesn't reach back to the branch's creation": { activity: [push("c", "dependabot[bot]")] },
+    "someone else opened the PR": { pull: { ...base.pull, user: { login: "sam" } } },
+    "the PR comes from a fork": { pull: { ...base.pull, head: { ...base.pull.head, repo: { full_name: "mallory/repo" } } } },
+    "the update is to GitHub Actions": {
+      pull: { ...base.pull, head: { ...base.pull.head, ref: "dependabot/github_actions/actions-1a2b3c" } },
+      branch: "dependabot/github_actions/actions-1a2b3c",
+    },
+    "the branch isn't Dependabot's": { pull: { ...base.pull, head: { ...base.pull.head, ref: "minor-bump" } }, branch: "minor-bump" },
+  };
+  for (const [reason, change] of Object.entries(needsApproval)) {
+    Object.assign(state, structuredClone(base), change);
+    assert.equal(await run(), null, reason);
+    assert.deepEqual(last(), ["c", "pending", "review-gate"], reason);
+  }
+
+  // A major still passes once an admin approves it, without the approver app or auto-merge.
+  Object.assign(state, structuredClone(base), { commits: [bump(["left-pad", MAJOR])], reviews: [review("alex", "APPROVED", "c")] });
+  assert.equal(await run(), null);
+  assert.deepEqual(last(), ["c", "success", "review-gate"]);
+});
+
+test("approver sets a Dependabot update to auto-merge once, at the commit the gate checked", async () => {
+  const state = { pull: { number: 12, node_id: "PR_12", head: { sha: "c" }, auto_merge: null }, reviews: [], activity: [] };
+  const { github } = stubGitHub(state);
+  const created = [];
+  const merges = [];
+  const approver = {
+    rest: { pulls: { createReview: async (args) => created.push([args.pull_number, args.commit_id]) } },
+    graphql: async (query, variables) => {
+      assert.match(query, /enablePullRequestAutoMerge/);
+      merges.push(variables);
+    },
+  };
+  const approve = (merge) =>
+    gate.approve(
+      { github, context: contextFor("example", "dependabot/npm_and_yarn/x"), core },
+      { approver, appLogin: "approver-app[bot]", number: 12, sha: "c", merge },
+    );
+
+  // An admin's PR is approved, never set to auto-merge.
+  await approve(false);
+  assert.deepEqual(merges, []);
+
+  // Already approved, so it only sets auto-merge.
+  state.reviews = [review("approver-app[bot]", "APPROVED", "c")];
+  await approve(true);
+  assert.equal(created.length, 1);
+  assert.deepEqual(merges, [{ id: "PR_12", sha: "c", method: "MERGE" }]);
+
+  // Auto-merge is already on.
+  state.pull.auto_merge = { merge_method: "merge" };
+  await approve(true);
+  assert.equal(merges.length, 1);
+
+  // The PR moved on, so neither happens.
+  state.pull = { ...state.pull, auto_merge: null, head: { sha: "d" } };
+  await approve(true);
+  assert.equal(merges.length, 1);
 });

@@ -48,7 +48,8 @@ For every dependency you add:
 
 - Pin it to an exact version or revision, and check a hash where the tool allows it. A range lets CI and a dev machine resolve different code, and a hash stops a changed release from slipping in under the same version.
 - Have an update bot, such as Dependabot or Renovate, propose version bumps on a schedule, with CI on each. Pins with nothing to move them fall behind, and security fixes never arrive. On GitHub, `github.md` has the Dependabot setup.
-- Review each update rather than auto-merging it: read the release notes and adopt what the new version makes possible. A bump that only moves the version leaves the reason to upgrade unused, and a broken release reaches the default branch unread.
+- Let minor and patch updates merge on their own once CI passes, after a wait of some days before a new release is proposed. Have a person review each major: read the release notes and adopt what the new version makes possible. Updates that each wait for a person pile up, and a major that only moves the version leaves the reason to upgrade unused.
+- Have a person review every update to CI's own tooling, such as GitHub Actions, even a patch. It runs with CI's tokens and secrets, so a compromised release reaches them the moment it merges.
 - State in the pull request why it was added and what the alternative was. A dependency is hard to remove later, so the next person needs the reason to judge whether it still holds.
 - Check its license. Some licenses put terms on the whole app, which is costly to find out after release.
 
