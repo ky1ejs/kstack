@@ -2,28 +2,42 @@
 
 A **decision** is the loop's one way to get something from the human. Whatever the loop can't settle itself goes through one: a choice the goal leaves open, a yes for a step from "When to ask", access or a secret only the human can set up, a check only the human can run, a limit a task has reached. Each decision asks one thing, is written so the human can answer it without reading the run, and blocks exactly the work that needs the answer while everything else carries on.
 
-This file defines a decision once, for any tracker. The tracker guide for your tool (`trackers/<tool>.md`, beside this file) says which item, field, link and status each part becomes. Without a guide, use the fallbacks under "Tracker conventions" in `LOOP.md`.
+This file defines a decision once, for any tracker. The tracker guide for your tool (`trackers/<tool>.md`, beside this file) says which item, field, link and status each part becomes. Without a guide, use the fallbacks under "Tracker conventions" in `LOOP.md`. Some trackers have a decision record of their own, with a question, options, a decider, the tasks it blocks and an answer, such as Orca. Their guide maps these fields onto it. Where the record takes no labels or comments, the guide says where the loop's `[loop]` notes go and what marks a decision as read in place of the `loop-read` label. Wherever this file or `LOOP.md` says `loop-read`, read that mark.
 
 Only the parent raises, records and closes decisions. An author that needs something reports itself stuck (`LOOP.md` step 6) and the parent turns that into a decision. The one exception comes before intake, when there is no tracker to raise a decision in: a missing `cold-review` plugin (`LOOP.md`, "Starting a run") is asked of the human directly.
+
+The loop never answers a decision. Only the decider does, even when the loop signs in as the decider's own account and the tracker would take its answer. Posting the words the human gave in an interactive session, as below, passes on their answer; it isn't the loop answering.
 
 ## What a decision holds
 
 The item's title is the decision in a few words, such as "Keychain behaviour with ad hoc signing". Its description holds these fields, in this order:
 
 ```
-Question: <one decision, phrased so a letter or a word answers it>
-Kind: choose | approve | do | check
-Blocks: <task IDs>, or <a Done when check>, or nothing: <what it affects instead>
-Background: <why it came up and what is known, with a link to the evidence: a review thread, a CI run, a PR, a doc>
-What to do: <only for do and check: the steps, exact enough to follow without the run>
-Options:
-- A: <the choice>. Sets off: <what the loop does next, what it costs, what it rules out>.
-- B: <the choice>. Sets off: <...>.
-Recommend: <a letter>, because <the reason>. Or: none, because <why only the human can judge>.
-Meanwhile: <what the loop carries on with, and what waits for the answer>
-Decides: <who answers: the decider named in GOAL.md>
-Answer: <how to answer in this tracker, from the tracker guide>
+**Question:** <one decision, phrased so a letter or a word answers it>
+
+**Kind:** choose | approve | do | check
+
+**Blocks:** <task IDs>, or <a Done when check>, or nothing: <what it affects instead>
+
+**Background:** <why it came up and what is known, with a link to the evidence: a review thread, a CI run, a PR, a doc>
+
+**What to do:** <only for do and check: the steps, exact enough to follow without the run>
+
+**Options:**
+
+- **A:** <the choice>. Sets off: <what the loop does next, what it costs, what it rules out>.
+- **B:** <the choice>. Sets off: <...>.
+
+**Recommend:** <a letter>, because <the reason>. Or: none, because <why only the human can judge>.
+
+**Meanwhile:** <what the loop carries on with, and what waits for the answer>
+
+**Decides:** <who answers: the decider named in GOAL.md>
+
+**Answer:** <how to answer in this tracker, from the tracker guide>
 ```
+
+Where the tracker's field takes Markdown, write it so it reads the same rendered or raw. Each field is its own paragraph, with a blank line between fields, because many renderers join lines that only a single newline separates. A list inside a field, such as the open findings in Background, starts after a blank line and ends with one, because a line written straight after a list item joins that item. Leave out a field that doesn't apply, such as What to do for a choose decision. Where the field takes plain text, keep the blank lines and drop the `**` around labels; the tracker's file says which kind its fields take.
 
 ### The four kinds
 
@@ -63,7 +77,7 @@ Before raising, list the goal's open decisions. If one already asks the same thi
 
 Every comment the parent posts on a decision starts with `[loop]`, so the human's answer can be told from the loop's notes even when both write as the same account.
 
-In an interactive session the parent can ask the human directly. It still raises the decision, so a later agent can see what was asked and answered. When the human answers in the session, the parent posts their words on the decision as `[loop] Answered by the human in this session (<date>): "<their words>"`, closes the decision itself, and then records it as below.
+In an interactive session the parent can ask the human directly. It still raises the decision, so a later agent can see what was asked and answered. When the human answers in the session, the parent posts their words on the decision as `[loop] Answered by the human in this session (<date>): "<their words>"`, closes the decision itself, and then records it as below. Where the tracker guide says only the decider answers in the tracker, the parent asks them to answer there instead, and carries on with what the decision doesn't block.
 
 ## Reading the answer
 
