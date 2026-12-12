@@ -390,4 +390,4 @@ Round 7 (2026-12-06 09:10)
 - Decisions: ABC-17 answered A (use the existing session table). Raised ABC-18 (approve: a merge that deploys).
 ```
 
-Each line after the heading is a list item, so it stays on its own line wherever the tracker renders Markdown. A blank line separates the heading from the list and one round from the next.
+Each line after the first is a list item, so it stays on its own line wherever the tracker renders Markdown. A blank line separates the first line from the list and one round from the next.

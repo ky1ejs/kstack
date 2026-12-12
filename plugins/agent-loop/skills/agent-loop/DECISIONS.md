@@ -35,7 +35,7 @@ The item's title is the decision in a few words, such as "Keychain behaviour wit
 **Answer:** <how to answer in this tracker, from the tracker guide>
 ```
 
-Write it as Markdown that reads the same in any tracker, rendered or raw. Each field is its own paragraph, with a blank line between fields, because many renderers join lines that only a single newline separates. A list inside a field, such as the open findings in Background, starts after a blank line and ends with one, because a line written straight after a list item joins that item. Leave out a field that doesn't apply, such as What to do for a choose decision.
+Where the tracker's field takes Markdown, write it so it reads the same rendered or raw. Each field is its own paragraph, with a blank line between fields, because many renderers join lines that only a single newline separates. A list inside a field, such as the open findings in Background, starts after a blank line and ends with one, because a line written straight after a list item joins that item. Leave out a field that doesn't apply, such as What to do for a choose decision. Where the field takes plain text, keep the blank lines and drop the `**` around labels; the tracker's file says which kind its fields take.
 
 ### The four kinds
 

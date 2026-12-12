@@ -41,6 +41,7 @@ A decision is an issue in the same project:
 - **Not a child** of the epic, so it doesn't count as goal work.
 - **Blocks:** a Blocks link from the decision to each blocked task (below). A decision that blocks only a **Done when** check blocks the epic.
 - **Answer field:** "Reply in a comment, then move this issue to Done."
+- **Description:** the REST API takes Atlassian Document Format, so build each field as its own paragraph node and each list as a list node; through the MCP tool, write the Markdown from `DECISIONS.md` **(unverified)**. Read the description back once and check that the fields show as separate paragraphs.
 
 **Reading the answer.** Answered means a status in the Done category with an ordinary resolution (Done, not Won't Do). The answer is the newest comment that doesn't start with `[loop]` (or the human's words in an `[loop] Answered by the human in this session` comment, if that came later). Won't Do, Duplicate or a Done status with no such comment is closed with no answer: transition it back to To Do, as `DECISIONS.md` says.
 
