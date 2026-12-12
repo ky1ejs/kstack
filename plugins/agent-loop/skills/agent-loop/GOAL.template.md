@@ -66,7 +66,7 @@ When you write `GOAL.md`, follow each value with its source in square brackets: 
 
 - Parallel tasks. **default:** 3
 - Failure limit per task. **default:** 3
-- Full cold reviews per task before asking (delta checks don't count). **default:** 3
+- Full cold reviews per task before asking (delta checks don't count). From this round, only must-fix findings block and the rest go to follow-up tasks. **default:** 3
 
 ### Reaching the human
 

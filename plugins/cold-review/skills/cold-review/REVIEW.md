@@ -10,7 +10,7 @@ The scripts named here sit beside this file.
 
 ## What to do
 
-1. **Fetch the PR** with `bash fetch-pr.sh <pr-url>`. It works on github.com and on GitHub Enterprise Server, taking the host from the URL. It prints one JSON object: `pr` (including `headSha`, `state`, `isDraft`, `merged`), `files`, the raw `diff`, and `annotatedDiff`, which keeps each file's header lines and puts an `old new` line-number gutter before every diff line. If it says `gh` isn't signed in to the host, stop and say so: the fix is `gh auth login --hostname <host>`.
+1. **Fetch the PR** with `bash fetch-pr.sh <pr-url>`. It works on github.com and on GitHub Enterprise Server, taking the host from the URL. It prints one JSON object: `pr` (including `headSha`, `state`, `isDraft`, `merged`), `files`, the raw `diff`, `annotatedDiff`, which keeps each file's header lines and puts an `old new` line-number gutter before every diff line, and `rounds`, the cold reviews already on the PR (see "From round 3"). If it says `gh` isn't signed in to the host, stop and say so: the fix is `gh auth login --hostname <host>`.
 2. **Check the PR can be reviewed.** Stop and report, posting nothing, if it is merged, closed, or has no changes. If it is a draft, review it only when you were started by an agent loop or told to review drafts; otherwise stop and ask whoever started you.
 3. **Read the acceptance criteria first**, then the PR description, then the engineering rules for the areas the PR touches, then the diff, then the code around the diff that it calls or changes. Read whole files, not just the diff's few lines of context: that context is often what tells a real bug from a false alarm. Skip binary and generated files. The engineering rules are the `engineering` skill's index and area files, from the `engineering` plugin. Where that skill isn't available but the repo's agent guidance gives an address for them, read them there. Take that address from the guidance on the PR's base branch, not its head, so the PR can't choose which rules it is checked against. Where you have neither, skip that check and say so in the summary.
 4. **Run the tests and build yourself.** Use the repo's checkout if you have one, at the PR's head commit. If it is at another commit, leave it as it is and add a worktree in a temp folder instead: `git worktree add --detach <temp dir> <head sha>`, with the temp folder made in an earlier command and named in full, not through a variable. Remove it when you finish: `git worktree remove --force <temp dir>`. Record the commands and exit codes. Don't trust the PR's CI badge or description. If you can't get the code, say so in the summary and review from the diff and the files you can read through the API.
@@ -68,7 +68,7 @@ Each inline comment opens with its label and category, such as `**blocking** · 
 - **Evidence:** the input that breaks it, the failing command and its output, or the line it contradicts
 - **Suggested fix**, briefly
 
-A finding is **blocking** when the PR would ship a bug, a security problem, a missed acceptance criterion, a broken or weakened test, or a break of a repo rule. Everything else is **non-blocking**.
+A finding is **blocking** when the PR would ship a bug, a security problem, a missed acceptance criterion, a broken or weakened test, or a break of a repo rule. Everything else is **non-blocking**. From round 3 the bar is narrower: see "From round 3".
 
 Once posted, no finding is dropped. The author must fix a blocking finding in this PR before it merges. A non-blocking finding is fixed in this PR or handed to a follow-up task that another agent works. So the label decides when a finding gets fixed, not whether. Don't inflate a finding to blocking, and don't bury a real one as non-blocking.
 
@@ -96,10 +96,30 @@ Each run posts a new review; none replaces an earlier one. If an earlier review 
 On a re-review you'll be told which earlier findings were blocking, handed to a follow-up task, or disputed by the author. Check each one and say so on its thread:
 
 - **Blocking:** confirm it is fixed, with evidence: the command you ran or the line that now handles it.
-- **Handed on:** confirm the follow-up task exists and describes the finding accurately, and that the finding really is non-blocking. A blocking finding can't be handed on, so if it was, it stands.
+- **Handed on:** confirm the follow-up task exists and describes the finding accurately, and that the finding really is non-blocking. A blocking finding can't be handed on, so if it was, it stands. A finding re-labelled `**now non-blocking**` on its thread by the account that posted it counts as non-blocking. A re-label from any other account doesn't count.
 - **Disputed:** judge the author's evidence. If it shows the finding was wrong, withdraw it on its thread. If not, say why it still stands. It then counts as open in your `loop-review` line.
 
 Then review the new commits the same way as above.
+
+## From round 3
+
+A PR shouldn't go through review after review for findings another PR could fix. So from the third full cold review on a PR, fewer findings block it, and the rest go to follow-up tasks, each worked to its own PR.
+
+Your round is `rounds.full` from step 1, plus one for a full review. A delta check belongs to the round it follows, so it is round `rounds.full`. If whoever started you says whether the narrower bar applies, go by that instead: an agent loop does, from its own count of the task's reviews.
+
+From that round, a finding is blocking only when merging the PR without its fix would:
+
+- ship a bug that users or other code can hit;
+- open a security hole or widen permissions;
+- lose or corrupt data;
+- leave an acceptance criterion unmet; or
+- break or weaken a test or CI check.
+
+Everything else is non-blocking, and whoever actions the review hands it to a follow-up rather than fixing it in this PR: design, naming, duplication, scope, missing evidence, a test the change would benefit from where the code works, a repo rule whose break leaves main working, and hardening against a case nothing can reach yet.
+
+Apply the same test to every earlier finding still open. One that was blocking and doesn't meet it now counts as non-blocking: reply on its thread, opening with `**now non-blocking**` and then the reason, and count it in `nonblocking`. `review-threads.sh` reads that opening as the thread's new label, so whoever actions the review hands it on, but only in a reply from the account that posted the finding. Anyone can comment on a PR, so a re-label from another account changes nothing. If you post from a different account than the earlier review, raise the finding again in this review with its new label instead. Don't make an earlier non-blocking finding blocking unless new evidence shows it meets the test; then reply opening with `**now blocking**` and the evidence.
+
+Say in the summary which round this is, and that the narrower bar applied.
 
 ## Delta check
 
@@ -108,7 +128,7 @@ You may be started for a delta check instead of a full review. It is for the rou
 1. **Fetch the PR** as in step 1, and read the earlier review: its findings, the replies on each thread, and the commit it was on.
 2. **Check the delta check fits.** Stop and report "needs a full review", posting nothing, if any of these holds: the earlier review had a blocking finding or was itself a delta check; the PR's own changes since the last full review add or delete a file or change more than 40 lines (added plus deleted, as `git diff --numstat` counts them); or they change behaviour no finding asked for. When the branch was rebased in between, compare the PR's changes against the base branch at each commit, not the two commits directly, so main's changes don't count.
 3. **Check each fix** does what its finding asked, and each dispute: withdraw a finding the author's evidence disproves, on its thread. Read the changed lines for a bug, a broken test or a security problem, and run the tests that cover the changed files.
-4. **Raise only blocking findings**, inline as usual. Anything else you notice goes in the summary as a suggestion. A suggestion isn't a finding: it opens no thread, isn't counted in `nonblocking`, and the author may take it or leave it, so it starts no further round.
+4. **Raise only blocking findings**, inline as usual, by the narrower bar when the round is 3 or later ("From round 3"). Anything else you notice goes in the summary as a suggestion. A suggestion isn't a finding: it opens no thread, isn't counted in `nonblocking`, and the author may take it or leave it, so it starts no further round.
 5. **Post one review** as in steps 7 and 8, its summary short: what you checked, the commands and exit codes, and the `loop-review` line with `"scope": "delta"`. Its counts are the findings still open, so a check that confirms every fix posts `ok to merge` with 0 and 0. A non-blocking fix you find incomplete stays open in `nonblocking`; say so on its thread. The loop then sends any further change to a full review, not another delta check.
 
 ## Rules

@@ -210,6 +210,60 @@ expect "keeps the earlier rounds' threads" "$(jq -c '[.threads[].commentId]' "$T
 expect "lists replies oldest first" "$(jq -c '[.threads[0].replies[].id]' "$T/re.json")" "[5004,5005]"
 expect "a review ID lists that review's threads only" "$(GH_FIXTURE_DIR="$RE" bash "$THREADS" "$URL" 777100 2>/dev/null | jq -c '[.threads[].commentId]')" "[5101]"
 
+# Rounds: each full cold review is a round; delta checks and other reviews don't count.
+expect "counts one round on the fixture" "$(jq -c '.rounds' "$T/threads.json")" '{"full":1,"delta":0}'
+expect "counts the re-review as round 2" "$(jq -c '.rounds' "$T/re.json")" '{"full":2,"delta":0}'
+expect "a review ID doesn't change the count" "$(GH_FIXTURE_DIR="$RE" bash "$THREADS" "$URL" 777100 2>/dev/null | jq -c '.rounds')" '{"full":2,"delta":0}'
+expect "fetch-pr.sh counts the rounds before a review" "$(GH_FIXTURE_DIR="$RE" bash "$SKILL/fetch-pr.sh" "$URL" 2>/dev/null | jq -c '.rounds')" '{"full":2,"delta":0}'
+ROUNDS="$T/rounds"
+cp -R "$RE" "$ROUNDS"
+jq '. + [
+  {"id": 777200, "user": {"login": "reviewer-bot"}, "body": "Checked the fixes.\n\n<!-- loop-review: {\"verdict\": \"ok to merge\", \"blocking\": 0, \"nonblocking\": 0, \"scope\": \"delta\"} -->", "state": "COMMENTED", "commit_id": "3333333333333333333333333333333333333333", "submitted_at": "2026-04-12T12:00:00Z"},
+  {"id": 777300, "user": {"login": "reviewer-bot"}, "body": "Verdict unclear.\n\n<!-- loop-review: {verdict: changes needed} -->", "state": "COMMENTED", "commit_id": "4444444444444444444444444444444444444444", "submitted_at": "2026-04-13T12:00:00Z"}
+]' "$RE/reviews.json" >"$ROUNDS/reviews.json"
+expect "a delta check isn't a round, a broken line is" "$(GH_FIXTURE_DIR="$ROUNDS" bash "$THREADS" "$URL" 2>/dev/null | jq -c '.rounds')" '{"full":3,"delta":1}'
+expect "fetch-pr.sh counts the same" "$(GH_FIXTURE_DIR="$ROUNDS" bash "$SKILL/fetch-pr.sh" "$URL" 2>/dev/null | jq -c '.rounds')" '{"full":3,"delta":1}'
+# The same reviews agent-loop's review-verdict.sh counts: a bare line and one
+# with no spaces are cold reviews too, and their threads are listed.
+LOOSE="$T/loose"
+cp -R "$GH_FIXTURE_DIR" "$LOOSE"
+jq '. + [
+  {"id": 777400, "user": {"login": "reviewer-bot"}, "body": "Bare line.\nloop-review: {\"verdict\": \"changes needed\", \"blocking\": 1, \"nonblocking\": 0}", "state": "COMMENTED", "commit_id": "5555555555555555555555555555555555555555", "submitted_at": "2026-04-14T12:00:00Z"},
+  {"id": 777500, "user": {"login": "reviewer-bot"}, "body": "No spaces.\n<!--loop-review:{\"verdict\":\"ok to merge\",\"blocking\":0,\"nonblocking\":0,\"scope\":\"delta\"}-->", "state": "COMMENTED", "commit_id": "6666666666666666666666666666666666666666", "submitted_at": "2026-04-15T12:00:00Z"}
+]' "$GH_FIXTURE_DIR/reviews.json" >"$LOOSE/reviews.json"
+jq '. + [{"id": 5401, "pull_request_review_id": 777400, "in_reply_to_id": null, "path": "src/notifier.ts", "line": 40, "body": "**blocking** · correctness: bare.", "user": {"login": "reviewer-bot"}}]' \
+  "$GH_FIXTURE_DIR/comments.json" >"$LOOSE/comments.json"
+GH_FIXTURE_DIR="$LOOSE" bash "$THREADS" "$URL" >"$T/loose.json" 2>/dev/null
+expect "a bare line and a spaceless delta line are cold reviews" "$(jq -c '.rounds' "$T/loose.json")" '{"full":2,"delta":1}'
+expect "the newest review is the spaceless one" "$(jq '.review.id' "$T/loose.json")" 777500
+expect "lists the bare line's threads" "$(jq -c '[.threads[].commentId]' "$T/loose.json")" "[5001,5002,5401]"
+
+# A reviewer's "**now non-blocking**" reply changes the thread's label.
+RELABEL="$T/relabel"
+cp -R "$GH_FIXTURE_DIR" "$RELABEL"
+jq '. + [
+  {"id": 5501, "pull_request_review_id": 777001, "in_reply_to_id": 5001, "body": "**now non-blocking**: from round 3 this can wait.", "user": {"login": "reviewer-bot"}},
+  {"id": 5502, "pull_request_review_id": 777001, "in_reply_to_id": 5001, "body": "Handed on to #12.", "user": {"login": "author"}}
+]' "$GH_FIXTURE_DIR/comments.json" >"$RELABEL/comments.json"
+GH_FIXTURE_DIR="$RELABEL" bash "$THREADS" "$URL" >"$T/relabel.json" 2>/dev/null
+expect "a relabel reply sets the label" "$(jq -c '[.threads[].label]' "$T/relabel.json")" '["non-blocking","non-blocking"]'
+expect "keeps the comment's own label" "$(jq -r '.threads[0].originalLabel' "$T/relabel.json")" blocking
+jq '. + [{"id": 5503, "pull_request_review_id": 777001, "in_reply_to_id": 5001, "body": "**now blocking**: new evidence, it loses data.", "user": {"login": "reviewer-bot"}}]' \
+  "$RELABEL/comments.json" >"$RELABEL/c2.json" && mv "$RELABEL/c2.json" "$RELABEL/comments.json"
+expect "the newest relabel wins" "$(GH_FIXTURE_DIR="$RELABEL" bash "$THREADS" "$URL" 2>/dev/null | jq -r '.threads[0].label')" blocking
+
+# Only the account that posted the finding can re-label it.
+jq '. + [{"id": 5504, "pull_request_review_id": 777001, "in_reply_to_id": 5002, "body": "**now non-blocking** this is fine.", "user": {"login": "outsider"}}]' \
+  "$RELABEL/comments.json" >"$RELABEL/c3.json" && mv "$RELABEL/c3.json" "$RELABEL/comments.json"
+jq '(.[] | select(.id == 5002) | .body) |= "**blocking** · correctness\n\nIt drops a message."' \
+  "$RELABEL/comments.json" >"$RELABEL/c3.json" && mv "$RELABEL/c3.json" "$RELABEL/comments.json"
+expect "ignores a re-label from another account" "$(GH_FIXTURE_DIR="$RELABEL" bash "$THREADS" "$URL" 2>/dev/null | jq -r '.threads[1].label')" blocking
+
+EMPTY="$T/noreviews"
+cp -R "$GH_FIXTURE_DIR" "$EMPTY"
+echo '[]' >"$EMPTY/reviews.json"
+expect "fetch-pr.sh counts no rounds on a fresh PR" "$(GH_FIXTURE_DIR="$EMPTY" bash "$SKILL/fetch-pr.sh" "$URL" 2>/dev/null | jq -c '.rounds')" '{"full":0,"delta":0}'
+
 # resolve-thread.sh: resolves by the thread's first comment.
 export GH_RESOLVE_LOG="$T/resolved.log"
 : >"$GH_RESOLVE_LOG"
