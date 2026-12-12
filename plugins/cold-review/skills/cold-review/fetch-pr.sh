@@ -22,7 +22,7 @@ set -euo pipefail
 #     "rounds": { full, delta }
 #   }
 #
-# "rounds" counts the cold reviews already on the PR (lib/rounds.jq): "full"
+# "rounds" counts the cold reviews already on the PR (lib/cold-reviews.jq): "full"
 # is the number of full reviews, so a new full review is round full + 1, and
 # "delta" the number of delta checks. REVIEW.md's "From round 3" turns on it.
 #
@@ -34,7 +34,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AWK_LIB="$SCRIPT_DIR/lib/diff-lines.awk"
-ROUNDS_JQ="$SCRIPT_DIR/lib/rounds.jq"
+JQ_LIB="$SCRIPT_DIR/lib"
 
 die() { echo "Error: $1" >&2; exit 1; }
 
@@ -55,7 +55,7 @@ command -v gh >/dev/null 2>&1 || die "gh CLI is not installed"
 command -v jq >/dev/null 2>&1 || die "jq is not installed"
 command -v awk >/dev/null 2>&1 || die "awk is not installed"
 [[ -f "$AWK_LIB" ]] || die "missing helper: $AWK_LIB"
-[[ -f "$ROUNDS_JQ" ]] || die "missing helper: $ROUNDS_JQ"
+[[ -f "$JQ_LIB/cold-reviews.jq" ]] || die "missing helper: $JQ_LIB/cold-reviews.jq"
 
 api() { gh api --hostname "$HOST" "$@"; }
 
@@ -110,7 +110,7 @@ while :; do
   [[ $(jq 'length' "$TMP/page") -lt 100 ]] && break
   page=$((page + 1))
 done
-jq -f "$ROUNDS_JQ" "$TMP/reviews.json" >"$TMP/rounds.json"
+jq -L "$JQ_LIB" 'include "cold-reviews"; rounds' "$TMP/reviews.json" >"$TMP/rounds.json"
 
 jq -n \
   --slurpfile pr "$TMP/pr.json" \

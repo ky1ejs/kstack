@@ -15,6 +15,8 @@ The scripts named here sit beside this file.
 
 Run `bash review-threads.sh <pr-url>`. It lists the threads of every review with a `loop-review` line on the PR, from every round, because a re-review judges earlier findings on their own threads rather than opening new ones. For each thread it prints the comment ID, the review that opened it, file, line, label, text, replies oldest first, and whether the thread is resolved. Pass a review ID as a second argument to list only that review's threads. It also prints `rounds`: `rounds.full` is the number of full cold reviews on the PR, which is the round the newest one was. From round 3, step 3 changes (see "From round 3" there).
 
+Each thread's `label` is the reviewer's newest `**now non-blocking**` or `**now blocking**` reply on it where there is one, otherwise the comment's own (`originalLabel`). Go by `label`.
+
 Go by the thread's newest reply. Tell the reviewer's replies from the author's by what they say, not by their account: both often post as the same one.
 
 - **Resolved thread:** skip it.
@@ -51,7 +53,7 @@ Check a finding's claims against the code before you act on it. A fix for a find
 
 ### From round 3
 
-From the third full cold review on the PR (`rounds.full` of 3 or more, or the round an agent loop sets), the PR stops taking non-blocking fixes, so it can merge instead of starting another round:
+From the third full cold review on the PR (`rounds.full` of 3 or more), or in an agent loop whenever the loop says the narrower bar applies, the PR stops taking non-blocking fixes, so it can merge instead of starting another round:
 
 - **Hand every non-blocking finding to a follow-up**, however small its fix. Don't fix it here and don't dispute it. If you think it is wrong, put your evidence in the follow-up, where whoever works it can close it.
 - **Fix every blocking finding** in this PR, as always, or dispute it with evidence. From round 3 the reviewer calls a finding blocking only when merging without the fix would ship a bug, a security hole, lost data, an unmet acceptance criterion or a weaker test (`REVIEW.md`, "From round 3").
@@ -79,7 +81,7 @@ gh api --hostname <host> -X POST repos/<owner>/<repo>/pulls/<n>/comments/<commen
 
 Answer summary points that have no thread in one PR comment (`repos/<owner>/<repo>/issues/<n>/comments`), quoting each point with its outcome.
 
-Never write a `loop-review` line, and never edit, dismiss or approve a review.
+Never write a `loop-review` line, never open a reply with `**now non-blocking**` or `**now blocking**` (only the reviewer changes a label), and never edit, dismiss or approve a review.
 
 ## 6. Resolve fixed and handed-on threads
 
@@ -95,8 +97,8 @@ In an agent loop, skip this step: the loop queues each follow-up task and works 
 
 Outside a loop, work each follow-up you created as its own PR once this PR's threads are answered, unless the person asked for the review alone or said to leave follow-ups:
 
-- If its fix needs this PR's changes, it starts once this PR merges. Say so in the report and don't start it now.
-- Otherwise branch from the PR's base branch, make the fix, run the repo's tests and build, and open a PR whose description links the follow-up so merging it closes it.
+- **Branch.** If the fix doesn't need this PR's changes, branch from the PR's base branch, and open the follow-up's PR against it. Most do need them, since a finding sits on a line this PR changed. Then branch from this PR's head and open the follow-up's PR against this PR's branch, so it shows only the follow-up's change. Say in its description that it is stacked on this PR, and that once this PR merges it is rebased onto the base branch (`git rebase --onto <base branch> <this PR's head commit>`) and retargeted there, if the host hasn't retargeted it already.
+- **Fix it.** Make the fix, run the repo's tests and build, and link the follow-up from the PR's description so merging it closes it.
 - Run a cold review on that PR as `SKILL.md` says, and work through it with this file. Findings that review hands on become new follow-ups, but don't start them in this conversation, so the chain ends.
 
 ## 8. Report
@@ -105,6 +107,6 @@ Report:
 
 - the round the review was;
 - how many findings you fixed, handed on and disputed;
-- the fix commits and each follow-up's link, with its PR or when it starts;
+- the fix commits and each follow-up's link, with its PR and, for a stacked PR, that it needs a rebase and retarget once this PR merges;
 - each thread still open, and why;
 - that a fresh cold review is due before merging when any finding was blocking or disputed, since it checks the fixes and judges the disputes. From round 3, say which blocking findings that review has to confirm, so the person can choose whether to run it.

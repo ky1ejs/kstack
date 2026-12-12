@@ -30,7 +30,7 @@ cold-review/
     review-threads.sh                every cold review's threads, replies and resolved state as JSON
     resolve-thread.sh                resolves the thread a comment starts (GraphQL)
     lib/diff-lines.awk               diff parsing for both scripts
-    lib/rounds.jq                    counts a PR's full cold reviews and delta checks
+    lib/cold-reviews.jq              what a cold review is, its rounds, and label changes
     evals/                           behaviour evals with a stub gh and a fixture PR
   claude/agents/cold-reviewer.md     Claude Code reviewer agent: strong model, no edit tools
   tests/run.sh                       tests for the scripts against the stub gh

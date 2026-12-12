@@ -96,7 +96,7 @@ Each run posts a new review; none replaces an earlier one. If an earlier review 
 On a re-review you'll be told which earlier findings were blocking, handed to a follow-up task, or disputed by the author. Check each one and say so on its thread:
 
 - **Blocking:** confirm it is fixed, with evidence: the command you ran or the line that now handles it.
-- **Handed on:** confirm the follow-up task exists and describes the finding accurately, and that the finding really is non-blocking. A blocking finding can't be handed on, so if it was, it stands.
+- **Handed on:** confirm the follow-up task exists and describes the finding accurately, and that the finding really is non-blocking. A blocking finding can't be handed on, so if it was, it stands. A finding re-labelled `**now non-blocking**` on its thread counts as non-blocking.
 - **Disputed:** judge the author's evidence. If it shows the finding was wrong, withdraw it on its thread. If not, say why it still stands. It then counts as open in your `loop-review` line.
 
 Then review the new commits the same way as above.
@@ -105,7 +105,7 @@ Then review the new commits the same way as above.
 
 A PR shouldn't go through review after review for findings another PR could fix. So from the third full cold review on a PR, fewer findings block it, and the rest go to follow-up tasks, each worked to its own PR.
 
-Your round is `rounds.full` from step 1, plus one for a full review. A delta check belongs to the round it follows, so it is round `rounds.full`. If whoever started you names the round the narrower bar starts at, such as an agent loop's review-cycle limit, use that round instead of 3.
+Your round is `rounds.full` from step 1, plus one for a full review. A delta check belongs to the round it follows, so it is round `rounds.full`. If whoever started you says whether the narrower bar applies, go by that instead: an agent loop does, from its own count of the task's reviews.
 
 From that round, a finding is blocking only when merging the PR without its fix would:
 
@@ -117,7 +117,7 @@ From that round, a finding is blocking only when merging the PR without its fix 
 
 Everything else is non-blocking, and whoever actions the review hands it to a follow-up rather than fixing it in this PR: design, naming, duplication, scope, missing evidence, a test the change would benefit from where the code works, a repo rule whose break leaves main working, and hardening against a case nothing can reach yet.
 
-Apply the same test to every earlier finding still open. One that was blocking and doesn't meet it now counts as non-blocking: say so on its thread, with the reason, and count it in `nonblocking`. Don't make an earlier non-blocking finding blocking unless new evidence shows it meets the test.
+Apply the same test to every earlier finding still open. One that was blocking and doesn't meet it now counts as non-blocking: reply on its thread, opening with `**now non-blocking**` and then the reason, and count it in `nonblocking`. `review-threads.sh` reads that opening as the thread's new label, so whoever actions the review hands it on. Don't make an earlier non-blocking finding blocking unless new evidence shows it meets the test; then reply opening with `**now blocking**` and the evidence.
 
 Say in the summary which round this is, and that the narrower bar applied.
 
