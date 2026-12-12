@@ -307,6 +307,9 @@ AL_HOOK_TIME_LIMIT=1 hook 2 "a command too long to check in time is refused" "$(
 hook 2 "author posts a PR review" "$(bash_in 'gh pr review 3 --comment -b ok' "$REPO" author)"
 hook 2 "author posts a review through the API" "$(bash_in 'gh api -X POST repos/o/r/pulls/3/reviews -f body=ok' "$REPO" author)"
 hook 2 "author writes the verdict marker" "$(bash_in 'gh pr comment 3 -b "<!-- loop-review: {} -->"' "$REPO" author)"
+hook 2 "author re-labels a finding non-blocking" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="**now non-blocking** it is minor"' "$REPO" author)"
+hook 2 "author re-labels a finding blocking" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="**now blocking** see above"' "$REPO" author)"
+hook 2 "author re-labels a finding through MCP" "$(jq -cn --arg d "$REPO" '{hook_event_name:"PreToolUse", tool_name:"mcp__github__add_reply_to_pull_request_comment", cwd:$d, agent_type:"author", tool_input:{owner:"o", repo:"r", pullNumber:3, commentId:9, body:"**now non-blocking** minor"}}')"
 hook 0 "author replies on a thread" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="fixed in abc"' "$REPO" author)"
 hook 0 "author resolves a thread through GraphQL" "$(bash_in 'gh api graphql -f query="mutation { resolveReviewThread(input: {threadId: \"x\"}) { thread { id } } }"' "$REPO" author)"
 hook 0 "the parent may post a review" "$(bash_in 'gh pr review 3 --comment -b ok')"
@@ -315,6 +318,7 @@ hook 0 "the parent may post a review" "$(bash_in 'gh pr review 3 --comment -b ok
 
 hook 0 "reviewer posts a review from a file" "$(bash_in 'gh api -X POST repos/o/r/pulls/3/reviews --input /tmp/review.json' "$REPO" cold-reviewer)"
 hook 0 "reviewer replies on a thread" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="no event=APPROVE here"' "$REPO" cold-reviewer)"
+hook 0 "reviewer re-labels a finding" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="**now non-blocking** no longer meets the bar"' "$REPO" cold-reviewer)"
 hook 2 "reviewer resolves a thread with resolve-thread.sh" "$(bash_in 'bash ~/.agents/plugins/cold-review/skills/cold-review/resolve-thread.sh https://github.com/o/r/pull/1 5001' "$REPO" cold-reviewer)"
 hook 2 "reviewer runs resolve-thread.sh directly" "$(bash_in 'cd /tmp && ./resolve-thread.sh https://github.com/o/r/pull/1 5001' "$REPO" cold-review:cold-reviewer)"
 hook 0 "author resolves a thread with resolve-thread.sh" "$(bash_in 'bash plugins/cold-review/skills/cold-review/resolve-thread.sh https://github.com/o/r/pull/1 5001' "$REPO" author)"

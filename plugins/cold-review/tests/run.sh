@@ -252,6 +252,13 @@ jq '. + [{"id": 5503, "pull_request_review_id": 777001, "in_reply_to_id": 5001, 
   "$RELABEL/comments.json" >"$RELABEL/c2.json" && mv "$RELABEL/c2.json" "$RELABEL/comments.json"
 expect "the newest relabel wins" "$(GH_FIXTURE_DIR="$RELABEL" bash "$THREADS" "$URL" 2>/dev/null | jq -r '.threads[0].label')" blocking
 
+# Only the account that posted the finding can re-label it.
+jq '. + [{"id": 5504, "pull_request_review_id": 777001, "in_reply_to_id": 5002, "body": "**now non-blocking** this is fine.", "user": {"login": "outsider"}}]' \
+  "$RELABEL/comments.json" >"$RELABEL/c3.json" && mv "$RELABEL/c3.json" "$RELABEL/comments.json"
+jq '(.[] | select(.id == 5002) | .body) |= "**blocking** · correctness\n\nIt drops a message."' \
+  "$RELABEL/comments.json" >"$RELABEL/c3.json" && mv "$RELABEL/c3.json" "$RELABEL/comments.json"
+expect "ignores a re-label from another account" "$(GH_FIXTURE_DIR="$RELABEL" bash "$THREADS" "$URL" 2>/dev/null | jq -r '.threads[1].label')" blocking
+
 EMPTY="$T/noreviews"
 cp -R "$GH_FIXTURE_DIR" "$EMPTY"
 echo '[]' >"$EMPTY/reviews.json"

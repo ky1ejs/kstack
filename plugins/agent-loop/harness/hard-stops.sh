@@ -14,7 +14,8 @@
 #   - merge a PR that fails the merge gate (merge-gate.sh), or merge in a way
 #     the gate can't check
 #   - change the repo's settings, rules, keys or collaborators on the host
-#   - post a loop-review verdict or a PR review from a named agent other than
+#   - post a loop-review verdict, a re-label reply (**now non-blocking** or
+#     **now blocking**) or a PR review from a named agent other than
 #     the cold reviewer, or anything but reviews and replies from the reviewer
 #
 # This is a short deny list, not a sandbox. It reads the command as text:
@@ -707,6 +708,8 @@ SEG_EOF
   # A named agent other than the reviewer never sends the verdict marker.
   if [ "$IS_REVIEWER" = 0 ] && [ -n "$AGENT_TYPE" ]; then
     case "$TEXT" in *loop-review:*) al_add_reason "Only the cold reviewer posts a loop-review verdict." ;; esac
+    case "$TEXT" in *'**now non-blocking**'*|*'**now blocking**'*)
+      al_add_reason "Only the cold reviewer re-labels a finding (**now non-blocking** or **now blocking**)." ;; esac
   fi
 
   while IFS= read -r pat; do
@@ -757,6 +760,10 @@ if [ -n "$MCP_TOOL" ]; then
       case "$MCP_INPUT" in *loop-review:*)
         al_add_reason "Only the cold reviewer posts a loop-review verdict." ;;
       esac ;;
+    esac
+    # A re-label changes a finding's label for whoever actions the review.
+    case "$MCP_INPUT" in *'**now non-blocking**'*|*'**now blocking**'*)
+      al_add_reason "Only the cold reviewer re-labels a finding (**now non-blocking** or **now blocking**)." ;;
     esac
   fi
 fi

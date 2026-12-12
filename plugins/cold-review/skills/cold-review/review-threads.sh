@@ -30,9 +30,11 @@ set -euo pipefail
 #                    resolved, replies: [ { id, author, body } ] } ]
 #   }
 # "label" is "blocking", "non-blocking" or null, read from the comment's
-# opening "**blocking**" or "**non-blocking**", unless a reply opens with
-# "**now non-blocking**" or "**now blocking**": the newest such reply's label
-# then wins (REVIEW.md: From round 3). "originalLabel" is the comment's own.
+# opening "**blocking**" or "**non-blocking**", unless a reply from the
+# account that posted the finding opens with "**now non-blocking**" or
+# "**now blocking**": the newest such reply's label then wins (REVIEW.md: From
+# round 3). Anyone else's reply never changes it. "originalLabel" is the
+# comment's own.
 # "commentId" is the comment to reply to and the one resolve-thread.sh takes.
 # "reviewId" is the review that opened the thread. Replies are oldest first. "rounds" counts every cold
 # review on the PR, whatever REVIEW_ID says (lib/cold-reviews.jq): "full" is the
@@ -159,7 +161,8 @@ jq -n -L "$JQ_LIB" \
         reviewId: .pull_request_review_id,
         path, line: (.line // .original_line), side: (.side // "RIGHT"),
         originalLabel: ((.body // "") | finding_label),
-        label: (([$all[0][] | select(.in_reply_to_id == $c.id)] | sort_by(.id)
+        label: (([$all[0][] | select(.in_reply_to_id == $c.id)
+                  | select(.user.login == $c.user.login)] | sort_by(.id)
                  | map((.body // "") | relabel) | map(select(. != null)) | last)
                 // ((.body // "") | finding_label)),
         body: (.body // ""),
