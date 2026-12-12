@@ -36,6 +36,7 @@ function stubGitHub(state) {
         },
         get: async () => ({ data: state.pull }),
         listCommits: async () => ({ data: (state.commits ?? []).map((message) => ({ commit: { message } })) }),
+        listFiles: async () => ({ data: (state.files ?? ["package.json", "package-lock.json"]).map((filename) => ({ filename })) }),
       },
     },
   };
@@ -253,6 +254,9 @@ test("passes, approves and sets to auto-merge Dependabot's minor and patch updat
       branch: "dependabot/github_actions/actions-1a2b3c",
     },
     "the branch isn't Dependabot's": { pull: { ...base.pull, head: { ...base.pull.head, ref: "minor-bump" } }, branch: "minor-bump" },
+    "it changes a file under .github": { files: ["package.json", ".github/actions/setup/action.yml"] },
+    "it changes more files than one page lists": { files: Array.from({ length: 100 }, (_, i) => `lib/${i}.js`) },
+    "an admin requested changes": { reviews: [review("alex", "CHANGES_REQUESTED", "c")] },
   };
   for (const [reason, change] of Object.entries(needsApproval)) {
     Object.assign(state, structuredClone(base), change);
@@ -298,6 +302,24 @@ test("approver sets a Dependabot update to auto-merge once, at the commit the ga
   state.pull.auto_merge = { merge_method: "merge" };
   await approve(true);
   assert.equal(merges.length, 1);
+
+  // GitHub refuses auto-merge on a PR that can already merge, so the app merges it at that commit instead.
+  const merged = [];
+  approver.rest.pulls.merge = async (args) => merged.push([args.pull_number, args.sha, args.merge_method]);
+  approver.graphql = async () => {
+    throw new Error("Pull request Pull request is in clean status");
+  };
+  state.pull.auto_merge = null;
+  await approve(true);
+  assert.deepEqual(merged, [[12, "c", "merge"]]);
+
+  // Any other refusal fails the job.
+  approver.graphql = async () => {
+    throw new Error("Resource not accessible by integration");
+  };
+  await assert.rejects(approve(true), /Resource not accessible/);
+  assert.equal(merged.length, 1);
+  approver.graphql = async (query, variables) => merges.push(variables);
 
   // The PR moved on, so neither happens.
   state.pull = { ...state.pull, auto_merge: null, head: { sha: "d" } };

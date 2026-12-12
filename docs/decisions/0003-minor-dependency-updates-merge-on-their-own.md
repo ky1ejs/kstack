@@ -8,7 +8,7 @@ Repos following these rules handled Dependabot's pull requests in different ways
 
 ## Choice
 
-The review gate passes a Dependabot pull request when Dependabot opened it and made every push to its branch, no dependency in it is a major, and it isn't a GitHub Actions update. The approver app then approves it and sets it to auto-merge, so it merges once CI passes. Majors, GitHub Actions updates, updates with no update type, and any branch someone else pushed to wait for an admin's approval.
+The review gate passes a Dependabot pull request when Dependabot opened it and made every push to its branch, no dependency in it is a major, and it isn't a GitHub Actions update. The approver app then approves it and sets it to auto-merge, so it merges once CI passes. Majors, GitHub Actions updates and anything else that changes `.github/`, updates with no update type, and any branch someone else pushed to wait for an admin's approval. An admin holds back one update by requesting changes on it.
 
 ## Reason
 

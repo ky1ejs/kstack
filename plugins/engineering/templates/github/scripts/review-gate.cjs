@@ -3,7 +3,7 @@
 // The default branch's ruleset requires the review-gate commit status. It passes when an admin approved the PR's latest commit,
 // or when an admin opened the PR from this repository and admins made every push to its branch. In that case the
 // approver app also approves the PR, so it can auto-merge once its checks pass. It also passes Dependabot's minor and
-// patch updates, outside GitHub Actions, which the approver app approves and sets to auto-merge.
+// patch updates that change nothing under .github/, which the approver app approves and sets to auto-merge.
 //
 // Tested by review-gate.test.cjs (`node --test .github/scripts/review-gate.test.cjs`).
 
@@ -101,8 +101,8 @@ function updateTypes(message) {
   return names.length > 0 && types.length === names.length ? types : null;
 }
 
-// Whether a PR is Dependabot's minor or patch update outside the reviewed ecosystems, with every push to its
-// branch made by Dependabot. Once anyone else pushes, the PR needs an admin's approval.
+// Whether a PR is Dependabot's minor or patch update outside the reviewed ecosystems and .github/, with every
+// push to its branch made by Dependabot. Once anyone else pushes, the PR needs an admin's approval.
 async function dependabotUnattended(gate, pull) {
   const { github, context } = gate;
   if (pull.user?.login !== DEPENDABOT) return false;
@@ -111,6 +111,9 @@ async function dependabotUnattended(gate, pull) {
   if (prefix !== "dependabot" || !ecosystem || REVIEWED_ECOSYSTEMS.includes(ecosystem)) return false;
   const pushes = await pushesSinceCreation(gate, pull.head.ref, pull.head.sha);
   if (!pushes?.every((push) => push.actor?.login === DEPENDABOT)) return false;
+  // An update that touches .github/ changes what CI runs, whatever its branch is called, so it waits for a person.
+  const { data: files } = await github.rest.pulls.listFiles({ ...context.repo, pull_number: pull.number, per_page: 100 });
+  if (files.length === 100 || files.some((file) => file.filename.startsWith(".github/"))) return false;
   const { data: commits } = await github.rest.pulls.listCommits({ ...context.repo, pull_number: pull.number, per_page: 100 });
   if (commits.length === 0) return false;
   return commits.every((commit) => updateTypes(commit.commit.message)?.every((type) => UNATTENDED_UPDATES.includes(type)));
@@ -124,9 +127,6 @@ async function evaluate(gate, pull) {
   if (await adminsMadeEveryPush(gate, pull)) {
     return { state: "success", description: "Admins made every push to this branch.", approve: true };
   }
-  if (await dependabotUnattended(gate, pull)) {
-    return { state: "success", description: "Dependabot's minor or patch update.", approve: true, merge: true };
-  }
 
   // Reviews come oldest first, so each reviewer's last decision wins.
   const reviews = await github.paginate(github.rest.pulls.listReviews, { ...context.repo, pull_number: pull.number });
@@ -137,10 +137,14 @@ async function evaluate(gate, pull) {
   let approver = null;
   for (const [login, review] of decisions) {
     if (!(await isAdmin(login))) continue;
+    // Also how an admin holds back one Dependabot update: the gate stops passing it and setting it to auto-merge.
     if (review.state === "CHANGES_REQUESTED") return { state: "pending", description: `${login} requested changes.` };
     if (review.state === "APPROVED" && review.commit_id === sha) approver ??= login;
   }
   if (approver) return { state: "success", description: `${approver} approved ${sha.slice(0, 7)}.` };
+  if (await dependabotUnattended(gate, pull)) {
+    return { state: "success", description: "Dependabot's minor or patch update.", approve: true, merge: true };
+  }
   return { state: "pending", description: `Waiting for an admin to approve ${sha.slice(0, 7)}.` };
 }
 
@@ -190,7 +194,8 @@ async function runGate({ github, context, core }, { attempts = 5, delayMs = 3000
   return verdict.merge ? { number: pull.number, sha: pull.head.sha, merge: true } : { number: pull.number, sha: pull.head.sha };
 }
 
-// How the approver app merges the PRs it sets to auto-merge. Use one of the methods the default branch's ruleset allows.
+// How the approver app merges Dependabot's updates. It must be one of the merge methods the repository's settings
+// and the default branch's ruleset allow: "MERGE", "SQUASH" or "REBASE".
 const MERGE_METHOD = "MERGE";
 
 // Approves a PR at sha as the approver app, unless the PR has moved on or the app already approved that commit.
@@ -207,14 +212,22 @@ async function approve({ github, context, core }, { approver, appLogin, number, 
     core.notice(`Approved #${number} at ${sha.slice(0, 7)}.`);
   }
   if (!merge || pull.auto_merge) return;
-  // expectedHeadOid makes GitHub refuse if the PR moved on after the read above.
-  await approver.graphql(
-    `mutation($id: ID!, $sha: GitObjectID!, $method: PullRequestMergeMethod!) {
-      enablePullRequestAutoMerge(input: { pullRequestId: $id, expectedHeadOid: $sha, mergeMethod: $method }) { clientMutationId }
-    }`,
-    { id: pull.node_id, sha, method: MERGE_METHOD },
-  );
-  core.notice(`Set #${number} to auto-merge at ${sha.slice(0, 7)}.`);
+  try {
+    // expectedHeadOid makes GitHub refuse if the PR moved on after the read above.
+    await approver.graphql(
+      `mutation($id: ID!, $sha: GitObjectID!, $method: PullRequestMergeMethod!) {
+        enablePullRequestAutoMerge(input: { pullRequestId: $id, expectedHeadOid: $sha, mergeMethod: $method }) { clientMutationId }
+      }`,
+      { id: pull.node_id, sha, method: MERGE_METHOD },
+    );
+    core.notice(`Set #${number} to auto-merge at ${sha.slice(0, 7)}.`);
+  } catch (error) {
+    // GitHub won't set auto-merge on a PR that can already merge, as when its checks passed before this approval.
+    // Merge it now instead, at the commit the gate checked.
+    if (!/clean status/i.test(error.message)) throw error;
+    await approver.rest.pulls.merge({ ...context.repo, pull_number: number, sha, merge_method: MERGE_METHOD.toLowerCase() });
+    core.notice(`Merged #${number} at ${sha.slice(0, 7)}.`);
+  }
 }
 
 module.exports = { runGate, approve };
