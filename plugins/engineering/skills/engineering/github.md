@@ -1,6 +1,6 @@
 # GitHub
 
-Rules for a repository on GitHub: its settings, the rules on its default branch and tags, how pull requests get approved, GitHub Actions, and Dependabot. Read `any-tech.md` too. `github-setup.md` beside this file has the commands that apply these rules to a repo, in order.
+Rules for a repository on GitHub: its settings, the rules on its default branch and tags, how pull requests get approved and labelled, GitHub Actions, and Dependabot. Read `any-tech.md` too. `github-setup.md` beside this file has the commands that apply these rules to a repo, in order.
 
 The plugin's `checks/check-github-repo.sh` reads a repo's settings and prints each rule below as ok, missing or unknown. It changes nothing. With `--plan` it also prints the command that would fix each missing rule.
 
@@ -39,6 +39,14 @@ Pull requests opened and pushed only by admins merge without waiting for a secon
 
 The tests for the gate's logic are `scripts/review-gate.test.cjs` (`node --test`). Copy them with the script.
 
+## Pull request labels
+
+- **In a repo with more than one platform or service, every pull request is labelled with the ones it changes** (`templates/github/labeler.yml`, `workflows/pr-labels.yml`). A reviewer sees at a glance what a change reaches, the pull request list filters by area, and a change that reaches more than its title says stands out. The labels come from the paths changed, so nobody has to remember them. A repo with one platform and one service gets nothing from them; skip it there.
+- **One label per platform or service, named after it (`ios`, `backend`, `web`), plus `ci` for `.github/`, all in one colour.** Short names are quick to filter on (`label:ios`), and one colour keeps them apart from the release labels.
+- **The labeler runs from `workflow_run` after PR events, like the review gate, never from `pull_request_target`.** The labeler's own README suggests `pull_request_target` so that a fork's pull request gets a write token. That trigger is the one GitHub Actions rule below bans, and on a public repo it also needs an Actions policy since 2 December 2026. Under `workflow_run` the workflow and `.github/labeler.yml` are the default branch's copies, the token can write even for a fork, and no policy is needed.
+- **Create the labels before the labeler runs, and give it `pull-requests: write` only.** Creating a missing label needs `issues: write`, which would also let the token edit every issue. A label missing from the repo leaves the run green with only a warning and the pull request unlabelled, so `check-github-repo.sh` checks that every label in `.github/labeler.yml` exists.
+- **Match on changed files only, and sync.** Branch-name rules never match under `workflow_run`. `sync-labels` takes an area's label off a pull request that stops changing it; labels the config doesn't name stay.
+
 ## Tags and releases
 
 - **A tag ruleset on all tags blocks creating, updating and deleting them, with a bypass only for admins and the GitHub Actions app** (`templates/github/ruleset-tags.json`). A moved tag changes what every user of that version installs. Cover all tags, not just `v*`: some package managers read a tag with or without the `v` as a version.
@@ -50,7 +58,7 @@ The tests for the gate's logic are `scripts/review-gate.test.cjs` (`node --test`
 
 - **Workflows get a read-only token by default, and every workflow sets top-level `permissions:`** (`{}` or `contents: read`), granting more per job. A job that runs a pull request's code then can't push, tag or set the gate's status, even through GitHub Actions' bypass.
 - **Pin every action to a commit SHA, and turn on "Require actions to be pinned to a full-length commit SHA".** A tag can be moved to other code. The plugin's `checks/check-actions-pinned.sh` finds unpinned references in CI; the setting makes GitHub refuse to run them. Run the script before turning the setting on.
-- **Don't use `pull_request_target`.** It runs with the default branch's secrets on a pull request's event, and checking out the pull request's code in it hands that code the secrets. GitHub has blocked it by default on public repos since 2 December 2026, so it would also need a repo policy to allow it. Use `pull_request` plus `workflow_run`, as the review gate does.
+- **Don't use `pull_request_target`.** It runs with the default branch's secrets on a pull request's event, and checking out the pull request's code in it hands that code the secrets. GitHub has blocked it by default on public repos since 2 December 2026, so it would also need a repo policy to allow it. Use `pull_request` plus `workflow_run`, as the review gate and the labeler do.
 - **Workflows from outside contributors' forks wait for approval: every outside contributor on a public repo; on a private repo, fork pull requests get no write token and no secrets.** A first-time contributor's workflow can otherwise spend the repo's minutes or probe its CI.
 
 ## Environments and secrets

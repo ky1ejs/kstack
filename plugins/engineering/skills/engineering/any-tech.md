@@ -17,6 +17,18 @@ Rules for every project, whatever its language or platform.
 - **Use Git LFS for large or regenerated binary assets.** Screenshots, installer backgrounds, video and audio qualify; small icons do not. LFS adds a storage quota and needs `lfs: true` in every CI checkout. Before moving README screenshots into LFS, confirm that LFS images render in the repo host's README view.
 - **Keep decision records as their own notes in `docs/decisions/`.** One short numbered markdown file per settled choice: the context, the choice, the reason, the date and what would reopen it. The folder's `README.md` lists one line per record, and the repo's agent guidance (`AGENTS.md` or similar) holds one line pointing at that folder. Agents read the index and open only the records that touch their task, so the agent guidance stays short as decisions pile up. A changed decision gets a new record that supersedes the old one; the old one stays.
 
+## Dead code
+
+- **CI fails on dead code, with one checker per language, as a required check.** Unused files, exports, declarations and dependencies cost every reader, agent or person, time to read past, and keep dependencies and build time alive for nothing. Refactors leave them behind most, and agents refactor a lot. A check on each pull request catches them in the change that orphaned them, while its author still knows whether they are safe to delete. Run it through a script named `dead-code` where the stack has scripts, so the command reads the same in every repo.
+- **Delete what it finds; don't comment it out or silence it.** Version control keeps the old code. Silence a finding with the tool's ignore comment only when the code is used where the tool can't see, such as through reflection, a framework's runtime lookup or a config file, and put the reason beside it.
+- **Exclude generated code, mocks and tests from the report.** Nobody deletes from generated code by hand, and test helpers are used only by tests.
+- **TypeScript and JavaScript: Knip** (`templates/dead-code/knip.jsonc`). It finds unused files, exports and dependencies, and its plugins find the entry points of most frameworks and tools by themselves. List only entry files nothing imports, such as servers, workers and scripts.
+- **Swift: Periphery** (`templates/dead-code/periphery.yml`), pinned to a release with its SHA-256. Cut uses the `agoodkind/periphery` fork because its notes record the original, `peripheryapp/periphery`, as archived, and older releases misread `@State` under Xcode 27; check both still hold when you set it up. Scan the index store of a Release build; `apple.md` says why.
+- **Go: `deadcode`** from the Go team, recorded as a tool in `go.mod`. It finds functions that no program or test reaches, so it suits modules that build programs; it doesn't report unused types, fields or constants.
+- **Shell: ShellCheck,** which catches unused variables. No tool reliably finds unused shell functions, so review covers them.
+
+`templates/dead-code/dead-code.yml` has a CI job for each.
+
 ## Dependencies
 
 Add a dependency when one of these holds:

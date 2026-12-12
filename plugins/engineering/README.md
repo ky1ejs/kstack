@@ -17,7 +17,7 @@ engineering/
   skills/engineering/
     SKILL.md                        the index: which area to read, how to apply and review the rules
     any-tech.md                     shipping, repository, dependencies, design for verification, security
-    github.md                       GitHub: settings, rulesets, review gate and approver app, Actions, environments, Dependabot
+    github.md                       GitHub: settings, rulesets, review gate and approver app, pull request labels, Actions, environments, Dependabot
     github-setup.md                 the commands that apply github.md to a repo, in order
     apple.md                        iOS and macOS: project, signing, release, platform services
   checks/                           optional scripts a repo copies in or a person runs (below)
@@ -26,7 +26,8 @@ engineering/
     check-actions-pinned.sh         every GitHub Actions reference pinned to a commit SHA
     check-github-repo.sh            a GitHub repo's settings against github.md; read-only, prints fixes with --plan
   templates/engineering-checks.yml  GitHub Actions workflow that runs the repo checks
-  templates/github/                 rulesets, Dependabot config, release notes config, review gate workflows and script
+  templates/github/                 rulesets, Dependabot config, release notes config, review gate and labeler workflows and script, labeler config
+  templates/dead-code/              Knip and Periphery configs, and a CI job per stack that fails on dead code
   tests/run.sh                      tests for the checks, with stub Apple tools and a stub gh
 ```
 
@@ -102,7 +103,7 @@ These scripts don't cover the other rules yet, though some could be scripted lat
 
 ## Checking a GitHub repo's settings
 
-`checks/check-github-repo.sh` reads a repo's settings, rulesets, environments, Dependabot config and workflows, and prints each rule in `github.md` as `ok`, `missing` or `unknown`. It only reads. With `--plan` it prints the `gh` command that would fix each missing rule, for a person to read and run; `skills/engineering/github-setup.md` walks through them in order. Most settings can be read only by an admin, so run it signed in as one; it doesn't belong in CI, whose token can't read them. It needs `gh` and `jq`.
+`checks/check-github-repo.sh` reads a repo's settings, rulesets, environments, Dependabot and labeler configs, labels and workflows, and prints each rule in `github.md` as `ok`, `missing` or `unknown`. It only reads. With `--plan` it prints the `gh` command that would fix each missing rule, for a person to read and run; `skills/engineering/github-setup.md` walks through them in order. Most settings can be read only by an admin, so run it signed in as one; it doesn't belong in CI, whose token can't read them. It needs `gh` and `jq`.
 
 ```
 checks/check-github-repo.sh --repo OWNER/REPO --check build --plan

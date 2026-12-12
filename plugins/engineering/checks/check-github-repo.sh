@@ -412,7 +412,7 @@ else
   done
 fi
 
-# Files on the default branch: Dependabot's config and the workflows.
+# Files on the default branch: Dependabot's config, the labeler's config and the workflows.
 file_text() { # file_text <path>: the file's text on the default branch
   local json
   json=$(get "repos/$REPO/contents/$1?ref=$BRANCH") || return 1
@@ -428,6 +428,39 @@ elif not_found; then
   missing "Dependabot updates GitHub Actions" "# Copy templates/github/dependabot.yml to .github/dependabot.yml and add the repo's package managers."
 else
   unknown "Dependabot updates GitHub Actions (couldn't read .github/dependabot.yml)"
+fi
+
+# Area labels: every label .github/labeler.yml names must exist, since the
+# labeler's token can't create one and a missing label only warns. A repo with
+# no labeler config isn't checked: it may have one platform and one service.
+if LAB=$(file_text .github/labeler.yml) || LAB=$(file_text .github/labeler.yaml); then
+  # Top-level keys are the label names: "name:" alone on its line, maybe quoted.
+  want=$(printf '%s\n' "$LAB" | tr -d '\r' \
+    | sed -nE 's/^([^[:space:]#-][^#]*[^[:space:]#]|[^[:space:]#-]):[[:space:]]*(#.*)?$/\1/p' \
+    | sed -E "s/^\"(.*)\"\$/\\1/; s/^'(.*)'\$/\\1/")
+  if [ -z "$want" ]; then
+    ok "every label in .github/labeler.yml exists (it names none)"
+  elif HAVE=$(get_all "repos/$REPO/labels?"); then
+    lacking=""
+    fixes=()
+    while IFS= read -r label; do
+      [ -n "$label" ] || continue
+      # GitHub matches label names without regard to case.
+      if ! printf '%s' "$HAVE" | jq -e --arg l "$label" 'any(.[]; (.name | ascii_downcase) == ($l | ascii_downcase))' >/dev/null; then
+        lacking="$lacking${lacking:+, }$label"
+        fixes+=("gh api -X POST repos/$REPO/labels -f $(printf '%q' "name=$label") -f color=1D76DB")
+      fi
+    done <<<"$want"
+    if [ -z "$lacking" ]; then
+      ok "every label in .github/labeler.yml exists"
+    else
+      missing "every label in .github/labeler.yml exists (not: $lacking)" "${fixes[@]}"
+    fi
+  else
+    unknown "every label in .github/labeler.yml exists (couldn't list the repo's labels)"
+  fi
+elif ! not_found; then
+  unknown "every label in .github/labeler.yml exists (couldn't read it)"
 fi
 
 if WFS=$(get "repos/$REPO/contents/.github/workflows?ref=$BRANCH"); then

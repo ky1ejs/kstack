@@ -9,6 +9,7 @@ Rules for Apple-platform apps. `any-tech.md` applies too.
 - **Set the deployment target explicitly.** A default that moves with the Xcode version changes who can install the app without anyone deciding it.
 - **Use Swift strict concurrency from the first commit.** Adopting it later costs more.
 - **Decide sandboxing and entitlements at the start.** They constrain the design.
+- **Scan for dead code on a Release build, and wrap preview-only helpers in `#if DEBUG`.** A Debug build compiles helpers that only `#Preview` blocks use, and Periphery can't see the previews, so it reports the helpers as unused. In Release they aren't compiled, so they drop out of the scan, and anything left that nothing uses is real dead code. `any-tech.md` (Dead code) has the tool and the template.
 
 ## Identity and signing
 

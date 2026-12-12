@@ -111,8 +111,21 @@ Copy into the repo:
 | `scripts/review-gate.cjs`, `scripts/review-gate.test.cjs` | `.github/scripts/` |
 | `release.yml` | `.github/release.yml`, if the repo publishes releases |
 | `dependabot.yml` | `.github/dependabot.yml`, with an entry per package manager |
+| `labeler.yml`, `workflows/pr-labels.yml` | `.github/labeler.yml`, `.github/workflows/pr-labels.yml`, in a repo with more than one platform or service |
 
 In `pr-events.yml`, replace `main` with `DEFAULT_BRANCH`. Replace each `<commit sha>` with the full SHA of the release named in the comment beside it, run the gate's tests in CI (`node --test .github/scripts/review-gate.test.cjs`), and give every workflow top-level `permissions:`. Merge this as a pull request before step 6, since the ruleset requires the `review-gate` status these workflows set.
+
+In `labeler.yml`, list the repo's own platforms and services in place of the examples. Create each label it names before the next pull request after this one merges, one command per label, with the label's name and the folder it covers:
+
+```
+gh api -X POST repos/OWNER/REPO/labels -f name=LABEL -f color=1D76DB -f 'description=Changes FOLDER/'
+```
+
+The labels the repo already has:
+
+```
+gh api --paginate 'repos/OWNER/REPO/labels?per_page=100' --jq '.[].name'
+```
 
 ## 5. Pin actions
 

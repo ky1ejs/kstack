@@ -342,6 +342,21 @@ expect "no Dependabot config" 1 "$G" --repo o/r
 expect_out "Dependabot named" "missing: Dependabot updates GitHub Actions"
 
 good_repo
+fix_file .github/labeler.yml '# Areas\nbackend: # the API\n  - changed-files:\n      - any-glob-to-any-file: backend/**\n"web app":\n- changed-files:\n  - any-glob-to-any-file: web/**\nIOS:\n  - changed-files:\n      - any-glob-to-any-file: ios/**\nx:\n  - changed-files:\n      - any-glob-to-any-file: x/**\n'
+fix 'repos/o/r/labels?&per_page=100&page=1' '[{"name": "backend"}, {"name": "ios"}, {"name": "dependencies"}]'
+expect "labels the labeler names are missing" 1 "$G" --repo o/r --plan
+expect_out "missing labels named, case ignored" "missing: every label in .github/labeler.yml exists (not: web app, x)"
+expect_out "plan creates a label with a space" 'gh api -X POST repos/o/r/labels -f name=web\ app -f color=1D76DB'
+fix 'repos/o/r/labels?&per_page=100&page=1' '[{"name": "backend"}, {"name": "ios"}, {"name": "web app"}, {"name": "x"}]'
+expect "every label exists" 0 "$G" --repo o/r
+expect_out "labels ok" "ok: every label in .github/labeler.yml exists"
+touch "$FIX/repos_o_r_labels__per_page_100_page_1.403"
+expect "labels unreadable" 3 "$G" --repo o/r
+good_repo
+expect "no labeler config isn't checked" 0 "$G" --repo o/r
+if grep -q "labeler" "$WORK/out"; then FAILS=$((FAILS + 1)); echo "FAIL: labels checked with no labeler config"; cat "$WORK/out"; else PASS=$((PASS + 1)); fi
+
+good_repo
 fix 'repos/o/r/rulesets?targets=tag&per_page=100&page=1' '[]'
 expect "no tag ruleset" 1 "$G" --repo o/r
 
