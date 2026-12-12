@@ -361,7 +361,7 @@ A task is at a limit when `tries` has reached the failure limit in `GOAL.md`, or
 
 **Labels.** Every item gets the goal's label. Follow-ups also get `follow-up`. Decisions get `needs-human`, and `loop-read` once the parent has acted on their answer. The task that fixes a red main, and its PR, get `main-fix`; only you set it.
 
-**Loop state.** On each task, in custom fields if the tool has them, otherwise as the last line of the description, rewritten in place:
+**Loop state.** On each task, in custom fields if the tool has them, otherwise as the last line of the description, after a blank line so it doesn't join the line above, rewritten in place:
 
 ```
 loop-state: {"owner": "abc-12/author-2", "tier": "fast", "escalated_round": null, "branch": "loop/auth/abc-12", "worktree": "/code/loop-auth-abc-12", "pr": 41, "stage": "actioning review", "review_cycle": 1, "counted_review": 6275328303, "handled_review": null, "limit_lifted_by": null, "tries": 1}
@@ -382,9 +382,12 @@ You write your fields before starting an author or after it reports back, never 
 
 ```
 Round 7 (2026-12-06 09:10)
-Main: green at 3f2a91c.
-ABC-12 (#41): review found 2 blocking, 1 non-blocking. Author fixed both blocking, handed the non-blocking one to follow-up ABC-16, replied and resolved 3 threads. Re-review started.
-ABC-9 (#38): merged as 7c01d2e. Rebased, CI green on 5b9e0aa, 0 open threads. Main green after merge.
-Started ABC-15 on the strong tier.
-Decisions: ABC-17 answered A (use the existing session table). Raised ABC-18 (approve: a merge that deploys).
+
+- Main: green at 3f2a91c.
+- ABC-12 (#41): review found 2 blocking, 1 non-blocking. Author fixed both blocking, handed the non-blocking one to follow-up ABC-16, replied and resolved 3 threads. Re-review started.
+- ABC-9 (#38): merged as 7c01d2e. Rebased, CI green on 5b9e0aa, 0 open threads. Main green after merge.
+- Started ABC-15 on the strong tier.
+- Decisions: ABC-17 answered A (use the existing session table). Raised ABC-18 (approve: a merge that deploys).
 ```
+
+Each line after the heading is a list item, so it stays on its own line wherever the tracker renders Markdown. A blank line separates the heading from the list and one round from the next.
