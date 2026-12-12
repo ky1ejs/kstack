@@ -71,6 +71,6 @@ The pull request's title says what users get, since release notes come from titl
 
 A person merges a major. Don't merge it or turn on auto-merge yourself, even where the review gate passed it because an admin's token made every push. Ask for their review.
 
-Inside an agent loop the parent merges any task that passes the merge gate, so the author has to stop that. Once the pull request is open and CI is green, set the task to blocked with a comment saying its merge needs a person because it moves a dependency to a new major. The parent turns that into an approve decision (`LOOP.md` step 6) and merges only on the human's yes. A repo where loops work majors can also list "merging a major dependency update" under **Ask first** in the goal's `GOAL.md`, so the parent asks even if an author doesn't.
+Inside an agent loop the parent merges any task that passes the merge gate, so the author has to stop that. Once its review is actioned and CI is green, set the task to blocked with a comment saying its merge needs a person because it moves a dependency to a new major. The parent turns that into an approve decision (`LOOP.md` step 6) and merges only on the human's yes. A repo where loops work majors can also list "merging a major dependency update" under **Ask first** in the goal's `GOAL.md`, so the parent asks even if an author doesn't.
 
 When every pull request from step 1 is merged, stays open with a stated reason, or is ignored in the config with one, the run is done.
