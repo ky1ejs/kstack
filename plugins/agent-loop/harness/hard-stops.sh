@@ -482,33 +482,43 @@ marker_in_cmd() {
   printf '%s\n' "$CMD" | grep -Fq -e '**now non-blocking**' -e '**now blocking**'
 }
 
-# reply_relabels <segment>: true when a PR comment or reply posted through the
-# API opens with a re-label marker. A body the hook can read is checked only at
-# its start: an inline body=, a -F body=@<file>, or an --input <file> whose
-# JSON body does. Where it can't read the body before the command runs, any
-# marker in the command text counts: a body on stdin, an inline body made by
-# $(...) or a variable, and a body file, which the same command may write.
+# reply_relabels <segment>: 0 when a PR comment or reply posted through the API
+# opens with a re-label marker, 1 when it doesn't, and 2 when it names a body
+# file the hook can't read. A body the hook can read is checked only at its
+# start: an inline body=, a -F body=@<file>, or an --input <file> whose JSON
+# body does. Where it can't read the body before the command runs, any marker
+# in the command counts: a body on stdin, an inline body made by $(...) or a
+# variable, and a body file, which the same command may write. A segment whose
+# inline body it read is added to READ_REPLY_SEGS, so the whole-command check
+# leaves a marker partway through that body alone.
+READ_REPLY_SEGS=""
+body_file_readable() {
+  case "$1" in /*|"~"*) ;; *) [ "$MOVES" = 1 ] && return 1 ;; esac
+  [ -r "$(abs_path "$1")" ]
+}
 reply_relabels() {
   local seg=$1 body file
   case " $seg " in
-    *" --input - "*|*" --input=- "*|*"body=@- "*) marker_in_cmd && return 0 ;;
+    *" --input - "*|*" --input=- "*|*"body=@- "*) marker_in_cmd && return 0; return 1 ;;
   esac
   file=$(printf '%s\n' "$seg" | sed -nE 's/.*--input[ =]([^ ]+).*/\1/p')
   if [ -n "$file" ] && [ "$file" != - ]; then
     marker_in_cmd && return 0
-    file=$(abs_path "$file")
-    [ -r "$file" ] && jq -r '.body // empty' "$file" 2>/dev/null | opens_with_relabel && return 0
+    body_file_readable "$file" || return 2
+    jq -r '.body // empty' "$(abs_path "$file")" 2>/dev/null | opens_with_relabel && return 0
   fi
   file=$(printf '%s\n' "$seg" | sed -nE 's/.*(-F|--field)[ =]?body=@([^ ]+).*/\2/p')
   if [ -n "$file" ] && [ "$file" != - ]; then
     marker_in_cmd && return 0
-    file=$(abs_path "$file")
-    [ -r "$file" ] && opens_with_relabel <"$file" && return 0
+    body_file_readable "$file" || return 2
+    opens_with_relabel <"$(abs_path "$file")" && return 0
   fi
   body=$(printf '%s\n' "$seg" | sed -nE 's/.*(-f|-F|--field|--raw-field)[ =]?body=([^@].*)/\2/p')
   case "$body" in
-    '$'*|'"$'*) marker_in_cmd && return 0 ;;
-    ?*) printf '%s' "$body" | opens_with_relabel && return 0 ;;
+    '$'*) marker_in_cmd && return 0 ;;
+    ?*) printf '%s' "$body" | opens_with_relabel && return 0
+        READ_REPLY_SEGS="$READ_REPLY_SEGS
+$seg" ;;
   esac
   return 1
 }
@@ -634,10 +644,12 @@ check_gh_api() {
     case "$ep" in
       */pulls/[0-9]*/reviews|*/pulls/[0-9]*/reviews/*)
         al_add_reason "Only the cold reviewer posts PR reviews. Reply on the review's threads instead." ;;
-      */pulls/[0-9]*/comments|*/pulls/[0-9]*/comments/[0-9]*/replies|*/pulls/comments/[0-9]*)
-        if reply_relabels "$seg"; then
-          al_add_reason "Only the cold reviewer re-labels a finding (**now non-blocking** or **now blocking**)."
-        fi ;;
+      */pulls/[0-9]*/comments|*/pulls/[0-9]*/comments/[0-9]*/replies|*/pulls/comments/[0-9]*|*'$'*)
+        reply_relabels "$seg"
+        case $? in
+          0) al_add_reason "Only the cold reviewer re-labels a finding (**now non-blocking** or **now blocking**)." ;;
+          2) al_add_reason "The hard stops can't read this reply's body file. Post it from a file named by its full path, with no spaces." ;;
+        esac ;;
     esac
   fi
 }
@@ -763,6 +775,16 @@ SEG_EOF
   # A named agent other than the reviewer never sends the verdict marker.
   if [ "$IS_REVIEWER" = 0 ] && [ -n "$AGENT_TYPE" ]; then
     case "$TEXT" in *loop-review:*) al_add_reason "Only the cold reviewer posts a loop-review verdict." ;; esac
+    # A re-label marker anywhere else in the command: a reply by curl, a
+    # script or an endpoint the hook can't read, or a body cut across lines.
+    # Only a gh api reply whose inline body the hook read may mention one.
+    while IFS= read -r seg; do
+      case "$seg" in *'**now non-blocking**'*|*'**now blocking**'*) ;; *) continue ;; esac
+      printf '%s\n' "$READ_REPLY_SEGS" | grep -Fxq -- "$seg" && continue
+      al_add_reason "Only the cold reviewer re-labels a finding (**now non-blocking** or **now blocking**)."
+    done <<RELABEL_EOF
+$(segments "$TEXT")
+RELABEL_EOF
   fi
 
   while IFS= read -r pat; do

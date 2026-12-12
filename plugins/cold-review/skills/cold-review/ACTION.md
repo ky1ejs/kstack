@@ -69,7 +69,7 @@ Make the fixes, run the repo's tests and build, then commit and push the branch.
 
 Reply on each finding's own thread. One summary comment for all of them doesn't count: a thread with no reply reads as ignored.
 
-Write each reply to a file, then post it as its own command:
+Write each reply to a file, named by its full path with no spaces so a hook can read it, then post it as its own command:
 
 ```
 gh api --hostname <host> -X POST repos/<owner>/<repo>/pulls/<n>/comments/<comment-id>/replies -F body=@<file>
