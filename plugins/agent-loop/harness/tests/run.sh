@@ -317,6 +317,23 @@ hook 2 "author re-labels from an --input file" "$(bash_in "gh api -X POST repos/
 hook 2 "author re-labels from a heredoc" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies --input - <<'JSON'
 {\"body\": \"**now non-blocking** minor\"}
 JSON" "$REPO" author)"
+printf '\f**now non-blocking** minor\n' >"$WORK/relabel-reply-ff.md"
+hook 2 "author re-labels from a file that opens with a form feed" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/relabel-reply-ff.md" "$REPO" author)"
+hook 2 "author re-labels from a \$(cat) heredoc" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -f body=\"\$(cat <<'EOF'
+**now non-blocking** minor
+EOF
+)\"" "$REPO" author)"
+hook 2 "author re-labels from a body piped in" "$(bash_in "printf '%s' '**now blocking** see above' | gh api repos/o/r/pulls/3/comments/9/replies -F body=@-" "$REPO" author)"
+hook 2 "author re-labels from a file the command writes" "$(bash_in "cat > $WORK/new-reply.md <<'EOF'
+**now non-blocking** minor
+EOF
+gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/new-reply.md" "$REPO" author)"
+hook 2 "author re-labels from an --input file the command writes" "$(bash_in "cat > $WORK/new-reply.json <<'EOF'
+{\"body\": \"**now non-blocking** minor\"}
+EOF
+gh api -X POST repos/o/r/pulls/3/comments/9/replies --input $WORK/new-reply.json" "$REPO" author)"
+hook 2 "author re-labels through a GraphQL thread reply" "$(bash_in 'gh api graphql -f query="mutation { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: \"x\", body: \"**now non-blocking** minor\"}) { comment { id } } }"' "$REPO" author)"
+hook 2 "author re-labels through a GraphQL variable" "$(bash_in 'gh api graphql -f query="mutation(\$b: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: \"x\", body: \$b}) { comment { id } } }" -f b="**now blocking** see above"' "$REPO" author)"
 hook 0 "author reply that mentions a marker later" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="Fixed in abc. Not a **now non-blocking** case."' "$REPO" author)"
 hook 0 "author reply from a file that mentions a marker later" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply.md" "$REPO" author)"
 hook 0 "author MCP reply that mentions a marker later" "$(jq -cn --arg d "$REPO" '{hook_event_name:"PreToolUse", tool_name:"mcp__github__add_reply_to_pull_request_comment", cwd:$d, agent_type:"author", tool_input:{owner:"o", repo:"r", pullNumber:3, commentId:9, body:"Fixed. Not a **now non-blocking** case."}}')"

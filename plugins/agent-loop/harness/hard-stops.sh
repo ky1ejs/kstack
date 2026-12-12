@@ -468,33 +468,48 @@ gh_api_parts() {
 }
 
 # opens_with_relabel: true when the text on stdin opens, after any space, with
-# a re-label marker. review-threads.sh reads a marker only at the start of a
-# reply, so a reply that mentions one later passes.
+# a re-label marker. It uses the same jq test as relabel in cold-review's
+# lib/cold-reviews.jq, so the two agree on what space may come first.
+# review-threads.sh reads a marker only at the start of a reply, so a reply
+# that mentions one later passes.
 opens_with_relabel() {
-  tr '\n\t\r' '   ' | sed -E 's/^ +//' | grep -Eq '^\*\*now (non-)?blocking\*\*'
+  jq -Rse 'test("^\\s*\\*\\*now (non-)?blocking\\*\\*")' >/dev/null 2>&1
+}
+
+# marker_in_cmd: true when the command text carries a re-label marker anywhere.
+# Used where the reply's body can't be read before the command runs.
+marker_in_cmd() {
+  printf '%s\n' "$CMD" | grep -Fq -e '**now non-blocking**' -e '**now blocking**'
 }
 
 # reply_relabels <segment>: true when a PR comment or reply posted through the
-# API opens with a re-label marker: an inline body=, a -F body=@<file>, an
-# --input <file> whose JSON body does, or a body sent on stdin.
+# API opens with a re-label marker. A body the hook can read is checked only at
+# its start: an inline body=, a -F body=@<file>, or an --input <file> whose
+# JSON body does. Where it can't read the body before the command runs, any
+# marker in the command text counts: a body on stdin, an inline body made by
+# $(...) or a variable, and a body file, which the same command may write.
 reply_relabels() {
   local seg=$1 body file
   case " $seg " in
-    *" --input - "*|*" --input=- "*|*"body=@- "*)
-      printf '%s\n' "$CMD" | grep -Eq '(^|"body"[[:space:]]*:[[:space:]]*")[[:space:]]*\*\*now (non-)?blocking\*\*' && return 0 ;;
+    *" --input - "*|*" --input=- "*|*"body=@- "*) marker_in_cmd && return 0 ;;
   esac
   file=$(printf '%s\n' "$seg" | sed -nE 's/.*--input[ =]([^ ]+).*/\1/p')
   if [ -n "$file" ] && [ "$file" != - ]; then
+    marker_in_cmd && return 0
     file=$(abs_path "$file")
     [ -r "$file" ] && jq -r '.body // empty' "$file" 2>/dev/null | opens_with_relabel && return 0
   fi
   file=$(printf '%s\n' "$seg" | sed -nE 's/.*(-F|--field)[ =]?body=@([^ ]+).*/\2/p')
   if [ -n "$file" ] && [ "$file" != - ]; then
+    marker_in_cmd && return 0
     file=$(abs_path "$file")
     [ -r "$file" ] && opens_with_relabel <"$file" && return 0
   fi
   body=$(printf '%s\n' "$seg" | sed -nE 's/.*(-f|-F|--field|--raw-field)[ =]?body=([^@].*)/\2/p')
-  [ -n "$body" ] && printf '%s' "$body" | opens_with_relabel && return 0
+  case "$body" in
+    '$'*|'"$'*) marker_in_cmd && return 0 ;;
+    ?*) printf '%s' "$body" | opens_with_relabel && return 0 ;;
+  esac
   return 1
 }
 
@@ -558,6 +573,11 @@ check_gh_api() {
         fi
       elif [ -n "$AGENT_TYPE" ] && printf '%s' "$TEXT" | grep -Eq '(add|submit|update)PullRequestReview([^T]|$)'; then
         al_add_reason "Only the cold reviewer posts PR reviews. Reply on the review's threads instead."
+      fi
+      # A GraphQL reply's body sits inside the query or a variable, so any
+      # marker in the command counts.
+      if [ "$IS_REVIEWER" = 0 ] && [ -n "$AGENT_TYPE" ] && marker_in_cmd; then
+        al_add_reason "Only the cold reviewer re-labels a finding (**now non-blocking** or **now blocking**)."
       fi
       return
       ;;
