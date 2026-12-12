@@ -467,6 +467,37 @@ gh_api_parts() {
   fi
 }
 
+# opens_with_relabel: true when the text on stdin opens, after any space, with
+# a re-label marker. review-threads.sh reads a marker only at the start of a
+# reply, so a reply that mentions one later passes.
+opens_with_relabel() {
+  tr '\n\t\r' '   ' | sed -E 's/^ +//' | grep -Eq '^\*\*now (non-)?blocking\*\*'
+}
+
+# reply_relabels <segment>: true when a PR comment or reply posted through the
+# API opens with a re-label marker: an inline body=, a -F body=@<file>, an
+# --input <file> whose JSON body does, or a body sent on stdin.
+reply_relabels() {
+  local seg=$1 body file
+  case " $seg " in
+    *" --input - "*|*" --input=- "*|*"body=@- "*)
+      printf '%s\n' "$CMD" | grep -Eq '(^|"body"[[:space:]]*:[[:space:]]*")[[:space:]]*\*\*now (non-)?blocking\*\*' && return 0 ;;
+  esac
+  file=$(printf '%s\n' "$seg" | sed -nE 's/.*--input[ =]([^ ]+).*/\1/p')
+  if [ -n "$file" ] && [ "$file" != - ]; then
+    file=$(abs_path "$file")
+    [ -r "$file" ] && jq -r '.body // empty' "$file" 2>/dev/null | opens_with_relabel && return 0
+  fi
+  file=$(printf '%s\n' "$seg" | sed -nE 's/.*(-F|--field)[ =]?body=@([^ ]+).*/\2/p')
+  if [ -n "$file" ] && [ "$file" != - ]; then
+    file=$(abs_path "$file")
+    [ -r "$file" ] && opens_with_relabel <"$file" && return 0
+  fi
+  body=$(printf '%s\n' "$seg" | sed -nE 's/.*(-f|-F|--field|--raw-field)[ =]?body=([^@].*)/\2/p')
+  [ -n "$body" ] && printf '%s' "$body" | opens_with_relabel && return 0
+  return 1
+}
+
 check_gh() {
   local seg=$1 sub w prev="" n nums="" repo=""
   sub=$(gh_sub "$seg")
@@ -583,6 +614,10 @@ check_gh_api() {
     case "$ep" in
       */pulls/[0-9]*/reviews|*/pulls/[0-9]*/reviews/*)
         al_add_reason "Only the cold reviewer posts PR reviews. Reply on the review's threads instead." ;;
+      */pulls/[0-9]*/comments|*/pulls/[0-9]*/comments/[0-9]*/replies|*/pulls/comments/[0-9]*)
+        if reply_relabels "$seg"; then
+          al_add_reason "Only the cold reviewer re-labels a finding (**now non-blocking** or **now blocking**)."
+        fi ;;
     esac
   fi
 }
@@ -708,8 +743,6 @@ SEG_EOF
   # A named agent other than the reviewer never sends the verdict marker.
   if [ "$IS_REVIEWER" = 0 ] && [ -n "$AGENT_TYPE" ]; then
     case "$TEXT" in *loop-review:*) al_add_reason "Only the cold reviewer posts a loop-review verdict." ;; esac
-    case "$TEXT" in *'**now non-blocking**'*|*'**now blocking**'*)
-      al_add_reason "Only the cold reviewer re-labels a finding (**now non-blocking** or **now blocking**)." ;; esac
   fi
 
   while IFS= read -r pat; do
@@ -762,9 +795,9 @@ if [ -n "$MCP_TOOL" ]; then
       esac ;;
     esac
     # A re-label changes a finding's label for whoever actions the review.
-    case "$MCP_INPUT" in *'**now non-blocking**'*|*'**now blocking**'*)
-      al_add_reason "Only the cold reviewer re-labels a finding (**now non-blocking** or **now blocking**)." ;;
-    esac
+    if printf '%s' "$MCP_INPUT" | jq -r '.body // empty | strings' 2>/dev/null | opens_with_relabel; then
+      al_add_reason "Only the cold reviewer re-labels a finding (**now non-blocking** or **now blocking**)."
+    fi
   fi
 fi
 

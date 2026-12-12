@@ -309,6 +309,17 @@ hook 2 "author posts a review through the API" "$(bash_in 'gh api -X POST repos/
 hook 2 "author writes the verdict marker" "$(bash_in 'gh pr comment 3 -b "<!-- loop-review: {} -->"' "$REPO" author)"
 hook 2 "author re-labels a finding non-blocking" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="**now non-blocking** it is minor"' "$REPO" author)"
 hook 2 "author re-labels a finding blocking" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="**now blocking** see above"' "$REPO" author)"
+printf '\n  **now non-blocking** it is minor\n' >"$WORK/relabel-reply.md"
+printf 'Fixed in abc. Not a **now non-blocking** case.\n' >"$WORK/plain-reply.md"
+printf '{"body": "**now blocking** see above"}\n' >"$WORK/relabel-reply.json"
+hook 2 "author re-labels from a file" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/relabel-reply.md" "$REPO" author)"
+hook 2 "author re-labels from an --input file" "$(bash_in "gh api -X POST repos/o/r/pulls/3/comments/9/replies --input $WORK/relabel-reply.json" "$REPO" author)"
+hook 2 "author re-labels from a heredoc" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies --input - <<'JSON'
+{\"body\": \"**now non-blocking** minor\"}
+JSON" "$REPO" author)"
+hook 0 "author reply that mentions a marker later" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="Fixed in abc. Not a **now non-blocking** case."' "$REPO" author)"
+hook 0 "author reply from a file that mentions a marker later" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply.md" "$REPO" author)"
+hook 0 "author MCP reply that mentions a marker later" "$(jq -cn --arg d "$REPO" '{hook_event_name:"PreToolUse", tool_name:"mcp__github__add_reply_to_pull_request_comment", cwd:$d, agent_type:"author", tool_input:{owner:"o", repo:"r", pullNumber:3, commentId:9, body:"Fixed. Not a **now non-blocking** case."}}')"
 hook 2 "author re-labels a finding through MCP" "$(jq -cn --arg d "$REPO" '{hook_event_name:"PreToolUse", tool_name:"mcp__github__add_reply_to_pull_request_comment", cwd:$d, agent_type:"author", tool_input:{owner:"o", repo:"r", pullNumber:3, commentId:9, body:"**now non-blocking** minor"}}')"
 hook 0 "author replies on a thread" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="fixed in abc"' "$REPO" author)"
 hook 0 "author resolves a thread through GraphQL" "$(bash_in 'gh api graphql -f query="mutation { resolveReviewThread(input: {threadId: \"x\"}) { thread { id } } }"' "$REPO" author)"
