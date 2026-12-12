@@ -70,7 +70,7 @@ The tests for the gate's logic are `scripts/review-gate.test.cjs` (`node --test`
 ## Dependencies
 
 - **Dependabot proposes updates weekly** (`templates/github/dependabot.yml`), one entry per package manager plus one for GitHub Actions, which keeps the pinned SHAs moving.
-- **Group minor and patch updates into one pull request, and security updates into their own.** One merge a week per package manager, and a security fix isn't held up by the rest. Majors arrive one pull request each, so a major never holds up the minors.
+- **Group minor and patch updates into one pull request, and security updates into their own.** One merge a week per package manager, and a security fix isn't held up by the rest. Majors arrive in their own pull requests, one per dependency or one per framework group (below), so a major never holds up the minors.
 - **Wait seven days before proposing a new release** (`cooldown`). A release that is pulled or found to be compromised in its first days never reaches a pull request. Security updates skip the wait.
 - **When a major can't be taken yet, ignore it with the reason in a comment beside the entry,** so the next reader knows what would lift it.
 - **Minor and patch updates merge on their own once CI passes; majors wait for a person.** The review gate passes Dependabot's pull request when no dependency in it is a major, and the approver app approves it and sets it to auto-merge. Weekly updates that each wait for a person pile up, and the seven-day cooldown and CI are the guard. The gate reads the update types from the metadata Dependabot writes in its commit message, and a dependency with no update type, such as an image tag Dependabot can't compare, waits for a person too.
