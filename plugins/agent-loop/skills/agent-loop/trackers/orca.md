@@ -47,7 +47,7 @@ Orca's local MCP server also has `get_current_task` and `update_task_status`, fo
 ## Setup at intake
 
 1. **Workspace.** `list_workspaces`, and pick the goal's workspace by its slug, not its name: names aren't unique, and a separate loop account also lists its own `Personal` workspace. Display IDs use the workspace's slug, such as `CUT-42`.
-2. **Decisions.** If the MCP server lists `create_decision`, the goal's decisions are decision records: write `decisions: records` into the settings, with the goal's asker name, `agent-loop <goal slug>`. Otherwise write `decisions: tasks`. Settings with no `decisions` line, from a run set up before this, mean tasks. A goal keeps one form for the whole run, so a goal that already has decision tasks stays on tasks after Orca gains records.
+2. **Decisions.** If the MCP server lists `create_decision`, the goal's decisions are decision records. Otherwise they are decision tasks. Write `decisions: records` or `decisions: tasks` into this run's `GOAL.md`, never `.loop/settings.md`, since the choice belongs to this goal. A `GOAL.md` with no `decisions` line, from a run set up before this, means tasks. A goal keeps one form for the whole run, so a goal that already has decision tasks stays on tasks after Orca gains records. The goal's asker name is `agent-loop` and the goal task's display ID, such as `agent-loop CUT-40`: no other goal in the workspace has it.
 3. **Labels.** `list_labels` and look for: `goal`, `needs-human`, `loop-read`, `follow-up`, `main-fix`, `loop-owned`, `blocked`, `size:small` and `size:large`, by exact name. Create each one that is missing with `create_label`, before any task is created. Give `blocked` a red such as `#DC2626` and `needs-human` an amber such as `#D97706`, since a task's labels show on the project page only as colour dots; the rest can take Orca's default. Leave a label that already exists as it is, whatever its colour. If `create_label` says the name already exists, another process made it first: list again and use that one. Labels are shared by the whole workspace, so name the ones you created in the intake batch. If one can't be created, such as when the workspace already holds 100 labels, ask the human there to make room or create it. Outside an interactive session, name the created labels in the Background of the "Confirm goal setup" decision, and raise a separate do decision (`DECISIONS.md`) for any label you couldn't create, with the steps under What to do. Decisions are found by their title (below), so they need no label. With decision records, `needs-human` and `loop-read` go unused: leave them out. Nothing is authored until every label exists.
 4. **Label the goal task.** If the goal task already exists without the `goal` label, such as one the human made, add it before anything else is assigned. Until it has it, recognise it as the one task whose title starts `Goal:`.
 5. **Settings.** Write the workspace ID and slug, the label IDs and the decider's user ID into the settings, so no later step has to look them up.
@@ -92,11 +92,11 @@ loop-state: {"owner": "CUT-42/author-1", ...}
 
 ## Decisions
 
-The settings' `decisions` line ("Setup at intake", step 2) says which form the goal's decisions take: decision records, or tasks on an Orca without them.
+The `decisions` line in `GOAL.md` ("Setup at intake", step 2) says which form the goal's decisions take: decision records, or tasks on an Orca without them.
 
 ### Decision records
 
-With `decisions: records`, a decision is an Orca decision, filed with `create_decision` in the goal's workspace. It belongs to no project. The goal's decisions are the ones whose `askedBy.name` is the goal's asker name from the settings.
+With `decisions: records`, a decision is an Orca decision, filed with `create_decision` in the goal's workspace. It belongs to no project. The goal's decisions are the ones whose `askedBy.name` is the goal's asker name ("Setup at intake", step 2).
 
 - **Fields.** `question` is the Question. `options` are the Options in order: the choice as `title`, and what it sets off as `consequence`. Orca keys them A, B, C. `recommendedOption` and `recommendationReason` are Recommend. For a Recommend of none, leave both out and put its reason in the background. `background` holds Kind, Blocks, Background, What to do and Meanwhile, in that order, as Markdown. Decides is `deciderId`, the decider's user ID from the settings. Leave out the title and the Answer field: Orca shows the question as the decision's name and gives the decider its own way to answer.
 - **Asker.** `askerType: AGENT`, with `askerName` set to the goal's asker name. It tells the decider which loop is asking, and it is how the loop finds its own decisions.
@@ -105,17 +105,18 @@ With `decisions: records`, a decision is an Orca decision, filed with `create_de
 
 **Only the decider answers.** The decider answers on the decision's page in Orca, or through their own client. The loop never calls `answer_decision`. In an interactive session, ask the human to answer it in Orca, naming its display ID, such as `CUT-D3`, and carry on with what it doesn't block. Their answer reaches the loop like any other.
 
-**The loop's notes.** A decision record has no comments or labels, and the loop changes it only while it is open. So the loop's `[loop]` notes on a decision (`Applying:`, `Recorded:`, `No longer needed:` and questions back) go in a `## Decisions` section of the project's description, above `## Rounds`. Write one line per note, starting with the date and time, `[loop]` and the decision's display ID: `- 2026-12-12 10:04 [loop] CUT-D3 Recorded: A, keep the token in the Keychain. Added CUT-51.` This section stands in for the `loop-read` label: a decision is read once it has a `Recorded:` or `No longer needed:` line there. Never edit or delete an older line.
+**The loop's notes.** A decision record has no comments or labels, and the loop changes it only while it is open. So the loop's `[loop]` notes on a decision (`Raised:`, `Applying:`, `Recorded:`, `No longer needed:` and `Asked back:`) go in a `## Decisions` section of the project's description, above `## Rounds`. Write one line per note, starting with the date and time, `[loop]` and the decision's display ID: `- 2026-12-12 10:04 [loop] CUT-D3 Recorded: A, keep the token in the Keychain. Added CUT-51.` Right after `create_decision`, add a `Raised:` line with the question. This section stands in for the `loop-read` label: a decision is read once it has a `Recorded:` or `No longer needed:` line there. Never edit or delete an older line.
 
 **Reading the answer.** `get_decision` gives the decider's `chosenOption`, their `answer` in words, or both. Then follow `DECISIONS.md`:
 
 - `ANSWERED`: read `chosenOption` and `answer`, act, and record with a `Recorded:` line.
-- An answer that doesn't settle the question: add a line to `## Decisions` with their answer quoted and the one question still open. Then `reopen_decision`, which clears the answer from the decision (its activity keeps it), and `update_decision` to add a last paragraph to the background: `**Question from the loop (<date>):**`, the question, and their earlier answer quoted.
-- `CANCELLED` by anyone but the loop: `reopen_decision`. The first time, add the same paragraph to the background, asking for an answer, or for which option means dropping the work.
+- An answer that doesn't settle the question: add an `Asked back:` line to `## Decisions` with their answer quoted and the one question still open. Then `reopen_decision`, which clears the answer from the decision (its activity keeps it). Then `get_decision`, and `update_decision` with the whole `background` as read plus a last paragraph: `**Question from the loop (<date>):**`, the question, and their earlier answer quoted. `background` replaces the whole field, so always send the old text back with the new paragraph.
+- `CANCELLED` by anyone but the loop: write an `Asked back:` line, then `reopen_decision`. The first time, add the same paragraph to the background, asking for an answer, or for which option means dropping the work.
+- A stop between those calls leaves an open decision without its question. So each reconcile also reads the goal's open decisions whose newest line in `## Decisions` is `Asked back:`, and adds the question to any whose background doesn't end with it.
 
 **No longer needed.** Write the `No longer needed:` line first, then `cancel_decision`, so a reader never takes the cancel for the human's.
 
-**Notifying.** Orca lists the decisions waiting on someone on that person's Decisions page, across their workspaces, but sends no notification. Notify as the settings say.
+**Notifying.** Orca lists the decisions waiting on someone on that person's Decisions page, across their workspaces, but sends no notification. So the tracker-notification default doesn't work here either: at intake, ask the human how they want to hear about decisions, and notify as the settings say.
 
 ### Decision tasks
 
@@ -143,7 +144,7 @@ Orca's source has no notification for an assignment or a status change (its app 
 ## Dependencies and the open-blocker check
 
 - **Linking:** `link_tasks(sourceTaskId: <blocker>, targetTaskId: <blocked>, type: BLOCKS)`. Use UUIDs, not display IDs. Unlink with `unlink_tasks`.
-- **Decision records:** `get_task` also returns `blockingDecisions`, each with its `displayId` and `status`. One the loop raised blocks until the project's `## Decisions` section has its `Recorded:` or `No longer needed:` line, whatever its status. One the loop didn't raise blocks while it is `OPEN`; note it in the round log, since the loop doesn't act on its answer.
+- **Decision records:** `get_task` also returns `blockingDecisions`, each with its `displayId` and `status`, but not who asked it. One the loop raised blocks until the project's `## Decisions` section has its `Recorded:` or `No longer needed:` line, whatever its status. One with no line in that section may still be the loop's, if a stop came before its `Raised:` line: `get_decision` it, and if `askedBy.name` is the goal's asker name, add the `Raised:` line and treat it as the loop's. Any other decision blocks while it is `OPEN`; note it in the round log, since the loop doesn't act on its answer.
 - **Reading:** `get_task` returns `relationships`, each with a `displayType` (`BLOCKS`, `BLOCKED_BY`, `RELATES_TO`, and so on) and the `relatedTask`'s `id`, `displayId`, `title` and `status`. A task's blockers are its `BLOCKED_BY` relationships.
 - **Open blocker:** a `BLOCKED_BY` related task whose status is not `DONE` or `CANCELLED`. A closed blocker stays linked but no longer blocks. A decision is the exception: it blocks until it carries `loop-read`, whatever its status (`DECISIONS.md`).
 - **Same files:** touching the same files is no reason for a link on its own (LOOP.md step 4).
