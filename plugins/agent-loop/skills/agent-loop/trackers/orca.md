@@ -2,7 +2,7 @@
 
 How to hold an agent loop in Orca. Read this once the settings name Orca, alongside "Tracker conventions" in `LOOP.md` and `DECISIONS.md`. Where this guide and a fallback in `LOOP.md` differ, this guide wins; the settings win over both.
 
-Checked against Orca's source (`ky1ejs/orca` at commit `6be2473`) on 2026-12-11: its MCP tools, its GraphQL schema and its GitHub webhook. Anything marked **unverified** was not.
+Checked against Orca's source (`ky1ejs/orca` at commit `6be2473`) on 2026-12-11: its MCP tools, its GraphQL schema and its GitHub webhook. Anything marked **unverified** was not. Decision records ("Decisions") were checked on 2026-12-12 against `ky1ejs/orca` at commit `19dca93`, the merge of PR 262. An Orca from before it has no `create_decision` tool, and setup then picks decision tasks.
 
 ## What Orca has, and what it lacks
 
@@ -12,6 +12,7 @@ Checked against Orca's source (`ky1ejs/orca` at commit `6be2473`) on 2026-12-11:
 | task items | tasks, in a project, with title, description, status, priority (`NONE`, `LOW`, `MEDIUM`, `HIGH`, `URGENT`), assignee and labels |
 | dependency links | yes: `link_tasks` with `BLOCKS` (source blocks target), `RELATES_TO`, `DUPLICATES`; `CREATED_FROM` when a task is made with `sourceTaskId` |
 | statuses | fixed: `TODO`, `IN_PROGRESS`, `IN_REVIEW`, `DONE`, `CANCELLED`. No blocked state. |
+| decision items | decision records, on an Orca that has them: a question, options with a recommendation, the decider, the tasks it blocks and the decider's answer. An older Orca has none, and a decision is a task ("Decisions"). |
 | labels | yes, set by ID, and the loop creates its own. A workspace holds at most 100, each named in up to 50 characters, and any member can create, rename, recolour or delete them. `list_tasks` and `search_tasks` filter by them. |
 | custom fields | no |
 | comments | no. Tasks have an audit trail in the GraphQL API, but `get_task` doesn't return it. |
@@ -37,18 +38,20 @@ The tools the loop uses:
 - `create_task`, `get_task`, `update_task`, `list_tasks`, `search_tasks`
 - `link_tasks`, `unlink_tasks`, `list_task_links`
 - `get_docs`, for Orca's own notes on its tools
+- with decision records: `create_decision`, `get_decision`, `list_decisions`, `update_decision`, `cancel_decision` and `reopen_decision`
 
 Orca's local MCP server also has `get_current_task` and `update_task_status`, for an agent Orca's desktop app launched on a task. The loop doesn't depend on them.
 
-**Tools the loop leaves alone.** The MCP servers can also create, rename and delete workspaces (`create_workspace`, `update_workspace`, `delete_workspace`), manage members and invitations (`invite_workspace_member`, `remove_workspace_member`, `update_workspace_member_role`, `list_workspace_invitations`, `cancel_workspace_invitation`, `list_my_invitations`, `respond_to_invitation`), rename, recolour or delete labels (`update_label`, `delete_label`), and archive tasks, projects and initiatives (`delete_task`, `delete_project`, `delete_initiative`). The loop calls none of them. Workspaces, members, invitations and settings are the human's, and a label rename or delete changes every task that carries it. Changing a workspace's slug also changes every task's display ID, which breaks the PR links ("PRs"). A task the loop no longer needs is `CANCELLED`, never archived. Where a step needs one of these, such as accepting the loop account's invitation, it is the human's: ask in the intake batch, or raise a decision outside an interactive session.
+**Tools the loop leaves alone.** The MCP servers can also create, rename and delete workspaces (`create_workspace`, `update_workspace`, `delete_workspace`), manage members and invitations (`invite_workspace_member`, `remove_workspace_member`, `update_workspace_member_role`, `list_workspace_invitations`, `cancel_workspace_invitation`, `list_my_invitations`, `respond_to_invitation`), rename, recolour or delete labels (`update_label`, `delete_label`), archive tasks, projects and initiatives (`delete_task`, `delete_project`, `delete_initiative`), and answer a decision (`answer_decision`). The loop calls none of them. Only the decider answers a decision, even where the loop signs in as the decider's own account and Orca would accept the answer. Workspaces, members, invitations and settings are the human's, and a label rename or delete changes every task that carries it. Changing a workspace's slug also changes every task's display ID, which breaks the PR links ("PRs"). A task the loop no longer needs is `CANCELLED`, never archived. Where a step needs one of these, such as accepting the loop account's invitation, it is the human's: ask in the intake batch, or raise a decision outside an interactive session.
 
 ## Setup at intake
 
 1. **Workspace.** `list_workspaces`, and pick the goal's workspace by its slug, not its name: names aren't unique, and a separate loop account also lists its own `Personal` workspace. Display IDs use the workspace's slug, such as `CUT-42`.
-2. **Labels.** `list_labels` and look for: `goal`, `needs-human`, `loop-read`, `follow-up`, `main-fix`, `loop-owned`, `blocked`, `size:small` and `size:large`, by exact name. Create each one that is missing with `create_label`, before any task is created. Give `blocked` a red such as `#DC2626` and `needs-human` an amber such as `#D97706`, since a task's labels show on the project page only as colour dots; the rest can take Orca's default. Leave a label that already exists as it is, whatever its colour. If `create_label` says the name already exists, another process made it first: list again and use that one. Labels are shared by the whole workspace, so name the ones you created in the intake batch. If one can't be created, such as when the workspace already holds 100 labels, ask the human there to make room or create it. Outside an interactive session, name the created labels in the Background of the "Confirm goal setup" decision, and raise a separate do decision (`DECISIONS.md`) for any label you couldn't create, with the steps under What to do. Decisions are found by their title (below), so they need no label. Nothing is authored until every label exists.
-3. **Label the goal task.** If the goal task already exists without the `goal` label, such as one the human made, add it before anything else is assigned. Until it has it, recognise it as the one task whose title starts `Goal:`.
-4. **Settings.** Write the workspace ID and slug, the label IDs and the decider's user ID into the settings, so no later step has to look them up.
-5. **Automations.** Two workspace settings move tasks on their own: **auto in review on PR open** (off by default) sets a task to `IN_REVIEW` when a non-draft PR linked to it opens, and **auto close on merge** (on by default) sets it to `DONE` when its last open PR merges, and back to `IN_REVIEW` if a PR is reopened. Both match what the loop would write, so leave them as they are. Read them as claims like any other status: the repo host still wins. Auto close can set a task to `DONE` before the loop's close-out, or for a PR outside the loop that names the task's ID, so reconcile lists done tasks whose stage isn't `merged` (LOOP.md step 5).
+2. **Decisions.** If the MCP server lists `create_decision`, the goal's decisions are decision records: write `decisions: records` into the settings, with the goal's asker name, `agent-loop <goal slug>`. Otherwise write `decisions: tasks`. Settings with no `decisions` line, from a run set up before this, mean tasks. A goal keeps one form for the whole run, so a goal that already has decision tasks stays on tasks after Orca gains records.
+3. **Labels.** `list_labels` and look for: `goal`, `needs-human`, `loop-read`, `follow-up`, `main-fix`, `loop-owned`, `blocked`, `size:small` and `size:large`, by exact name. Create each one that is missing with `create_label`, before any task is created. Give `blocked` a red such as `#DC2626` and `needs-human` an amber such as `#D97706`, since a task's labels show on the project page only as colour dots; the rest can take Orca's default. Leave a label that already exists as it is, whatever its colour. If `create_label` says the name already exists, another process made it first: list again and use that one. Labels are shared by the whole workspace, so name the ones you created in the intake batch. If one can't be created, such as when the workspace already holds 100 labels, ask the human there to make room or create it. Outside an interactive session, name the created labels in the Background of the "Confirm goal setup" decision, and raise a separate do decision (`DECISIONS.md`) for any label you couldn't create, with the steps under What to do. Decisions are found by their title (below), so they need no label. With decision records, `needs-human` and `loop-read` go unused: leave them out. Nothing is authored until every label exists.
+4. **Label the goal task.** If the goal task already exists without the `goal` label, such as one the human made, add it before anything else is assigned. Until it has it, recognise it as the one task whose title starts `Goal:`.
+5. **Settings.** Write the workspace ID and slug, the label IDs and the decider's user ID into the settings, so no later step has to look them up.
+6. **Automations.** Two workspace settings move tasks on their own: **auto in review on PR open** (off by default) sets a task to `IN_REVIEW` when a non-draft PR linked to it opens, and **auto close on merge** (on by default) sets it to `DONE` when its last open PR merges, and back to `IN_REVIEW` if a PR is reopened. Both match what the loop would write, so leave them as they are. Read them as claims like any other status: the repo host still wins. Auto close can set a task to `DONE` before the loop's close-out, or for a PR outside the loop that names the task's ID, so reconcile lists done tasks whose stage isn't `merged` (LOOP.md step 5).
 
 ## The goal
 
@@ -85,11 +88,38 @@ loop-state: {"owner": "CUT-42/author-1", ...}
 
 - One line per entry, newest last, each starting with the date and time and the writer's tag: `[loop]` for the parent, the owner ID for an author. Write every entry `LOOP.md` asks for as a task comment here.
 - Never edit or delete an older entry.
-- The round log goes in the project's description (`update_project`), under `## Rounds`, one entry per round, in the round comment format from `LOOP.md`. Keeping it off the tasks keeps it out of every STATUS block, since `list_tasks` returns each task's whole description. If the project's description passes about 40,000 characters, move the older rounds into a new project named `<goal> round log <n>` and leave one line pointing to it.
+- The round log goes in the project's description (`update_project`), under `## Rounds`, one entry per round, in the round comment format from `LOOP.md`. Keeping it off the tasks keeps it out of every STATUS block, since `list_tasks` returns each task's whole description. If the project's description passes about 40,000 characters, move the older rounds into a new project named `<goal> round log <n>` and leave one line pointing to it. Keep the `## Decisions` section ("Decision records", below) where it is.
 
 ## Decisions
 
-A decision is a task in the goal's project:
+The settings' `decisions` line ("Setup at intake", step 2) says which form the goal's decisions take: decision records, or tasks on an Orca without them.
+
+### Decision records
+
+With `decisions: records`, a decision is an Orca decision, filed with `create_decision` in the goal's workspace. It belongs to no project. The goal's decisions are the ones whose `askedBy.name` is the goal's asker name from the settings.
+
+- **Fields.** `question` is the Question. `options` are the Options in order: the choice as `title`, and what it sets off as `consequence`. Orca keys them A, B, C. `recommendedOption` and `recommendationReason` are Recommend. For a Recommend of none, leave both out and put its reason in the background. `background` holds Kind, Blocks, Background, What to do and Meanwhile, in that order, as Markdown. Decides is `deciderId`, the decider's user ID from the settings. Leave out the title and the Answer field: Orca shows the question as the decision's name and gives the decider its own way to answer.
+- **Asker.** `askerType: AGENT`, with `askerName` set to the goal's asker name. It tells the decider which loop is asking, and it is how the loop finds its own decisions.
+- **Blocks.** `blockedTaskIds`, with each blocked task's UUID. A decision that blocks only a **Done when** check blocks the goal task. To add a newly blocked task, `update_decision` with `addBlockedTaskIds`. To unlink a dropped one, use `removeBlockedTaskIds`. Both work only while the decision is open; an answered decision keeps its links.
+- **Status:** `OPEN` while it waits, `ANSWERED` once the decider has answered, `CANCELLED` once withdrawn.
+
+**Only the decider answers.** The decider answers on the decision's page in Orca, or through their own client. The loop never calls `answer_decision`. In an interactive session, ask the human to answer it in Orca, naming its display ID, such as `CUT-D3`, and carry on with what it doesn't block. Their answer reaches the loop like any other.
+
+**The loop's notes.** A decision record has no comments or labels, and the loop changes it only while it is open. So the loop's `[loop]` notes on a decision (`Applying:`, `Recorded:`, `No longer needed:` and questions back) go in a `## Decisions` section of the project's description, above `## Rounds`. Write one line per note, starting with the date and time, `[loop]` and the decision's display ID: `- 2026-12-12 10:04 [loop] CUT-D3 Recorded: A, keep the token in the Keychain. Added CUT-51.` This section stands in for the `loop-read` label: a decision is read once it has a `Recorded:` or `No longer needed:` line there. Never edit or delete an older line.
+
+**Reading the answer.** `get_decision` gives the decider's `chosenOption`, their `answer` in words, or both. Then follow `DECISIONS.md`:
+
+- `ANSWERED`: read `chosenOption` and `answer`, act, and record with a `Recorded:` line.
+- An answer that doesn't settle the question: add a line to `## Decisions` with their answer quoted and the one question still open. Then `reopen_decision`, which clears the answer from the decision (its activity keeps it), and `update_decision` to add a last paragraph to the background: `**Question from the loop (<date>):**`, the question, and their earlier answer quoted.
+- `CANCELLED` by anyone but the loop: `reopen_decision`. The first time, add the same paragraph to the background, asking for an answer, or for which option means dropping the work.
+
+**No longer needed.** Write the `No longer needed:` line first, then `cancel_decision`, so a reader never takes the cancel for the human's.
+
+**Notifying.** Orca lists the decisions waiting on someone on that person's Decisions page, across their workspaces, but sends no notification. Notify as the settings say.
+
+### Decision tasks
+
+With `decisions: tasks`, a decision is a task in the goal's project:
 
 - **Title** starting `Decision:`, such as `Decision: Keychain behaviour with ad hoc signing`.
 - **Labels:** `needs-human`, set in `create_task`. Decisions are found by their title and project, not the label.
@@ -113,6 +143,7 @@ Orca's source has no notification for an assignment or a status change (its app 
 ## Dependencies and the open-blocker check
 
 - **Linking:** `link_tasks(sourceTaskId: <blocker>, targetTaskId: <blocked>, type: BLOCKS)`. Use UUIDs, not display IDs. Unlink with `unlink_tasks`.
+- **Decision records:** `get_task` also returns `blockingDecisions`, each with its `displayId` and `status`. One the loop raised blocks until the project's `## Decisions` section has its `Recorded:` or `No longer needed:` line, whatever its status. One the loop didn't raise blocks while it is `OPEN`; note it in the round log, since the loop doesn't act on its answer.
 - **Reading:** `get_task` returns `relationships`, each with a `displayType` (`BLOCKS`, `BLOCKED_BY`, `RELATES_TO`, and so on) and the `relatedTask`'s `id`, `displayId`, `title` and `status`. A task's blockers are its `BLOCKED_BY` relationships.
 - **Open blocker:** a `BLOCKED_BY` related task whose status is not `DONE` or `CANCELLED`. A closed blocker stays linked but no longer blocks. A decision is the exception: it blocks until it carries `loop-read`, whatever its status (`DECISIONS.md`).
 - **Same files:** touching the same files is no reason for a link on its own (LOOP.md step 4).
@@ -153,9 +184,9 @@ Orca's GitHub app links a PR to a task when the task's display ID appears in the
 
 ## The STATUS block
 
-`list_tasks` with the goal's `projectId` and a `limit` above the goal's task count. It returns every task with its status, priority, labels, assignee and description; paste it as returned. The round log lives on the project, so it stays out of this list. Open decisions are the tasks titled `Decision:` with status `TODO`.
+`list_tasks` with the goal's `projectId` and a `limit` above the goal's task count. It returns every task with its status, priority, labels, assignee and description; paste it as returned. The round log lives on the project, so it stays out of this list. With decision tasks, open decisions are the tasks titled `Decision:` with status `TODO`. With decision records, add `list_decisions` with the workspace ID, `status: OPEN` and `first: 200`, keeping those whose `askedBy.name` is the goal's asker name.
 
-**Finding tasks by label.** `list_tasks` with the goal's `projectId` and `labelIds` returns only the tasks that carry every label given, such as `[blocked]` for the blocked tasks or `[main-fix]` for the task fixing main. It can't leave out a label, so to find the closed decisions reconcile hasn't read, run `search_tasks` with the workspace's `workspaceSlug` from the settings, `query: "Decision:"` and the `projectId`, and drop the ones with status `TODO` or the `loop-read` label.
+**Finding tasks by label.** `list_tasks` with the goal's `projectId` and `labelIds` returns only the tasks that carry every label given, such as `[blocked]` for the blocked tasks or `[main-fix]` for the task fixing main. It can't leave out a label, so to find the closed decisions reconcile hasn't read, run `search_tasks` with the workspace's `workspaceSlug` from the settings, `query: "Decision:"` and the `projectId`, and drop the ones with status `TODO` or the `loop-read` label. With decision records, run `list_decisions` with `status: ANSWERED`, then with `status: CANCELLED`, each with `first: 200`. Keep the goal's asker name, and drop those the `## Decisions` section has read.
 
 ## External tasks
 
@@ -174,3 +205,9 @@ Read on 2026-12-11, at `ky1ejs/orca` commit `6be2473`:
 - `backend/src/schema/schema.graphql`: task, project, label, relationship and workspace-setting types
 - `backend/prisma/schema.prisma`: the automations' defaults
 - `backend/src/webhooks/github-events.ts`: how PRs link to tasks and move their status
+
+Read on 2026-12-12, at `ky1ejs/orca` commit `19dca93` (PR 262):
+
+- `backend/src/mcp/tools/decision-tools.ts` and `docs/mcp.md`: the decision tools, who may answer, reopen and reassign, and list limits
+- `backend/src/mcp/tools/query-tools.ts`: `blockingDecisions` on `get_task`
+- `backend/src/schema/schema.graphql`: the decision types and statuses
