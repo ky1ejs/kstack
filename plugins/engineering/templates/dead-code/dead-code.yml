@@ -1,0 +1,87 @@
+# CI jobs that fail on dead code, one per stack. Copy the jobs this repo needs
+# into its CI workflow, or copy this file to .github/workflows/dead-code.yml and
+# delete the rest. See any-tech.md in the engineering rules (Dead code).
+#
+# Replace each <commit sha> with the full commit SHA of the action's release
+# named in the comment after it. Make each job a required check in the default
+# branch's ruleset, or auto-merge won't wait for it.
+
+name: Dead code
+
+on:
+  pull_request:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  # TypeScript or JavaScript: knip, through the package's dead-code script
+  # ("dead-code": "knip" in package.json). One job per package in a monorepo.
+  typescript:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@<commit sha> # v6
+        with:
+          persist-credentials: false
+      # Replace with the repo's own setup (Node and pnpm, or Bun) and install.
+      - uses: oven-sh/setup-bun@<commit sha> # v2
+      - run: bun install --frozen-lockfile
+      - name: Check for dead code
+        run: bun run dead-code
+
+  # Swift: Periphery, on the index store of a Release build. Runs on macOS.
+  swift:
+    # Replace with the macOS runner the repo's build uses.
+    runs-on: macos-latest
+    env:
+      # agoodkind/periphery, the fork Cut uses: Cut's notes record peripheryapp/periphery
+      # as archived. Move both values together, from the fork's release page.
+      PERIPHERY_VERSION: "3.9.12-agoodkind.1"
+      PERIPHERY_SHA256: "5ac86b08e6535ab8b6ef7f48b161949f9ce6cd3b3101f71fa233ec0d234e5445"
+    steps:
+      - uses: actions/checkout@<commit sha> # v6
+        with:
+          persist-credentials: false
+      # Replace with the repo's build script, given these settings: Release, no
+      # signing, and the index store in a known DerivedData folder. Generate the
+      # project first if the repo generates it (XcodeGen, Tuist).
+      - name: Build Release
+        run: >-
+          xcodebuild build -scheme App -configuration Release
+          -destination 'generic/platform=iOS Simulator'
+          -derivedDataPath .derivedData
+          CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=YES
+      - name: Install Periphery
+        run: |
+          ASSET="periphery-${PERIPHERY_VERSION}-macos-arm64.zip"
+          curl -fsSL "https://github.com/agoodkind/periphery/releases/download/${PERIPHERY_VERSION}/${ASSET}" -o "$RUNNER_TEMP/$ASSET"
+          echo "${PERIPHERY_SHA256}  $RUNNER_TEMP/$ASSET" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/$ASSET" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/periphery-${PERIPHERY_VERSION}/periphery" version
+          echo "$RUNNER_TEMP/periphery-${PERIPHERY_VERSION}" >> "$GITHUB_PATH"
+      - name: Check for dead code
+        run: periphery scan --config .periphery.yml --index-store-path .derivedData/Index.noindex/DataStore
+
+  # Go: deadcode from the Go team, recorded in go.mod as a tool
+  # (go get -tool golang.org/x/tools/cmd/deadcode), so Dependabot moves it.
+  # It reports functions no program or test reaches; it prints findings and
+  # doesn't fail on them, so the step fails when it prints anything.
+  # One job per module.
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@<commit sha> # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@<commit sha> # v6
+        with:
+          go-version-file: go.mod
+      - name: Check for dead code
+        # Without pipefail, which the default shell lacks, a deadcode that fails
+        # (no main package, a load error, not in go.mod) would pass through tee.
+        run: |
+          set -o pipefail
+          go tool deadcode -test ./... | tee "$RUNNER_TEMP/deadcode.txt"
+          test ! -s "$RUNNER_TEMP/deadcode.txt"

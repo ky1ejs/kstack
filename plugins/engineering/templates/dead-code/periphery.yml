@@ -1,0 +1,23 @@
+# Periphery: unused declarations in Swift. Copy to .periphery.yml at the root of
+# the Xcode project's folder. See any-tech.md and apple.md in the engineering
+# rules (Dead code).
+
+project: App.xcodeproj
+# The schemes whose targets ship. One scan per platform: a scheme that also
+# builds a tvOS or watchOS app scans that one in a separate run.
+schemes:
+  - App
+# The CI job builds Release first and passes --index-store-path. A Debug build
+# compiles the #if DEBUG helpers that only #Preview blocks use, and Periphery
+# can't see the previews, so it would report them all as unused.
+skip_build: true
+exclude_tests: true
+# Fail on any finding.
+strict: true
+# Code nobody deletes from by hand: generated code, mocks, tests.
+report_exclude:
+  - 'App/Generated/**'
+  - 'App/Mocks/**'
+  - 'AppTests/**'
+# A framework that other code imports also needs retain_public: true, or its
+# public API reads as unused. An app doesn't: public there is only a habit.
