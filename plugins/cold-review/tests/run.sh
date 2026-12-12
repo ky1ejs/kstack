@@ -210,6 +210,24 @@ expect "keeps the earlier rounds' threads" "$(jq -c '[.threads[].commentId]' "$T
 expect "lists replies oldest first" "$(jq -c '[.threads[0].replies[].id]' "$T/re.json")" "[5004,5005]"
 expect "a review ID lists that review's threads only" "$(GH_FIXTURE_DIR="$RE" bash "$THREADS" "$URL" 777100 2>/dev/null | jq -c '[.threads[].commentId]')" "[5101]"
 
+# Rounds: each full cold review is a round; delta checks and other reviews don't count.
+expect "counts one round on the fixture" "$(jq -c '.rounds' "$T/threads.json")" '{"full":1,"delta":0}'
+expect "counts the re-review as round 2" "$(jq -c '.rounds' "$T/re.json")" '{"full":2,"delta":0}'
+expect "a review ID doesn't change the count" "$(GH_FIXTURE_DIR="$RE" bash "$THREADS" "$URL" 777100 2>/dev/null | jq -c '.rounds')" '{"full":2,"delta":0}'
+expect "fetch-pr.sh counts the rounds before a review" "$(GH_FIXTURE_DIR="$RE" bash "$SKILL/fetch-pr.sh" "$URL" 2>/dev/null | jq -c '.rounds')" '{"full":2,"delta":0}'
+ROUNDS="$T/rounds"
+cp -R "$RE" "$ROUNDS"
+jq '. + [
+  {"id": 777200, "user": {"login": "reviewer-bot"}, "body": "Checked the fixes.\n\n<!-- loop-review: {\"verdict\": \"ok to merge\", \"blocking\": 0, \"nonblocking\": 0, \"scope\": \"delta\"} -->", "state": "COMMENTED", "commit_id": "3333333333333333333333333333333333333333", "submitted_at": "2026-04-12T12:00:00Z"},
+  {"id": 777300, "user": {"login": "reviewer-bot"}, "body": "Verdict unclear.\n\n<!-- loop-review: {verdict: changes needed} -->", "state": "COMMENTED", "commit_id": "4444444444444444444444444444444444444444", "submitted_at": "2026-04-13T12:00:00Z"}
+]' "$RE/reviews.json" >"$ROUNDS/reviews.json"
+expect "a delta check isn't a round, a broken line is" "$(GH_FIXTURE_DIR="$ROUNDS" bash "$THREADS" "$URL" 2>/dev/null | jq -c '.rounds')" '{"full":3,"delta":1}'
+expect "fetch-pr.sh counts the same" "$(GH_FIXTURE_DIR="$ROUNDS" bash "$SKILL/fetch-pr.sh" "$URL" 2>/dev/null | jq -c '.rounds')" '{"full":3,"delta":1}'
+EMPTY="$T/noreviews"
+cp -R "$GH_FIXTURE_DIR" "$EMPTY"
+echo '[]' >"$EMPTY/reviews.json"
+expect "fetch-pr.sh counts no rounds on a fresh PR" "$(GH_FIXTURE_DIR="$EMPTY" bash "$SKILL/fetch-pr.sh" "$URL" 2>/dev/null | jq -c '.rounds')" '{"full":0,"delta":0}'
+
 # resolve-thread.sh: resolves by the thread's first comment.
 export GH_RESOLVE_LOG="$T/resolved.log"
 : >"$GH_RESOLVE_LOG"

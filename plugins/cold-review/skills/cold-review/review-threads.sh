@@ -23,15 +23,21 @@ set -euo pipefail
 #     "pr":     { host, owner, repo, number },
 #     "review": { id, url, commit, body },
 #     "resolvedKnown": true | false,
+#     "rounds": { full, delta },
 #     "threads": [ { commentId, reviewId, path, line, side, label, body, url,
 #                    resolved, replies: [ { id, author, body } ] } ]
 #   }
 # "label" is "blocking", "non-blocking" or null, read from the comment's
 # opening "**blocking**" or "**non-blocking**". "commentId" is the comment
 # to reply to and the one resolve-thread.sh takes. "reviewId" is the review
-# that opened the thread. Replies are oldest first.
+# that opened the thread. Replies are oldest first. "rounds" counts every cold
+# review on the PR, whatever REVIEW_ID says (lib/rounds.jq): "full" is the
+# round the newest full review was, which ACTION.md's "From round 3" turns on.
 #
 # Requires: gh (authenticated), jq
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROUNDS_JQ="$SCRIPT_DIR/lib/rounds.jq"
 
 die() { echo "Error: $1" >&2; exit 1; }
 
@@ -51,6 +57,7 @@ NUM="${BASH_REMATCH[4]}"
 
 command -v gh >/dev/null 2>&1 || die "gh CLI is not installed"
 command -v jq >/dev/null 2>&1 || die "jq is not installed"
+[[ -f "$ROUNDS_JQ" ]] || die "missing helper: $ROUNDS_JQ"
 
 api() { gh api --hostname "$HOST" "$@"; }
 
@@ -74,6 +81,7 @@ pages() {
 
 # --- The review(s) ---
 pages "repos/$OWNER/$REPO/pulls/$NUM/reviews" "$TMP/reviews.json"
+jq -f "$ROUNDS_JQ" "$TMP/reviews.json" >"$TMP/rounds.json"
 if [[ -n "$REVIEW_ID" ]]; then
   jq --argjson id "$REVIEW_ID" '[.[] | select(.id == $id)] | .[0] // empty' "$TMP/reviews.json" >"$TMP/review.json"
   [[ -s "$TMP/review.json" ]] || die "no review $REVIEW_ID on PR #$NUM"
@@ -128,7 +136,8 @@ jq -n \
   --slurpfile review "$TMP/review.json" \
   --slurpfile ids "$TMP/review-ids.json" \
   --slurpfile all "$TMP/all-comments.json" \
-  --slurpfile resolved "$TMP/resolved.json" '
+  --slurpfile resolved "$TMP/resolved.json" \
+  --slurpfile rounds "$TMP/rounds.json" '
   def finding_label: if test("^\\s*\\*\\*blocking\\*\\*") then "blocking"
              elif test("^\\s*\\*\\*non-blocking\\*\\*") then "non-blocking"
              else null end;
@@ -136,6 +145,7 @@ jq -n \
     pr: {host: $host, owner: $owner, repo: $repo, number: $number},
     review: ($review[0] | {id, url: .html_url, commit: .commit_id, body: (.body // "")}),
     resolvedKnown: $known,
+    rounds: $rounds[0],
     threads: [
       $all[0][] | select(.in_reply_to_id == null)
       | select(.pull_request_review_id as $r | $ids[0] | any(.[]; . == $r))

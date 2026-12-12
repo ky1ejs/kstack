@@ -13,7 +13,7 @@ The scripts named here sit beside this file.
 
 ## 1. Read the threads
 
-Run `bash review-threads.sh <pr-url>`. It lists the threads of every review with a `loop-review` line on the PR, from every round, because a re-review judges earlier findings on their own threads rather than opening new ones. For each thread it prints the comment ID, the review that opened it, file, line, label, text, replies oldest first, and whether the thread is resolved. Pass a review ID as a second argument to list only that review's threads.
+Run `bash review-threads.sh <pr-url>`. It lists the threads of every review with a `loop-review` line on the PR, from every round, because a re-review judges earlier findings on their own threads rather than opening new ones. For each thread it prints the comment ID, the review that opened it, file, line, label, text, replies oldest first, and whether the thread is resolved. Pass a review ID as a second argument to list only that review's threads. It also prints `rounds`: `rounds.full` is the number of full cold reviews on the PR, which is the round the newest one was. From round 3, step 3 changes (see "From round 3" there).
 
 Go by the thread's newest reply. Tell the reviewer's replies from the author's by what they say, not by their account: both often post as the same one.
 
@@ -42,12 +42,22 @@ If any of these fails, change nothing and reply on no thread. Tell whoever start
 Each finding gets exactly one:
 
 - **Fix it** in this PR.
-- **Hand it to a follow-up.** Only for a non-blocking finding whose fix is out of the PR's scope or would change more than a few lines. Create the follow-up with the finding, its evidence, the file and lines, and a link to the PR. In an agent loop it is a tracker task, as `LOOP.md` step 8 says. Outside one, it is an issue in the tracker the repo's agent guidance names, or in the PR's own repo if the guidance names none.
+- **Hand it to a follow-up.** Only for a non-blocking finding whose fix is out of the PR's scope or would change more than a few lines, or, from round 3, any non-blocking finding. Create the follow-up with the finding, its evidence, the file and lines, and links to the PR and the finding's thread. In an agent loop it is a tracker task, as `LOOP.md` step 8 says. Outside one, it is an issue in the tracker the repo's agent guidance names, or in the PR's own repo if the guidance names none, with the `follow-up` label where the repo has one. On the repo host, write the body to a file and post it as its own command: `gh api --hostname <host> -X POST repos/<owner>/<repo>/issues -f title=<title> -F body=@<file>`.
 - **Dispute it** with evidence: a test, a command and its output, or the line that shows the finding is wrong.
 
 A blocking finding is always fixed in this PR, never handed on.
 
 Check a finding's claims against the code before you act on it. A fix for a finding that is wrong is a regression, and a dispute is the right outcome for it.
+
+### From round 3
+
+From the third full cold review on the PR (`rounds.full` of 3 or more, or the round an agent loop sets), the PR stops taking non-blocking fixes, so it can merge instead of starting another round:
+
+- **Hand every non-blocking finding to a follow-up**, however small its fix. Don't fix it here and don't dispute it. If you think it is wrong, put your evidence in the follow-up, where whoever works it can close it.
+- **Fix every blocking finding** in this PR, as always, or dispute it with evidence. From round 3 the reviewer calls a finding blocking only when merging without the fix would ship a bug, a security hole, lost data, an unmet acceptance criterion or a weaker test (`REVIEW.md`, "From round 3").
+- **Group the follow-ups.** Findings one change would fix share one follow-up. Unrelated findings get one each, so each follow-up's PR stays small.
+
+If nothing blocking is left, the PR needs no further review: handing on changes no code, and the latest review already shows 0 blocking. If you fixed or disputed a blocking finding, a fresh full review is due, and it uses the round-3 bar too. Outside a loop there is no limit on rounds: the person decides whether to keep going. In an agent loop, `LOOP.md` ("Limits") says when that review needs the human's yes.
 
 ## 4. Fix, test and push
 
@@ -79,11 +89,22 @@ Leave disputed threads open. The next cold review judges each dispute. If it wit
 
 Resolving needs the host's GraphQL API. If the script exits 3, the host or a proxy refused the call and nothing was resolved. Use another route to resolve the thread if your environment offers one, such as one the refusal names. Otherwise leave the thread, and list it in your report as still to resolve.
 
-## 7. Report
+## 7. Start the follow-ups
+
+In an agent loop, skip this step: the loop queues each follow-up task and works it to its own PR.
+
+Outside a loop, work each follow-up you created as its own PR once this PR's threads are answered, unless the person asked for the review alone or said to leave follow-ups:
+
+- If its fix needs this PR's changes, it starts once this PR merges. Say so in the report and don't start it now.
+- Otherwise branch from the PR's base branch, make the fix, run the repo's tests and build, and open a PR whose description links the follow-up so merging it closes it.
+- Run a cold review on that PR as `SKILL.md` says, and work through it with this file. Findings that review hands on become new follow-ups, but don't start them in this conversation, so the chain ends.
+
+## 8. Report
 
 Report:
 
+- the round the review was;
 - how many findings you fixed, handed on and disputed;
-- the fix commits and each follow-up's link;
+- the fix commits and each follow-up's link, with its PR or when it starts;
 - each thread still open, and why;
-- that a fresh cold review is due before merging when any finding was blocking or disputed, since it checks the fixes and judges the disputes.
+- that a fresh cold review is due before merging when any finding was blocking or disputed, since it checks the fixes and judges the disputes. From round 3, say which blocking findings that review has to confirm, so the person can choose whether to run it.

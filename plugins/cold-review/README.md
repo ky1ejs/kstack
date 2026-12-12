@@ -6,6 +6,8 @@ Where the [`engineering`](../engineering/README.md) plugin is installed, or the 
 
 The reviewer records findings and fixes nothing. Once the review is posted, `ACTION.md` works through every finding: fix it, hand it to a follow-up or dispute it, reply on its thread, and resolve the fixed and handed-on threads. A person's conversation follows it straight after posting; [`agent-loop`](../agent-loop/README.md) hands it to the PR's author.
 
+From the third full review on a PR, the PR stops cycling. A finding blocks only when merging without its fix would ship a bug, a security hole, lost data, an unmet acceptance criterion or a weaker test. Every other finding goes to a follow-up task instead of another round: a person's conversation opens each follow-up's own PR and reviews it, and `agent-loop` queues it as a task. `fetch-pr.sh` and `review-threads.sh` count the rounds, so the reviewer and whoever actions its review agree on which round it is.
+
 It replaces the `pr-reviewer` plugin.
 
 ## How it runs
@@ -28,6 +30,7 @@ cold-review/
     review-threads.sh                every cold review's threads, replies and resolved state as JSON
     resolve-thread.sh                resolves the thread a comment starts (GraphQL)
     lib/diff-lines.awk               diff parsing for both scripts
+    lib/rounds.jq                    counts a PR's full cold reviews and delta checks
     evals/                           behaviour evals with a stub gh and a fixture PR
   claude/agents/cold-reviewer.md     Claude Code reviewer agent: strong model, no edit tools
   tests/run.sh                       tests for the scripts against the stub gh
@@ -48,6 +51,7 @@ cold-review/
 | The reviewer only comments: no edits, commits, pushes, approvals, requested changes, merges or resolved threads | REVIEW.md: Rules | During an agent loop, `agent-loop`'s hard-stop hook, for any agent type containing `cold-review`. It lets the reviewer write files only in a temp folder outside the repo, with a file tool or the shell (`cp`, `mv`, `rm`, `touch`, `mkdir` and the like have their paths checked, through symlinks; it names each file, with no glob, brace or `$'...'` string, gives the path in full after `cd`, `pushd` or `popd`, and neither makes links nor copies or moves them), for its findings and summary. Its git commands only read, fetch, or add and remove a detached worktree in a temp folder, and the options and settings known to make git write a file or run a command are refused. Its gh commands are an allow-list of reads, reviews and comments, its REST writes are reviews and comments only, its GraphQL calls are queries, and running `resolve-thread.sh` is refused. A script the reviewer writes can still run commands, so the hook guards against mistakes and is not a sandbox. The hook reads a review's `--input` file before the command runs, so it refuses a post chained, piped, redirected or nested with anything else, and a file that isn't JSON, and `gh pr review` short flags that approve or request changes, grouped or not. The Claude Code agent also has no edit tools. Used alone, nothing but those tools: this plugin ships no hook. |
 | The reviewer never sees the author's reasoning | SKILL.md | A fresh subagent's context. Nothing checks what the starting agent passes on. |
 | Every finding gets an outcome and a reply on its own thread; fixed and handed-on threads are resolved, disputed ones left open | ACTION.md | Nothing in this plugin. During an agent loop, `agent-loop`'s merge gate and the repo host's "conversations resolved" rule refuse a merge with a thread left open. |
+| From round 3, only must-fix findings block, and the rest go to follow-ups | REVIEW.md and ACTION.md: From round 3 | `fetch-pr.sh` and `review-threads.sh` count the rounds. Nothing checks the labels; during an agent loop, the loop's review-cycle limit asks the human before a round past it. |
 | One review per run, event `COMMENT` | REVIEW.md: steps 7 and 8 | `build-review.sh` writes only `COMMENT`; `agent-loop`'s hook refuses `APPROVE` and `REQUEST_CHANGES` and a review read from standard input. |
 | Only the cold reviewer posts a `loop-review` verdict | REVIEW.md: Summary | During an agent loop, `agent-loop`'s hook refuses one from any other agent, in the command or in a file it posts (`--input`, `-F x=@file`, `--body-file`), and lets no other agent post or edit a PR review at all. |
 
