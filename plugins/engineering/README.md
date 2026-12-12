@@ -17,6 +17,7 @@ engineering/
   skills/engineering/
     SKILL.md                        the index: which area to read, how to apply and review the rules
     any-tech.md                     shipping, repository, dependencies, design for verification, security
+    dependency-updates.md           procedure for majors and other updates that wait for a person
     github.md                       GitHub: settings, rulesets, review gate and approver app, pull request labels, Actions, environments, Dependabot
     github-setup.md                 the commands that apply github.md to a repo, in order
     apple.md                        iOS and macOS: project, signing, release, platform services

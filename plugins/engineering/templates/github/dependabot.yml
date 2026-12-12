@@ -7,7 +7,8 @@
 # approver app approves them and sets them to auto-merge. Majors, and every
 # GitHub Actions update, wait for a person: a major to adopt what it makes
 # possible, an action because its code runs with this repo's secrets. See
-# github.md in the engineering rules (Dependencies).
+# github.md in the engineering rules (Dependencies), and dependency-updates.md
+# for the procedure that works them.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -38,7 +39,14 @@ updates:
       security:
         applies-to: security-updates
         patterns: ["*"]
-    # Majors arrive one PR each. When one can't be taken yet, ignore it with
+      # Example: packages that must move to a new major together arrive as
+      # one PR, so it can pass CI. Name each family the repo uses, and delete
+      # the example if there is none. The dependency-updates procedure in the
+      # engineering rules says how to find them.
+      # react:
+      #   patterns: ["react", "react-dom", "@types/react", "@types/react-dom"]
+      #   update-types: [major]
+    # Other majors arrive one PR each. When one can't be taken yet, ignore it with
     # the reason, so the next reader knows when to lift it:
     # ignore:
     #   - dependency-name: typescript
