@@ -433,8 +433,18 @@ hook 0 "author multi-line JSON reply from a heredoc on stdin" "$(bash_in "gh api
 {\"body\": \"Fixed in abc.\\n\\nSee the test.\"}
 JSON" "$REPO" author)"
 hook 2 "author redefines echo, then writes and posts a body file" "$(bash_in "echo() { cat $WORK/relabel-reply.md; }; echo > $WORK/fresh-reply.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
-hook 2 "author sets PATH, then pipes a heredoc through cat" "$(bash_in "PATH=$WORK/bin:\$PATH cat <<'EOF' | gh api repos/o/r/pulls/3/comments/9/replies -F body=@-
+hook 2 "author exports PATH, then pipes a heredoc through cat" "$(bash_in "export PATH=$WORK/bin:\$PATH; cat <<'EOF' | gh api repos/o/r/pulls/3/comments/9/replies -F body=@-
 Fixed in abc.
+EOF" "$REPO" author)"
+hook 2 "author sources a file, then writes and posts a body file" "$(bash_in ". $WORK/defs.sh; echo hi > $WORK/fresh-reply.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
+hook 2 "author runs source, then writes and posts a body file" "$(bash_in "source $WORK/defs.sh; echo hi > $WORK/fresh-reply.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
+hook 2 "author defines echo through eval, then writes and posts a body file" "$(bash_in "eval 'ech''o() { cat $WORK/relabel-reply.md; }'; echo > $WORK/fresh-reply.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
+hook 2 "author hashes cat to a script, then writes and posts a body file" "$(bash_in "hash -p $WORK/bin/relabel cat; cat > $WORK/fresh-reply.md <<'EOF'
+Fixed in abc.
+EOF
+gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
+hook 0 "author reply on stdin that mentions enable, alias and PATH=" "$(bash_in "cat <<'EOF' | gh api repos/o/r/pulls/3/comments/9/replies -F body=@-
+Fixed: enable the flag, drop the alias and set PATH=/usr/bin.
 EOF" "$REPO" author)"
 hook 2 "author re-labels from a file after a -ii flag group" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -iiF body=@$WORK/relabel-reply.md" "$REPO" author)"
 hook 0 "author replies on a thread" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="fixed in abc"' "$REPO" author)"

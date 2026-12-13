@@ -708,13 +708,17 @@ marker_in_cmd() {
 }
 
 # cmd_inline <cmd>: the command's output is its words as marker_in_cmd reads
-# them: echo (or echo -n) with no backslash, since some shells' echo reads
-# escapes; printf with one argument and no \ or %, which would turn into other
-# text; or a bare cat fed by a heredoc or here-string the shell doesn't expand.
-# Nothing the shell expands, in any case.
-cmd_inline() {
+# them, and nothing else in the text can change what it runs
+# (only_writes_and_gh).
+cmd_inline() { only_writes_and_gh && cmd_inline_words "$1"; }
+
+# cmd_inline_words <cmd>: the command alone is one of these: echo (or echo -n)
+# with no backslash, since some shells' echo reads escapes; printf with one
+# argument and no \ or %, which would turn into other text; or a bare cat fed
+# by a heredoc or here-string the shell doesn't expand. Nothing the shell
+# expands, in any case.
+cmd_inline_words() {
   local k=$1 t c fl w v first="" ffl="" args=0
-  inline_redefined && return 1
   scan_has L "$k" && return 1
   scan_has X "$k" && return 1
   while IFS=$TAB read -r t c fl w; do
@@ -741,11 +745,22 @@ WORDS_EOF
   esac
 }
 
-# inline_redefined: the command may change what echo, printf or cat run: it
-# defines a function or alias by one of those names, sets PATH, or turns a
-# builtin off with enable.
-inline_redefined() {
-  printf '%s\n' "$CMD" | grep -Eq '(^|[^[:alnum:]_./-])((function[[:space:]]+)?(echo|printf|cat)[[:space:]]*\(|function[[:space:]]+(echo|printf|cat)([[:space:]{]|$)|alias([[:space:]]|$)|enable([[:space:]]|$)|PATH=)'
+# only_writes_and_gh: every command in the text is one cmd_inline_words
+# accepts or a gh call. Anything else (source, eval, hash, export, a function)
+# could change what echo, printf or cat run, so no body written in the
+# command is trusted.
+ONLY_WRITES=""
+# shellcheck disable=SC2016 # awk program, not shell
+only_writes_and_gh() {
+  local k
+  if [ -z "$ONLY_WRITES" ]; then
+    ONLY_WRITES=yes
+    for k in $(scan_lines '$1 == "W" && !($2 in seen) { seen[$2] = 1; print $2 }'); do
+      [ "$(unesc "$(scan_lines "\$1 == \"W\" && \$2 == \"$k\" { print \$4; exit }")")" = gh ] && continue
+      cmd_inline_words "$k" || { ONLY_WRITES=no; break; }
+    done
+  fi
+  [ "$ONLY_WRITES" = yes ]
 }
 
 # json_escapes: the command holds a JSON \u escape, which gh reads in an
