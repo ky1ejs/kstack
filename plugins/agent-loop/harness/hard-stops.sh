@@ -1083,7 +1083,9 @@ SRC_EOF
 # one absolute folder a single cd names. Beside gh, the command may hold only
 # commands that read (READ_ONLY_CMDS), the cd, and commands that read gh's
 # output and don't name a query file, so nothing changes the query before gh
-# reads it. When it can't tell, the call gets the reply checks.
+# reads it. The command holds gh as a word only once, anywhere, with quotes
+# and backslashes taken out, so no wrapper (env, xargs, time...) runs a second
+# gh call past the checks. When it can't tell, the call gets the reply checks.
 GQL_FILES=""
 CD_DIR=""
 CD_CMD=""
@@ -1092,6 +1094,7 @@ graphql_reads_only() {
   local k t kind fl key val n=0
   { scan_text && plain_cmd; } || return 1
   printf '%s\n' "$CMD" | grep -qi mutation && return 1
+  [ "$(printf '%s\n' "$CMD" | tr -d "'\"\\\\" | tr -c 'A-Za-z0-9_.-' '\n' | grep -cx gh)" = 1 ] || return 1
   printf '%b\n' "$(scan_lines '$1 == "W" || $1 == "S" || $1 == "F" { print substr($NF, 2) }')" | grep -qi mutation && return 1
   k=$(scan_lines '$1 == "W" && !($2 in seen) { seen[$2] = 1; if ($4 == ":gh") print $2 }')
   [ -n "$k" ] && [ "$(printf '%s\n' "$k" | grep -c .)" = 1 ] || return 1

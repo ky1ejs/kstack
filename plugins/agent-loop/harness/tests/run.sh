@@ -435,6 +435,10 @@ hook 2 "author GraphQL --input file that spells mutation with an escape" "$(bash
 hook 2 "author GraphQL query from a missing file, piped" "$(bash_in "gh api graphql -F query=@$WORK/no-such.graphql -F b=@$WORK/relabel-reply.md | sort" "$REPO" author)"
 hook 2 "author GraphQL query on stdin from a command the hook can't read" "$(bash_in "python3 make-query.py | gh api graphql -F query=@- -F b=@$WORK/relabel-reply.md" "$REPO" author)"
 hook 2 "author GraphQL query on stdin after a sourced file" "$(bash_in "source $WORK/x.sh; echo 'query { viewer { login } }' | gh api graphql -F query=@- -F b=@$WORK/relabel-reply.md" "$REPO" author)"
+# PR 64 review 2: a second gh call through a wrapper after the pipe.
+hook 2 "author pipes a query into env gh with a reply mutation" "$(bash_in "gh api graphql -f query='query{viewer{login}}' | env gh api graphql -F query=@$WORK/gql-reply.graphql -F b=@$WORK/relabel-reply.md" "$REPO" author)"
+hook 2 "author pipes a query into xargs gh with a reply mutation" "$(bash_in "gh api graphql -f query='query{viewer{login}}' | xargs gh api graphql -F query=@$WORK/gql-reply.graphql -F b=@$WORK/relabel-reply.md -f t=x" "$REPO" author)"
+hook 2 "author pipes a query into a quoted gh path with a reply mutation" "$(bash_in "gh api graphql -f query='query{viewer{login}}' | time /usr/bin/'g'h api graphql --input $WORK/gql-reply.graphql -F b=@$WORK/relabel-reply.md" "$REPO" author)"
 # PR 52 review: text that becomes a marker only when the shell or gh reads it.
 hook 2 "author writes a re-label with printf escapes and posts it" "$(bash_in "printf '\\052\\052now blocking\\052\\052 x' > $WORK/fresh-reply.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
 hook 2 "author writes a re-label with printf arguments and posts it" "$(bash_in "printf '%s blocking**' '**now' > $WORK/fresh-reply.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
