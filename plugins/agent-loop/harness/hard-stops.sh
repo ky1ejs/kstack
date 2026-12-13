@@ -955,10 +955,12 @@ check_source() {
       [ "$any" = 1 ] && return 1
       case "$fl" in 1?) return 1 ;; esac
       printf '%s' "$val" | opens_with_relabel && return 0
-      # Unless the command is plain (plain_cmd), the scanner may split it
-      # differently from bash, so the body isn't cut, and any marker in the
-      # command counts, as on main.
-      plain_cmd || return 1
+      # Unless the command is plain (plain_cmd) and every other command only
+      # reads or deletes files (others_read_only), the scanner may split it
+      # differently from bash: a sourced file can define an alias, and set -H
+      # turns on history expansion. Then the body isn't cut, and any marker in
+      # the command counts, as on main.
+      { plain_cmd && others_read_only "$k"; } || return 1
       READ_BODY="$3 $4"
       return 1 ;;
   esac

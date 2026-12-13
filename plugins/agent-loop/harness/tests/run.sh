@@ -570,6 +570,38 @@ q '
 CMD12
 )
 hook 2 "author hides a re-label behind an alias for echo #" "$(bash_in "$r12_alias" "$REPO" author)"
+# The body is cut only when every other command only reads or deletes files:
+# a sourced heredoc or file can define an alias, and set -H turns on history
+# expansion, either of which changes what bash runs.
+r13_source=$(cat <<'CMD13'
+shopt -s expand_aliases
+. /dev/stdin <<'DEF'
+alias q='echo #'
+DEF
+q gh api repos/o/r/pulls/3/comments/9/replies -f body='
+gh api repos/o/r/pulls/3/comments/9/replies -f body="**now blocking** x"
+q '
+CMD13
+)
+printf "alias q='echo #'\n" >"$WORK/aliases.sh"
+r13_file=$(cat <<'CMD13'
+shopt -s expand_aliases
+. ALIASES
+q gh api repos/o/r/pulls/3/comments/9/replies -f body='
+gh api repos/o/r/pulls/3/comments/9/replies -f body="**now blocking** x"
+q '
+CMD13
+)
+r13_history=$(cat <<'CMD13'
+set -o history -H
+gh api repos/o/r/pulls/3/comments/9/replies -f body='Fixed. **now blocking** x'
+^Fixed. ^^
+CMD13
+)
+hook 2 "author hides a re-label behind an alias from a sourced heredoc" "$(bash_in "$r13_source" "$REPO" author)"
+hook 2 "author hides a re-label behind an alias from a sourced file" "$(bash_in "${r13_file/ALIASES/$WORK/aliases.sh}" "$REPO" author)"
+hook 2 "author re-labels through a history substitution" "$(bash_in "$r13_history" "$REPO" author)"
+hook 0 "author reply after an echo with a marker later in its body" "$(bash_in "echo posting; gh api repos/o/r/pulls/3/comments/9/replies -f body='Fixed. Not a **now blocking** label.'" "$REPO" author)"
 hook 2 "author re-labels through /dev/fd and an input redirect on gh" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@/dev/fd/255 255<$WORK/relabel-reply.md" "$REPO" author)"
 hook 2 "author re-labels through /proc/self/fd and a read-write redirect" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@/proc/self/fd/255 255<>$WORK/relabel-reply.md" "$REPO" author)"
 hook 2 "author re-labels through /dev/stdin piped from a file" "$(bash_in "cat $WORK/relabel-reply.md | gh api repos/o/r/pulls/3/comments/9/replies -F body=@/dev/stdin" "$REPO" author)"
