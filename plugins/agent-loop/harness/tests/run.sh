@@ -439,7 +439,7 @@ hook 0 "author GraphQL reply from files with no marker" "$(bash_in "gh api graph
 # mutation in the same forms still gets the reply checks.
 cp "$WORK/gql-viewer.graphql" "$WORK/gql-reply.graphql" "$WORK/dir name/"
 hook 0 "author GraphQL query piped into sort" "$(bash_in "gh api graphql -F query=@$WORK/gql-viewer.graphql -f o=x | sort" "$REPO" author)"
-hook 0 "author GraphQL query piped into sed" "$(bash_in "gh api graphql -F query=@$WORK/gql-viewer.graphql -f o=x | sed s/a/b/" "$REPO" author)"
+hook 0 "author GraphQL query piped into cut" "$(bash_in "gh api graphql -F query=@$WORK/gql-viewer.graphql -f o=x | cut -c1-80" "$REPO" author)"
 hook 0 "author GraphQL query piped into tr" "$(bash_in "gh api graphql -F query=@$WORK/gql-viewer.graphql -f o=x --jq .data | tr -d ' '" "$REPO" author)"
 # Issue 68: an interpreter after gh could swap the query's folder, so a query
 # file piped into one gets the reply checks, with a reason that names the pipe.
@@ -484,6 +484,21 @@ hook 2 "author pipes gh into an interpreter that could swap the folder" "$(bash_
 hook 2 "author pipes gh into a filter, then into ln" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | sort | ln -sfn $WORK/gql-B $WORK/gql-link" "$REPO" author)"
 hook 0 "author GraphQL query through a linked folder piped into sort" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | sort" "$REPO" author)"
 hook 0 "author GraphQL query through a linked folder piped into jq and grep" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | jq .data | grep login" "$REPO" author)"
+# Issue 104: sed's e command and sort --compress-program run a program, and
+# sort -o or a second uniq file writes one, so none of them is a filter.
+hook 2 "author pipes gh into sed that runs a command" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | sed '1e ln -sfn $WORK/gql-B $WORK/gql-link' /etc/hostname" "$REPO" author)"
+hook 2 "author pipes gh into sort with a compress program" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | sort --compress-program=$WORK/swap.sh /etc/hostname" "$REPO" author)"
+hook 2 "author pipes gh into sort with an abbreviated compress flag" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | sort --compress=$WORK/swap.sh" "$REPO" author)"
+hook 2 "author pipes gh into sort -o" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | sort -ro $WORK/out.txt" "$REPO" author)"
+hook 2 "author pipes gh into uniq with an output file" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | uniq - $WORK/out.txt" "$REPO" author)"
+hook 2 "author pipes gh into sort with a flag from a variable" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | sort \$OPT" "$REPO" author)"
+hook 0 "author GraphQL query piped into sort with keys" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | sort -rn -k 2,2 -t, --unique" "$REPO" author)"
+hook 0 "author GraphQL query piped into uniq -c" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | sort | uniq -c" "$REPO" author)"
+# Issue 104: with no query file, the pipe rule has nothing to guard, so a
+# read-only inline or echoed query may pipe into any command.
+hook 0 "author inline GraphQL query piped into ln" "$(bash_in "gh api graphql -f query='query{viewer{login}}' -F b=@$WORK/relabel-reply.md | ln -sfn $WORK/gql-B $WORK/gql-link" "$REPO" author)"
+hook 0 "author echoed GraphQL query piped into tee" "$(bash_in "echo 'query{viewer{login}}' | gh api graphql -F query=@- -F b=@$WORK/relabel-reply.md | tee $WORK/out.txt" "$REPO" author)"
+hook 2 "author inline GraphQL query piped into a command from a variable" "$(bash_in "gh api graphql -f query='query{viewer{login}}' -F b=@$WORK/relabel-reply.md | \$RUN" "$REPO" author)"
 hook 2 "author redirects into the query file" "$(bash_in "gh api graphql -F query=@$WORK/gql-swap.graphql -F b=@$WORK/relabel-reply.md > $WORK/gql-swap.graphql" "$REPO" author)"
 printf '{"query": "mu\\u0074ation { x }"}\n' >"$WORK/gql-escaped.json"
 hook 2 "author GraphQL --input file that spells mutation with an escape" "$(bash_in "gh api graphql --input $WORK/gql-escaped.json -F b=@$WORK/relabel-reply.md | sort" "$REPO" author)"
@@ -511,6 +526,13 @@ hook 2 "author runs a second gh at the path the cd names" "$(bash_in "cd /usr/bi
 # : @ % + ^ too and :gh, %gh count as a second gh.
 hook 2 "author runs a second gh through xargs -I: env :gh" "$(bash_in "gh api graphql -f query='query{viewer{login}}' --jq '\"/usr/bin/\"' | xargs -I: env :gh api graphql -F query=@$WORK/gql-reply.graphql -F b=@$WORK/relabel-reply.md" "$REPO" author)"
 hook 2 "author runs a second gh through xargs -I% env %gh" "$(bash_in "gh api graphql -f query='query{viewer{login}}' --jq '\"/usr/bin/\"' | xargs -I% env %gh api graphql -F query=@$WORK/gql-reply.graphql -F b=@$WORK/relabel-reply.md" "$REPO" author)"
+# Issue 104: xargs -I takes any placeholder, so after one any word can become
+# gh, and the pipe rule no longer refuses xargs after an inline query.
+for x104 in "-IX env Xgh" "-I_ env _gh" "-I- env -gh" "-I{} {}" "--replace=Z env Zgh" "--rep=Z env Zgh" "--r Z env Zgh"; do
+  hook 2 "author runs a second gh through xargs $x104" "$(bash_in "gh api graphql -f query='query{viewer{login}}' --jq '\"/usr/bin/\"' | xargs $x104 api graphql -F query=@$WORK/gql-reply.graphql -F b=@$WORK/relabel-reply.md" "$REPO" author)"
+done
+hook 2 "author runs a second gh through parallel" "$(bash_in "gh api graphql -f query='query{viewer{login}}' --jq .x | parallel -IX env Xgh api graphql -F query=@$WORK/gql-reply.graphql -F b=@$WORK/relabel-reply.md" "$REPO" author)"
+hook 0 "author inline GraphQL query piped into xargs echo" "$(bash_in "gh api graphql -f query='query{viewer{login}}' -F b=@$WORK/relabel-reply.md | xargs -n1 echo" "$REPO" author)"
 hook 0 "author GraphQL query with a : in its --jq, piped" "$(bash_in "gh api graphql -F query=@$WORK/gql-viewer.graphql -f o=x --jq '\"login:\" + .data.viewer.login' | sort" "$REPO" author)"
 # PR 52 review: text that becomes a marker only when the shell or gh reads it.
 hook 2 "author writes a re-label with printf escapes and posts it" "$(bash_in "printf '\\052\\052now blocking\\052\\052 x' > $WORK/fresh-reply.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
@@ -732,6 +754,7 @@ hook_says() {
 # can tell its hooks run an older copy (LOOP.md: Starting a run).
 plugin_version=$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "$HARNESS/../plugin.json" | head -n 1)
 hook_says "a refusal names the harness version" "agent-loop harness $plugin_version blocked this step." "$(bash_in "git push --dry-run origin HEAD:main" "$REPO")"
+hook_says "author pipe refusal names filters, not sed" "(jq, grep, sort, tr...)" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | sed 1d" "$REPO" author)" "sed, "
 own_reply="gh api repos/o/r/pulls/3/comments/9/replies -f body='Fixed. Not a **now blocking** label.'"
 hook_says "author reply after cd with a marker later says to post it alone" "Post the reply as a command of its own." "$(bash_in "cd $REPO && $own_reply" "$REPO" author)" "Only the cold reviewer re-labels a finding"
 hook_says "author reply after git log with a marker later says to post it alone" "Post the reply as a command of its own." "$(bash_in "git log --oneline -1; $own_reply" "$REPO" author)" "Only the cold reviewer re-labels a finding"
@@ -840,6 +863,20 @@ printf '{"body": "**now blocking** x", "in_reply_to": 9}\n' >"$WORK/irt.json"
 hook_says "author posts a re-label reply file to review comments after -iH and its header" "Only the cold reviewer re-labels a finding" "$(bash_in "gh api -iH X:y repos/o/r/pulls/3/comments --input $WORK/irt.json" "$REPO" author)"
 hook 0 "author reads an issue with -iq" "$(bash_in "gh api -iq .title repos/o/r/issues/12" "$REPO" author)"
 hook 0 "author replies after -it and its template" "$(bash_in "gh api -it '{{.id}}' $r57 -f body='Fixed.'" "$REPO" author)"
+# Issue 104: words() drops quotes, so a header value with a space read as the
+# endpoint, or one that reads as a flag as the method. The quoted read finds
+# the call gh makes.
+hook_says "author posts a re-label reply file after a quoted header with a space" "Only the cold reviewer re-labels a finding" "$(bash_in "gh api -H 'X: y' repos/o/r/pulls/3/comments --input $WORK/irt.json" "$REPO" author)"
+hook_says "author posts a re-label reply file after a header that spells -X GET" "Only the cold reviewer re-labels a finding" "$(bash_in "gh api -H 'Y: -X GET' repos/o/r/pulls/3/comments --input $WORK/irt.json" "$REPO" author)"
+hook_says "author writes a file without a branch after a quoted header" "goes to the default branch" "$(bash_in "gh api -H 'X: y' repos/o/r/contents/a.txt -X PUT -f message=m -f content=YQ==" "$REPO" author)"
+hook 0 "author reads review comments after a quoted header with a space" "$(bash_in "gh api -H 'Accept: application/vnd.github+json' repos/o/r/pulls/3/comments" "$REPO" author)"
+hook 0 "author replies after a quoted header with a space" "$(bash_in "gh api -H 'Accept: application/vnd.github+json' $r57 -f body='Fixed.'" "$REPO" author)"
+hook 0 "author writes a file to a branch after a quoted header" "$(bash_in "gh api -H 'X: y' repos/o/r/contents/a.txt -X PUT -f message=m -f content=YQ== -f branch=feat" "$REPO" author)"
+# PR 108 review: the first read still drops quotes, so the README's way round
+# a refusal that rests on a quoted header is to put the header after the
+# endpoint.
+printf '{"body": "x", "event": "COMMENT"}\n' >"$WORK/comment104.json"
+hook 0 "reviewer posts a review with a quoted header after the endpoint" "$(bash_in "gh api -X POST repos/o/r/pulls/3/reviews -H 'Accept: application/vnd.github+json' --input $WORK/comment104.json" "$REPO" cold-reviewer)"
 # 2. A case pattern's ) doesn't end a $(...) in bash, but the scanner ends it
 # there: a fourth way to end a -f value early.
 r84_case=$(cat <<'CMD84'
@@ -897,6 +934,17 @@ hook 2 "author posts to a backticked reply endpoint beside an unclosed quote" "$
 echo \"unclosed" "$REPO" author)"
 hook 2 "author takes a flag from the environment beside an unclosed quote" "$(bash_in "gh api repos/o/r/pulls/3/comments/9 \$X $WORK/relabel-reply.json
 echo \"unclosed" "$REPO" author)"
+# Issue 104: an honest write refused for a query string or an unclosed quote
+# gets the reason that names its own fix.
+r104_qs="Quote the endpoint, or drop its query string"
+r104_open="is never closed, so the hard stops can't read it"
+hook_says "author closes an issue with an unquoted query string" "$r104_qs" "$(bash_in "gh api -X PATCH repos/o/r/issues/3?x=1 -f state=closed" "$REPO" author)" "$r57_ep"
+hook_says "author replies with an unquoted query string" "$r104_qs" "$(bash_in "gh api $r57?x=1 -f body='Fixed.'" "$REPO" author)" "$r57_ep"
+hook 0 "author closes an issue with a quoted query string" "$(bash_in "gh api -X PATCH 'repos/o/r/issues/3?x=1' -f state=closed" "$REPO" author)"
+hook_says "author closes an issue beside an unclosed quote" "$r104_open" "$(bash_in "gh api -X PATCH repos/o/r/issues/3 -f state=closed
+echo \"unclosed" "$REPO" author)" "Write the endpoint out"
+hook_says "author replies beside an unclosed quote" "$r104_open" "$(bash_in "gh api $r57 -f body='Fixed.'
+echo \"unclosed" "$REPO" author)" "can't read this reply's body"
 # Issue 59: with bash history on, a later line reruns the reply with its text
 # changed, so the body the hook read isn't the one gh posts. A reply or a
 # GraphQL write beside anything that turns history on is refused, with no
@@ -1988,19 +2036,29 @@ away 0 "the same: ls" "$(cur 'ls' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
 # whole hook stays under its own timeout. A git that takes a second a call
 # in the first check uses up the time; in a second check it notes its limit.
 mkdir -p "$WORK/slowgit"
-printf '#!/bin/sh\nif [ -n "${AL_RECHECK:-}" ]; then printf "%%s\\n" "${AL_HOOK_TIME_LIMIT:-unset}" >>"$SLOW_LOG"; else sleep 1; fi\nexec %s "$@"\n' "$(command -v git)" >"$WORK/slowgit/git"
+printf '#!/bin/sh\nif [ -n "${AL_RECHECK:-}" ]; then printf "limit %%s %%s\\n" "${AL_HOOK_TIME_LIMIT:-unset}" "$(date +%%s)" >>"$SLOW_LOG"; else sleep 1; echo slept >>"$SLOW_LOG"; fi\nexec %s "$@"\n' "$(command -v git)" >"$WORK/slowgit/git"
 chmod +x "$WORK/slowgit/git"
 : >"$WORK/slow.log"
 away 2 "AGENT_LOOP_RUN_DIR set, outside the repo, the repo as root, the time limit used up: refused" \
   "$(cur 'ls' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN" "AL_HOOK_TIME_LIMIT=2" "PATH=$WORK/slowgit:$PATH" "SLOW_LOG=$WORK/slow.log"
-if [ ! -s "$WORK/slow.log" ]; then ok; else bad "the time limit used up: no second check starts" "$(cat "$WORK/slow.log")"; fi
+if ! grep -q '^limit ' "$WORK/slow.log"; then ok; else bad "the time limit used up: no second check starts" "$(cat "$WORK/slow.log")"; fi
 : >"$WORK/slow.log"
+slow_start=$(date +%s)
 away 0 "AGENT_LOOP_RUN_DIR set, outside the repo, the repo as root, a slow first check: ls" \
   "$(cur 'ls' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN" "PATH=$WORK/slowgit:$PATH" "SLOW_LOG=$WORK/slow.log"
-slow_limit=$(head -n 1 "$WORK/slow.log")
-case "$slow_limit" in
-  ''|*[!0-9]*) bad "a slow first check: the second check gets what is left of the limit (got '$slow_limit')" ;;
-  *) if [ "$slow_limit" -lt 40 ] && [ "$slow_limit" -gt 20 ]; then ok; else bad "a slow first check: the second check gets what is left of the limit (got $slow_limit)"; fi ;;
+# Issue 104: the limit is pinned to the time left, not a wide range. Before
+# the second check, each slept call took at least a second, so at most
+# 40 - slept is left; and no more than the seconds since slow_start (plus one
+# for rounding) have gone, so at least 40 - that is left.
+slow_slept=$(awk '/^limit / { exit } /^slept$/ { n++ } END { print n + 0 }' "$WORK/slow.log")
+read -r _ slow_limit slow_at <<SLOW_EOF
+$(grep -m 1 '^limit ' "$WORK/slow.log")
+SLOW_EOF
+case "$slow_limit:$slow_at" in
+  *[!0-9:]* | :* | *:) bad "a slow first check: the second check gets what is left of the limit (got '$slow_limit' at '$slow_at')" ;;
+  *) slow_low=$((40 - (slow_at - slow_start) - 1)) slow_high=$((40 - slow_slept))
+     if [ "$slow_slept" -ge 2 ] && [ "$slow_limit" -ge "$slow_low" ] && [ "$slow_limit" -le "$slow_high" ]; then ok
+     else bad "a slow first check: the second check gets what is left of the limit (got $slow_limit, want $slow_low to $slow_high after $slow_slept slept calls)"; fi ;;
 esac
 rm -rf "$WORK/slowgit" "$WORK/slow.log"
 # Started inside the loop's own repo, the hook checks only that repo: the main

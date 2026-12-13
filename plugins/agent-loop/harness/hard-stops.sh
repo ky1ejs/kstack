@@ -555,13 +555,14 @@ gh_api_parts() {
 #                                 glob is 1 when it holds an unquoted *,
 #                                 ? or [...] (or, after a $, text that looks
 #                                 like one)
-#   N <cmd> <start> <end> <n> <changes>
+#   N <cmd> <start> <end> <n> <changes> :<word>
 #                                 the nth word gh api takes as its endpoint:
 #                                 not a flag, a flag's value or a field (gh
 #                                 takes one, so a second is a flag hidden in
 #                                 an expansion, or an error); changes is 1
 #                                 when it holds an unquoted glob or brace
 #                                 expansion ({owner}, {repo}, {branch} aside)
+#   M <cmd> :<method>             the value gh api's -X or --method gives
 #   ERR                           a quote or $( ) is never closed
 # flags is two digits: the first is 1 when the word has $, a backtick or an
 # unquoted * ? [ { (the shell may change it), the second is 1 when it had quotes.
@@ -597,7 +598,7 @@ function changes(   u) {
   u = W_uq; gsub(/[{](owner|repo|branch)[}]/, "x", u)
   return (u ~ GLOB || u ~ BRACE) ? 1 : 0
 }
-function newcmd() { idx++; prev = ""; expect = ""; gst = 0; vflag = 0; npos = 0 }
+function newcmd() { idx++; prev = ""; expect = ""; gst = 0; vflag = 0; vm = 0; npos = 0 }
 # subst: copy a $..., $(...), ${...} or `...` at i into the word.
 function subst(   ch, depth, j) {
   ch = substr(s, i, 1)
@@ -743,6 +744,8 @@ END {
     if (g ~ /^-i+[fF]/) sub(/^-i+/, "-", g)
     if (vflag) {
       vflag = 0; prev = ""
+      if (vm) print "M\t" idx "\t:" esc(W_val)
+      vm = 0
       print "W\t" idx "\t" fl "\t:" esc(W_val)
       if (W_quoted) print "Q\t" idx "\t" W_start "\t" W_end
       if (W_exp) print "E\t" idx "\t" W_start "\t" W_end "\t" lead() "\t" (W_uq ~ GLOB) "\tw\t:" esc(W_val)
@@ -773,10 +776,12 @@ END {
     # gst: 1 after gh, 2 after gh api. A field flag whose value has no = still
     # takes this word as its value.
     if (gst == 2 && kind != "" && rest == g) { prev = ""; continue }
-    if (gst == 2 && g !~ /^-/) { npos++; print "N\t" idx "\t" W_start "\t" W_end "\t" npos "\t" changes() }
+    if (gst == 2 && g !~ /^-/) { npos++; print "N\t" idx "\t" W_start "\t" W_end "\t" npos "\t" changes() "\t:" esc(W_val) }
     else if (gst == 1 && W_val == "api") gst = 2
     else if (gst == 0 && (W_val == "gh" || W_val ~ /\/gh$/)) gst = 1
-    if (gst == 2 && g ~ /^(-i*[HqtpX]|--(header|jq|template|preview|method|hostname|cache))$/) vflag = 1
+    if (gst == 2 && g ~ /^-i*X./) { mv = g; sub(/^-i*X=?/, "", mv); print "M\t" idx "\t:" esc(mv) }
+    else if (gst == 2 && g ~ /^--method=/) print "M\t" idx "\t:" esc(substr(g, 10))
+    if (gst == 2 && g ~ /^(-i*[HqtpX]|--(header|jq|template|preview|method|hostname|cache))$/) { vflag = 1; vm = (g ~ /^(-i*X|--method)$/) }
     prev = g
   }
 }'
@@ -1502,9 +1507,9 @@ SRC_EOF
 # cat <files> or jq -n with a literal filter. A file is read at its full
 # path, or at a relative path from the folder the hook runs in and from the
 # one absolute folder a single cd names. Beside gh, the command may hold only
-# commands that read (READ_ONLY_CMDS), the cd, and filters that read gh's
-# output (GQL_PIPE_CMDS) and don't name a query file, so nothing changes the
-# query before gh reads it. The command holds only one word that could run gh (gh_runs), so no
+# commands that read (READ_ONLY_CMDS), the cd, and commands that read gh's
+# output: with a query file, only filters (GQL_PIPE_CMDS) that don't name it,
+# so nothing changes the query before gh reads it. The command holds only one word that could run gh (gh_runs), so no
 # wrapper (env, xargs, time...) runs a second gh call past the checks. When it
 # can't tell, the call gets the reply checks.
 GQL_FILES=""
@@ -1552,14 +1557,23 @@ SRC_EOF
 # can make a path of the text before one (xargs -I: env :gh runs
 # <input>gh), and each piece whose last path part is gh counts. So gh,
 # /usr/bin/'g'h, :gh and a gh after env, xargs or time count, and a path
-# through a gh folder or a --jq .data.gh doesn't.
+# through a gh folder or a --jq .data.gh doesn't. A placeholder can be any
+# text (xargs -IX env Xgh, -I{} {}), so after xargs a flag that sets one
+# (-I, -i, -J, --replace or a shortened --rep), or any parallel, counts as
+# two: any word may become gh (issue 104).
 gh_runs() {
   printf '%s\n' "$CMD" | tr -d "'\"\\\\" | tr -c 'A-Za-z0-9_./:@%+^-' '\n' |
     LC_ALL=C awk -v cd="$CD_DIR" '
       cd != "" && $0 == cd && !skip { skip = 1; next }
+      xa && ($0 ~ /^-[A-Za-z0-9]*[IiJ]/ || ($0 ~ /^--r/ && index("--replace", $0) == 1)) { c += 2 }
       {
         m = split($0, q, /[:@%+^]/)
-        for (j = 1; j <= m; j++) { n = split(q[j], p, "/"); if (n > 0 && p[n] == "gh") c++ }
+        for (j = 1; j <= m; j++) {
+          n = split(q[j], p, "/")
+          if (n > 0 && p[n] == "gh") c++
+          if (n > 0 && p[n] == "xargs") xa = 1
+          if (n > 0 && p[n] == "parallel") c += 2
+        }
       }
       END { print c + 0 }'
 }
@@ -1772,14 +1786,61 @@ jq_literal() {
 # Commands that may read gh's output in its pipe. They run while gh starts, so
 # none of them may move, link or delete a file (ln, mv, rm), or run code that
 # could (an interpreter, xargs): a folder swapped on the query file's path
-# names no file the hook can check.
-GQL_PIPE_CMDS=" cat head tail wc grep jq diff echo printf true sort sed tr uniq cut column fmt fold nl paste rev tac "
+# names no file the hook can check. sed is left out: its e command and s///e
+# run a shell command. sort and uniq pass only with the flags
+# gql_pipe_args_safe allows, because sort --compress-program runs a program
+# and sort -o or a second uniq operand writes a file.
+GQL_PIPE_CMDS=" cat head tail wc grep jq diff echo printf true sort tr uniq cut column fmt fold nl paste rev tac "
+
+# gql_pipe_args_safe <cmd> <first word>: the pipe command neither runs a
+# program nor writes a file. For sort and uniq, every word after the first is
+# written out (the shell can't change it) and is a flag from the lists below,
+# a flag's value or a file to read; uniq takes at most one file. Any other
+# flag, an abbreviated long flag included, fails.
+gql_pipe_args_safe() {
+  local fl w take=0 ops=0 rest ch val_flags short long
+  case "$2" in
+    sort)
+      short=bcCdfghiMmnrRsuVz val_flags=kt
+      long=" --reverse --numeric-sort --unique --ignore-case --general-numeric-sort --human-numeric-sort --version-sort --month-sort --dictionary-order --ignore-leading-blanks --ignore-nonprinting --stable --zero-terminated --check --merge --random-sort "
+      ;;
+    uniq)
+      short=cdDiuz val_flags=fsw
+      long=" --count --repeated --all-repeated --ignore-case --unique --zero-terminated --group "
+      ;;
+    *) return 0 ;;
+  esac
+  while IFS=$TAB read -r fl w; do
+    case "$fl" in 1?) return 1 ;; esac
+    w=$(unesc "$w")
+    if [ "$take" = 1 ]; then take=0; continue; fi
+    if [ "$take" = 2 ]; then ops=$((ops + 1)); continue; fi
+    case "$w" in
+      --) take=2; continue ;;
+      -|[!-]*) ops=$((ops + 1)); continue ;;
+      --key=* | --field-separator=* | --skip-fields=* | --skip-chars=* | --check-chars=*) continue ;;
+      --check=* | --all-repeated=* | --group=*) continue ;;
+      --key | --field-separator | --skip-fields | --skip-chars | --check-chars) take=1; continue ;;
+      --*) case "$long" in *" $w "*) continue ;; esac; return 1 ;;
+    esac
+    rest=${w#-}
+    while [ -n "$rest" ]; do
+      ch=${rest%"${rest#?}"}; rest=${rest#?}
+      case "$short" in *"$ch"*) continue ;; esac
+      case "$val_flags" in *"$ch"*) [ -n "$rest" ] || take=1; rest="" ;; *) return 1 ;; esac
+    done
+  done <<PIPE_WORDS_EOF
+$(scan_lines "\$1 == \"W\" && \$2 == \"$1\" { if (n++) print \$3 \"\t\" \$4 }")
+PIPE_WORDS_EOF
+  [ "$take" != 1 ] || return 1
+  [ "$2" != uniq ] || [ "$ops" -le 1 ]
+}
 
 # gql_others_safe <cmd>: nothing beside gh can write a query file or change
 # what echo, cat or jq send gh (a sourced file can redefine them). No redirect
 # names a query file, and every other command reads only, is the cd, or reads
-# gh's output (a pipe from gh) with a command from GQL_PIPE_CMDS and names no
-# query file.
+# gh's output (a pipe from gh). When gh reads a query file, a command that
+# reads gh's output is from GQL_PIPE_CMDS and names no query file.
 # shellcheck disable=SC2016 # awk conditions, not shell
 gql_others_safe() {
   local k=$1 last=$1 p c fl w first rest
@@ -1794,8 +1855,12 @@ gql_others_safe() {
     case "$fl" in 1?) return 1 ;; esac
     first=$(unesc "$w")
     if [ "$c" -gt "$k" ] && [ "$c" -le "$last" ]; then
+      # With no query file (an inline query, or one on stdin from echo or a
+      # heredoc), nothing a pipe command does can change the query.
+      [ -n "$GQL_FILES" ] || continue
       gql_names_file "$c" && return 1
       case "$GQL_PIPE_CMDS" in *" $first "*) ;; *) GQL_PIPE_REFUSED=1; return 1 ;; esac
+      gql_pipe_args_safe "$c" "$first" || { GQL_PIPE_REFUSED=1; return 1; }
       continue
     fi
     case "$READ_ONLY_CMDS" in *" $first "*) ;; *) return 1 ;; esac
@@ -1864,13 +1929,51 @@ check_gh() {
     "repo edit"|"repo rename"|"repo archive"|"repo delete"|"repo sync"|"secret set"|"secret delete"|"variable set"|"variable delete"|"ruleset create"|"ruleset delete")
       al_add_reason "Repo settings, rules and secrets are the human's (gh $sub)."
       ;;
-    api|"api "*)
-      API_HIDDEN=0; before=$AL_REASONS
-      check_gh_api "$seg"
-      if [ "$API_HIDDEN" = 1 ] && [ "$AL_REASONS" != "$before" ]; then
-        al_add_reason "This gh api call counts as a write: an escape, substitution or variable may pass gh a method, field or --input the hard stops can't read. To read, give each flag as plain text and any variable in double quotes after the word's start (\"repos/o/r/pulls/\$PR/reviews\")."
-      fi ;;
+    api|"api "*) check_api_call "$seg" ;;
   esac
+}
+
+# check_api_call <segment> [<method> <endpoint>]: check_gh_api, and when a
+# call read as a GET was refused because bash may hide a write, says so.
+check_api_call() {
+  local before
+  API_HIDDEN=0; before=$AL_REASONS
+  check_gh_api "$@"
+  if [ "$API_HIDDEN" = 1 ] && [ "$AL_REASONS" != "$before" ]; then
+    al_add_reason "This gh api call counts as a write: an escape, substitution or variable may pass gh a method, field or --input the hard stops can't read. To read, give each flag as plain text and any variable in double quotes after the word's start (\"repos/o/r/pulls/\$PR/reviews\")."
+  fi
+}
+
+# CHECKED_API: the "<method> <endpoint>" pairs check_gh_api checked, one per
+# line, so check_scanned_api skips a call the segment pass already read right.
+NL='
+'
+CHECKED_API=$NL
+# check_scanned_api: the segment pass reads gh api's words with quotes
+# dropped, so a quoted header value (-H 'X: y') or one that reads as a flag
+# (-H 'Y: -X GET') can stand in for the endpoint or the method (issue 104).
+# Each gh api call SCAN_AWK reads gets the checks again with the endpoint and
+# method gh takes: the first N word, cut at ?, and the last M value, else POST
+# with a field or --input, else GET. The words check_gh_api reads for itself
+# (branch=, --input) come from that call's W and F lines.
+# shellcheck disable=SC2016 # awk conditions, not shell
+check_scanned_api() {
+  local c ep m seg
+  while IFS=$TAB read -r c ep; do
+    [ -n "$c" ] || continue
+    ep=$(unesc "$ep"); ep=${ep%%\?*}; ep=${ep#/}
+    m=$(unesc "$(scan_lines "\$1 == \"M\" && \$2 == \"$c\" { v = \$3 } END { print v }")" | tr '[:lower:]' '[:upper:]')
+    if [ -z "$m" ]; then
+      if [ -n "$(scan_lines "\$1 == \"F\" && \$2 == \"$c\"")" ]; then m=POST; else m=GET; fi
+    fi
+    case "$CHECKED_API" in *"$NL$m $ep$NL"*) continue ;; esac
+    seg=$(printf '%b' "$(scan_lines "\$2 == \"$c\" && \$1 == \"W\" { printf \"%s \", substr(\$4, 2) }
+      \$2 == \"$c\" && \$1 == \"F\" && \$3 == \"I\" { printf \"--input %s \", substr(\$8, 2) }
+      \$2 == \"$c\" && \$1 == \"F\" && \$3 != \"I\" { printf \"-%s %s=%s \", \$3, substr(\$7, 2), substr(\$8, 2) }")")
+    check_api_call "$seg" "$m" "$ep"
+  done <<SCANNED_EOF
+$(scan_lines '$1 == "N" && $5 == 1 { print $2 "\t" $7 }')
+SCANNED_EOF
 }
 
 # API_HIDDEN: api_get_hidden found that a call read as a GET may be a write.
@@ -2013,7 +2116,9 @@ api_words_cut() {
 check_gh_api() {
   local seg=$1 ep file r
   gh_api_parts "$seg"
+  if [ $# -ge 3 ]; then API_METHOD=$2; API_ENDPOINT=$3; fi
   ep=$API_ENDPOINT
+  CHECKED_API="$CHECKED_API$API_METHOD $ep$NL"
   # A GraphQL call or a thread reply never reads as GET unless an escape or a
   # substitution hides its fields, such as --input, from the text. Another
   # call reads as GET unless bash may pass gh words the hook didn't read
@@ -2048,7 +2153,7 @@ check_gh_api() {
           r=$?
           # A read-only query refused only for what reads gh's output.
           if [ "$GQL_PIPE_REFUSED" = 1 ] && [ "$r" != 1 ]; then
-            al_add_reason "A command after gh in its pipe runs while gh reads the query file, so the hard stops can't be sure what gh sends. Pipe gh's output only into a filter (jq, grep, sort, sed, tr...), or save it to a file and read that in the next command."
+            al_add_reason "A command after gh in its pipe runs while gh reads the query file, so the hard stops can't be sure what gh sends. Pipe gh's output only into a filter (jq, grep, sort, tr...), or save it to a file and read that in the next command."
           # With no mutation in its text and every $ or backtick in a
           # variable's -f/-F value, the call is most likely a query whose
           # variables come from the shell in a form gql_vars_plain can't
@@ -2124,6 +2229,25 @@ check_gh_api() {
   fi
 }
 
+# endpoint_query_glob <endpoint>: a gh api call's endpoint word is the
+# endpoint written out, then an unquoted ? and a query string (key=...), so
+# only the ? makes it a glob: repos/o/r/issues/3?x=1 (issue 104).
+# shellcheck disable=SC2016 # awk conditions, not shell
+endpoint_query_glob() {
+  local c w changes
+  while IFS=$TAB read -r c changes w; do
+    [ "$changes" = 1 ] || continue
+    w=$(unesc "$w")
+    case "$w" in *'?'*) ;; *) continue ;; esac
+    [ "$(printf '%s' "${w%%\?*}" | sed 's|^/||')" = "$1" ] || continue
+    case "${w%%\?*}" in *[*[\{$\`]*) continue ;; esac
+    printf '%s' "${w#*\?}" | grep -Eq '^[A-Za-z_][A-Za-z0-9_]*=' && return 0
+  done <<QG_EOF
+$(scan_lines '$1 == "N" && $5 == 1 { print $2 "\t" $6 "\t" $7 }')
+QG_EOF
+  return 1
+}
+
 # api_reply <endpoint> [hidden]: a named agent's API write that may be a
 # thread reply; hidden when only endpoint_expands or endpoint_hidden says so.
 api_reply() {
@@ -2135,9 +2259,17 @@ api_reply() {
   # $N can split into .../replies --input <file>), and the fix is the same
   # whatever the endpoint: write its numbers out. An endpoint the hook reads
   # as written out may still be hidden (endpoint_hidden).
+  # A quote or $( never closed (on a later line, say) fails the scan, so
+  # nothing in the command can be read; the fix is to close it (issue 104).
+  if [ "$r" = 2 ] && ! scan_text; then
+    al_add_reason "A quote or \$( in this command is never closed, so the hard stops can't read it. Close it, or run the later lines as a command of their own."
+    return
+  fi
   case "$r:$1" in
     2:*'$'*) al_add_reason "Write the endpoint's numbers out; the hard stops can't read an endpoint built from a variable ($API_METHOD $1)." ;;
-    2:*) if scan_text && endpoint_expands "$1"; then
+    2:*) if endpoint_query_glob "$1"; then
+           al_add_reason "Quote the endpoint, or drop its query string: bash may read its unquoted ? as a glob, so the hard stops can't read where this call goes ($API_METHOD $1)."
+         elif endpoint_expands "$1"; then
            al_add_reason "Write the endpoint's numbers out; the hard stops can't read an endpoint built from a substitution, glob or brace ($API_METHOD $1)."
          elif [ "${2:-}" = hidden ]; then
            al_add_reason "Write the endpoint out, and keep every expansion in a -f value; the hard stops can't read where this call goes ($API_METHOD $1)."
@@ -2348,6 +2480,8 @@ if [ -n "$CMD" ]; then
   done <<SEG_EOF
 $(segments "$TEXT")
 SEG_EOF
+  # A second read of each gh api call, with quotes (check_scanned_api).
+  if [ "$CHECKED_API" != "$NL" ] && scan_text; then check_scanned_api; fi
 
   # A protected path anywhere in the command, with anything that can write
   # anywhere in it. Reading one with cat, grep or git passes.
