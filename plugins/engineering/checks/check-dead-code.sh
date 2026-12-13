@@ -10,10 +10,12 @@
 #   - go.mod: golang.org/x/tools/cmd/deadcode recorded as a tool
 #   - an XcodeGen project.yml, a Tuist Project.swift, a Package.swift or a
 #     committed .xcodeproj: a .periphery.yml in its folder or a folder above it
-# A workflow under .github/workflows must run a checker: a dead-code script
-# (run dead-code, yarn dead-code, make dead-code, scripts/dead-code), knip,
-# periphery scan or go tool deadcode. Otherwise the setup never runs. Running
-# this script, or a job named dead-code, doesn't count.
+# A workflow under .github/workflows must run a checker for each stack found:
+# Knip or a package manager's dead-code script for TypeScript and JavaScript,
+# go tool deadcode for Go, periphery scan for Swift. A dead-code target run
+# another way (make, just, nx, turbo, scripts/dead-code) counts for every
+# stack. Otherwise the setup never runs. Running this script, or a job named
+# dead-code, doesn't count.
 #
 # Other stacks (Cargo.toml, pyproject.toml, Gradle, Maven) are listed as notes
 # and don't fail: the script doesn't know their checkers, so review covers them.
@@ -34,6 +36,7 @@ cd "$ROOT" || exit 2
 
 FAILED=0
 PARTS=0
+HAS_JS=0 HAS_GO=0 HAS_SWIFT=0
 
 skipped() { # skipped <path>: true for vendored code and test fixtures
   case "/$1" in
@@ -73,25 +76,25 @@ while IFS= read -r f; do
   d=$(dir_of "$f")
   case "$f" in
     package.json | */package.json)
-      PARTS=$((PARTS + 1))
+      PARTS=$((PARTS + 1)) HAS_JS=1
       covered_above "$d" has_dead_code_script \
         || { echo "FAIL: $f: no \"dead-code\" script here or in a workspace root above it (Knip: templates/dead-code/knip.jsonc)"; FAILED=1; }
       ;;
     go.mod | */go.mod)
-      PARTS=$((PARTS + 1))
+      PARTS=$((PARTS + 1)) HAS_GO=1
       tr -d '\r' <"$f" | grep -Eq '(^|[[:space:]])golang\.org/x/tools/cmd/deadcode([[:space:]]|$)' \
         || { echo "FAIL: $f: deadcode isn't recorded as a tool (go get -tool golang.org/x/tools/cmd/deadcode)"; FAILED=1; }
       ;;
     project.yml | */project.yml)
       # Only an XcodeGen spec: it has a top-level targets: key.
       tr -d '\r' <"$f" | grep -Eq '^targets:' || continue
-      PARTS=$((PARTS + 1))
+      PARTS=$((PARTS + 1)) HAS_SWIFT=1
       covered_above "$d" has_periphery \
         || { echo "FAIL: $f: no .periphery.yml in its folder or above it (templates/dead-code/periphery.yml)"; FAILED=1; }
       ;;
     Project.swift | */Project.swift | Package.swift | */Package.swift | *.xcodeproj/project.pbxproj)
       case "$f" in *.xcodeproj/project.pbxproj) d=$(dir_of "${f%/project.pbxproj}") ;; esac
-      PARTS=$((PARTS + 1))
+      PARTS=$((PARTS + 1)) HAS_SWIFT=1
       covered_above "$d" has_periphery \
         || { echo "FAIL: $f: no .periphery.yml in its folder or above it (templates/dead-code/periphery.yml)"; FAILED=1; }
       ;;
@@ -104,23 +107,33 @@ $FILES
 EOF_FILES
 
 if [ "$PARTS" -gt 0 ]; then
-  ran=0
-  while IFS= read -r w; do
-    [ -n "$w" ] || continue
-    # Match a command that runs a checker, not any mention of dead-code: this
-    # script's name and a job key such as dead-code-setup contain it too.
-    if tr -d '\r' <"$w" | grep -v '^[[:space:]]*#' | sed 's/check-dead-code//g' \
-      | grep -Eq '(run|yarn|make)[[:space:]]+dead-code|scripts/dead-code|knip|periphery[[:space:]]+scan|tool[[:space:]]+deadcode|cmd/deadcode'; then
-      ran=1
-      break
-    fi
-  done <<EOF_WF
-$(printf '%s\n' "$FILES" | grep -E '^\.github/workflows/[^/]+\.ya?ml$')
-EOF_WF
-  if [ "$ran" = 0 ]; then
-    echo "FAIL: no workflow in .github/workflows runs a dead code check (templates/dead-code/dead-code.yml)"
+  # The workflows' commands: comments, this script's name, key-only lines and
+  # keys that name rather than run (name:, needs:, id:, if:) are
+  # dropped, because a job called dead-code or dead-code-setup isn't a checker.
+  WF=$(printf '%s\n' "$FILES" | grep -E '^\.github/workflows/[^/]+\.ya?ml$' | while IFS= read -r w; do
+    tr -d '\r' <"$w"
+  done | grep -v '^[[:space:]]*#' \
+    | grep -Ev '^[[:space:]]*-?[[:space:]]*[A-Za-z0-9_.-]+:[[:space:]]*$' \
+    | grep -Ev '^[[:space:]]*-?[[:space:]]*(name|needs|id|if|group|environment):' \
+    | sed 's/check-dead-code//g')
+  # A dead-code target or script, as a whole word: npm, pnpm, yarn and bun run
+  # a package.json script, so they count for TypeScript and JavaScript only;
+  # anything else (make, just, nx, turbo, scripts/dead-code) counts for every
+  # stack, because it can run all of them.
+  WORD='(^|[^A-Za-z0-9_-])dead-code([^A-Za-z0-9_-]|$)'
+  JS_RUNNER='(^|[^A-Za-z0-9_-])(npm|pnpm|yarn|bun)[[:space:]]'
+  ANY=0 JS=0
+  if printf '%s\n' "$WF" | grep -E "$WORD" | grep -Evq "$JS_RUNNER"; then ANY=1; fi
+  if printf '%s\n' "$WF" | grep -E "$WORD" | grep -Eq "$JS_RUNNER"; then JS=1; fi
+  ran() { # ran <stack> <checker pattern>
+    [ "$ANY" = 1 ] && return 0
+    printf '%s\n' "$WF" | grep -Eq "$2" && return 0
+    echo "FAIL: no workflow in .github/workflows runs a $1 dead code check (templates/dead-code/dead-code.yml)"
     FAILED=1
-  fi
+  }
+  if [ "$HAS_JS" = 1 ] && [ "$JS" = 0 ]; then ran "TypeScript/JavaScript" 'knip'; fi
+  if [ "$HAS_GO" = 1 ]; then ran Go 'tool[[:space:]]+deadcode|cmd/deadcode'; fi
+  if [ "$HAS_SWIFT" = 1 ]; then ran Swift 'periphery[[:space:]]+scan'; fi
 fi
 
 [ "$FAILED" = 0 ] && echo "ok: $PARTS parts, each with a dead code checker, and a workflow that runs one"

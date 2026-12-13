@@ -251,10 +251,17 @@ fi
 
 # check-dead-code.sh
 D="$CHECKS/check-dead-code.sh"
-dc_repo() { # dc_repo: an empty repo with a workflow that runs the dead code script
+dc_repo() { # dc_repo [command]: an empty repo with a workflow that runs a dead code check
   new_repo "$R"
   mkdir -p "$R/.github/workflows"
-  printf 'jobs:\n  a:\n    steps:\n      - run: bun run dead-code\n' >"$R/.github/workflows/ci.yml"
+  printf 'jobs:\n  a:\n    steps:\n      - run: %s\n' "${1:-make dead-code}" >"$R/.github/workflows/ci.yml"
+}
+dc_ts_go() { # dc_ts_go [command]: a TypeScript package and a Go module, both set up
+  dc_repo "$1"
+  mkdir -p "$R/web" "$R/svc"
+  printf '{ "scripts": { "dead-code": "knip" } }\n' >"$R/web/package.json"
+  printf 'module example.com/svc\n\ngo 1.25\n\ntool golang.org/x/tools/cmd/deadcode\n' >"$R/svc/go.mod"
+  commit_all "$R"
 }
 
 dc_repo
@@ -344,6 +351,35 @@ printf '{ "scripts": { "dead-code": "knip" } }\n' >"$R/package.json"
 printf 'jobs:\n  dead-code-setup:\n    steps:\n      - name: Every part has a dead code checker\n        run: bash scripts/engineering/check-dead-code.sh\n' >"$R/.github/workflows/engineering-checks.yml"
 commit_all "$R"
 expect "only the setup check runs, no checker" 1 "$D" "$R"
+
+for cmd in "bun run dead-code" "pnpm dead-code" "npm run-script dead-code" "npx nx affected -t dead-code" "nx run-many -t dead-code" "turbo dead-code"; do
+  dc_repo "$cmd"
+  printf '{ "scripts": { "dead-code": "knip" } }\n' >"$R/package.json"
+  commit_all "$R"
+  expect "workflow runs: $cmd" 0 "$D" "$R"
+done
+
+dc_ts_go "npx knip"
+expect "TypeScript and Go, only Knip runs" 1 "$D" "$R"
+if ! grep -q "Go dead code" "$WORK/out" || grep -q "TypeScript" "$WORK/out"; then
+  FAILS=$((FAILS + 1)); echo "FAIL: dead code check named the wrong stack"; cat "$WORK/out"
+fi
+
+dc_ts_go "pnpm dead-code"
+expect "TypeScript and Go, only the package script runs" 1 "$D" "$R"
+
+dc_ts_go "pnpm dead-code && go tool deadcode ./..."
+expect "TypeScript and Go, each checker runs" 0 "$D" "$R"
+
+dc_ts_go "turbo run dead-code"
+expect "TypeScript and Go, a build graph target runs" 0 "$D" "$R"
+
+new_repo "$R"
+mkdir -p "$R/.github/workflows"
+printf '{ "scripts": { "dead-code": "knip" } }\n' >"$R/package.json"
+printf 'jobs:\n  dead-code:\n    name: dead-code\n    steps:\n      - run: bun test\n  ci:\n    needs: [dead-code]\n    if: needs.dead-code.result\n    steps:\n      - run: echo ok\n' >"$R/.github/workflows/ci.yml"
+commit_all "$R"
+expect "a job named dead-code that runs no checker" 1 "$D" "$R"
 
 dc_repo
 mkdir -p "$R/café/app"
