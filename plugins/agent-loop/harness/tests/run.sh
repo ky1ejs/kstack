@@ -819,6 +819,39 @@ hook 0 "author reply beside sh -c running grep -i" "$(bash_in "sh -c 'grep -i x 
 hook_says "author heredoc reply beside set -H is still refused" "$r59_why" "$(bash_in "set -H; gh api $r59 -F body=@- <<'X'
 Fixed.
 X" "$REPO" author)"
+# A -f value whose substitutions the hook accepts is cut too, but each
+# substitution's own text is kept, since the shell runs it.
+hook 0 "author reply with a commit from a substitution that mentions histchars and history -s" "$(bash_in 'gh api '"$r59"' -f body="Fixed in $(git rev-parse --short HEAD): histchars and history -s now count."' "$REPO" author)"
+hook 0 "author reply with a commit from backticks that says ; fc -s" "$(bash_in 'gh api '"$r59"' --raw-field=body="Fixed in `git rev-parse --short HEAD`; fc -s and history -s are refused."' "$REPO" author)"
+hook_says "author reply whose -f substitution runs fc" "$r59_why" "$(bash_in 'gh api '"$r59"' -f body="Fixed in $(fc -l)."' "$REPO" author)"
+hook_says "author reply whose -f backticks run history" "$r59_why" "$(bash_in 'gh api '"$r59"' -f body="Fixed in `history -s x`."' "$REPO" author)"
+# A word the shell builds by brace expansion, a pattern as a command word,
+# and a trap's string, which runs later, count as written out.
+r59_brace=$(cat <<'CMD59'
+{set,} -o history -H
+gh api R59 -f body="ZZnow blocking** x"
+^ZZ^"**"^
+CMD59
+)
+r59_brace_i=$(cat <<'CMD59'
+{bash,} -i <<'X'
+gh api R59 -f body="ZZnow blocking** x"
+^ZZ^**^
+X
+CMD59
+)
+r59_brace_fc='{history,} -s "gh api R59 -f body='"'"'ZZnow blocking** x'"'"'"; {fc,} -s ZZ=**'
+r59_glob='h?story -s "gh api R59 -f body='"'"'ZZnow blocking** x'"'"'"; f[c] -s ZZ=**'
+r59_trap='trap '"'"'history -s "gh api R59 -f body=\"ZZnow blocking** x\""'"'"' ERR; false; trap '"'"'fc -s ZZ=**'"'"' EXIT'
+for r59_cmd in "$r59_brace" "$r59_brace_i" "$r59_brace_fc" "$r59_glob" "$r59_trap"; do
+  hook_says "author builds a re-label through history: $r59_cmd" "$r59_why" "$(bash_in "${r59_cmd//R59/$r59}" "$REPO" author)"
+done
+for r59_on in 'set {-H,}' 'set -o {hist,}ory' 'export {hist,}chars=%^#' 'trap -- "set -H" EXIT'; do
+  hook_says "author posts a plain reply beside $r59_on" "$r59_why" "$(bash_in "$r59_on; gh api $r59 -f body='Fixed in abc.'" "$REPO" author)"
+done
+hook 0 "author reply beside a trap that removes a file" "$(bash_in "trap 'rm -f /tmp/x' EXIT; gh api $r59 -f body='Fixed.'" "$REPO" author)"
+hook 0 "author reply after a [ test" "$(bash_in "[ -d /tmp ] && gh api $r59 -f body='Fixed.'" "$REPO" author)"
+hook 0 "author reply in a { } group" "$(bash_in "{ gh api $r59 -f body='Fixed.'; }" "$REPO" author)"
 # Under a wrapper the body gh gets isn't the word the hook read, so it isn't cut.
 hook 2 "author re-labels through eval with the body re-quoted" "$(bash_in "eval gh api repos/o/r/pulls/3/comments/9/replies -f 'body=\"**now blocking** y\"'" "$REPO" author)"
 hook 2 "author re-labels through bash -c with the body re-quoted" "$(bash_in "bash -c 'gh api repos/o/r/pulls/3/comments/9/replies -f body=\"**now blocking** y\"'" "$REPO" author)"
