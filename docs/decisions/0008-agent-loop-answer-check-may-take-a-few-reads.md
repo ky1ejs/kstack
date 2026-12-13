@@ -4,6 +4,8 @@ Date: 2026-12-13
 
 Supersedes the part of [0005](0005-agent-loop-checks-for-answers-on-its-own-cadence.md) that makes the check one list call, and its turn count. The rest of 0005 stands, as 0006 left it.
 
+Its turn count for an hour with a decision open while subagents work (about 12) assumes the 10-minute cadence. [0011](0011-agent-loop-checks-for-answers-every-5-minutes.md) halves the cadence, so that figure is now about 24.
+
 ## Context
 
 0005 made the check for answers one list call that each tracker guide names. PR 61 changed the Orca guide: Orca's `list_decisions` returns at most 200 decisions, newest first, with no way to read further, so an answer to an older decision could fall past the first 200 and never be read. The guide now reads each unread decision with its own `get_decision` call, made together in one turn. `LOOP.md` and 0005 still said the check was one list call. Issue 67, from the cold review of PR 61, asked for the shared wording to match.

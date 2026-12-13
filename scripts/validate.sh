@@ -11,6 +11,8 @@
 #   - mcp.json has $schema and mcpServers
 #   - files a manifest points at exist
 #   - concise's skill ruleset matches its output style's body
+#   - agent-loop's answer-check cadences in LOOP.md, DECISIONS.md and its
+#     README match the defaults in GOAL.template.md
 #
 # Usage: scripts/validate.sh. Needs jq.
 
@@ -134,6 +136,32 @@ if [ -f "$style" ] && [ -f "$rules" ]; then
   body=$(awk 'NR == 1 && $0 == "---" { infront = 1; next } infront && $0 == "---" { infront = 0; started = 1; next } !infront { print }' "$style" | sed '/./,$!d')
   if [ "$body" != "$(sed '/./,$!d' "$rules")" ]; then
     err "$rules differs from the body of $style. Change both together."
+  fi
+fi
+
+# agent-loop: the answer-check cadences stated in prose match GOAL.template.md's
+# defaults, so changing one default can't leave another file saying the old one.
+loop_skill=plugins/agent-loop/skills/agent-loop
+if [ -f "$loop_skill/GOAL.template.md" ]; then
+  decision_every=$(sed -nE 's/^- How often to check for answers while any decision is open .*\*\*default:\*\* every ([0-9]+) minutes$/\1/p' "$loop_skill/GOAL.template.md")
+  wait_line=$(sed -nE 's/^- How often, and for how long, to keep checking once the run waits only on the human.*\*\*default:\*\* every ([0-9]+) minutes, for ([0-9]+) hours$/\1 \2/p' "$loop_skill/GOAL.template.md")
+  wait_every=${wait_line% *}
+  wait_hours=${wait_line#* }
+  if [ -z "$decision_every" ] || [ -z "$wait_line" ]; then
+    err "$loop_skill/GOAL.template.md: can't read the answer-check defaults (\"every N minutes\" and \"every N minutes, for N hours\")"
+  else
+    expect_text() {
+      grep -Fq -- "$2" "$1" || err "$1 should say \"$2\" to match the default in $loop_skill/GOAL.template.md"
+    }
+    expect_text "$loop_skill/LOOP.md" "check every $decision_every minutes, or as the decision-check setting"
+    expect_text "$loop_skill/LOOP.md" "every $wait_every minutes for $wait_hours hours after the wait began"
+    expect_text "$loop_skill/DECISIONS.md" "checks for answers every $decision_every minutes by default"
+    expect_text plugins/agent-loop/README.md "answered decisions every $decision_every minutes"
+    expect_text plugins/agent-loop/README.md "every $wait_every minutes for $wait_hours hours"
+    # The README's example sleep is one check's interval, and its turn cost per
+    # hour with a decision open is two turns (the wait and the reads) per check.
+    expect_text plugins/agent-loop/README.md "such as \`sleep $((decision_every * 60))\`"
+    expect_text plugins/agent-loop/README.md "with a decision open while subagents work takes about $((120 / decision_every)) more"
   fi
 fi
 
