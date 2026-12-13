@@ -172,7 +172,9 @@ al_common_dir() {
   git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null
 }
 
-# al_find_run_dir <cwd>: sets AL_RUN_DIR; returns 1 when no loop run is active.
+AL_MARKER=""
+
+# al_find_run_dir <cwd>: sets AL_RUN_DIR and AL_MARKER; returns 1 when no loop run is active.
 al_find_run_dir() {
   local cwd=$1 common marker
   if [ -n "${AGENT_LOOP_RUN_DIR:-}" ]; then
@@ -183,6 +185,7 @@ al_find_run_dir() {
   [ -n "$common" ] || return 1
   marker="$common/loop/active"
   [ -f "$marker" ] || return 1
+  AL_MARKER=$marker
   AL_RUN_DIR=$(head -n 1 "$marker")
   [ -n "$AL_RUN_DIR" ] || AL_RUN_DIR="$common/loop"
   return 0
@@ -429,6 +432,15 @@ al_deny() {
   msg="agent-loop harness $version blocked this step.
 $1
 If the step is needed, stop and ask the human (LOOP.md: When to ask)."
+  # Name the run that turned the hooks on, since its marker outlives it: a
+  # session outside the loop, or one after a done run, sees the cause.
+  if [ -n "${AL_MARKER:-}" ]; then
+    msg="$msg
+The hooks are on because $AL_MARKER names the run folder $AL_RUN_DIR. The marker stays after a run stops: if the round log's newest entry says the run stopped as done, or no loop run should be going on in this clone, the human removes it: rm \"$AL_MARKER\""
+  elif [ -n "${AGENT_LOOP_RUN_DIR:-}" ]; then
+    msg="$msg
+The hooks are on because AGENT_LOOP_RUN_DIR names the run folder $AGENT_LOOP_RUN_DIR."
+  fi
   if [ "$AL_CURSOR" = 1 ] && al_has_jq; then
     jq -cn --arg m "$msg" '{permission:"deny", user_message:$m, agent_message:$m}'
   fi
@@ -457,11 +469,21 @@ al_finish() {
 # shellcheck disable=SC2034 # read by hard-stops.sh and merge-gate.sh
 AL_OTHER_CI_RE='(^|/)\.gitlab-ci\.yml$|(^|/)\.circleci(/|$)|(^|/)\.buildkite(/|$)'
 
-# al_gate_workflows: the gate workflows' file names, one per line.
+# al_gate_workflows: the gate workflows' file names, one per line. Besides
+# loop-review.yml, the engineering plugin's review gate (review-gate.yml, and
+# pr-events.yml, whose runs start it) is protected by default, so a repo that
+# swapped loop-review for that gate keeps it protected without listing it.
 al_gate_workflows() {
-  printf '%s\n' loop-review.yml loop-review.yaml
+  printf '%s\n' loop-review.yml loop-review.yaml review-gate.yml review-gate.yaml pr-events.yml pr-events.yaml
   al_settings gate-workflow | sed -E 's#.*/##' | grep -v '^$'
 }
+
+# AL_GATE_SCRIPT_RE: files outside .github/workflows that a gate workflow runs
+# from the default branch: the engineering review gate's script. A change to
+# it changes who gets approved once it merges, so it is a gate file too.
+# shellcheck disable=SC2034 # read by al_is_gate_path
+AL_GATE_SCRIPT_RE='(^|/)\.github/scripts/review-gate\.c?js$'
+
 
 # al_is_workflow_path <path>: the path is a GitHub Actions workflow file.
 al_is_workflow_path() {
@@ -474,13 +496,19 @@ al_norm_path() {
   printf '%s' "$1" | sed -e 's#//*#/#g' -e ':a' -e 's#/\./#/#g' -e 'ta' -e 's#^\./##'
 }
 
-# al_is_gate_path <path>: the path is a gate workflow, a pattern that may match
-# one, or a folder that holds them.
+# al_is_gate_path <path>: the path is a gate workflow or gate script, a pattern
+# that may match one, or a folder that holds them.
 al_is_gate_path() {
   local p name g
   p=$(al_norm_path "$1")
   while :; do case "$p" in */) p=${p%/} ;; *) break ;; esac; done
   case "$p" in .github|*/.github|.github/workflows|*/.github/workflows) return 0 ;; esac
+  if printf '%s' "$p" | grep -Eq -- "$AL_GATE_SCRIPT_RE"; then return 0; fi
+  # A pattern in the gate script's folder may match the script.
+  case "$p" in
+    .github/scripts/*|*/.github/scripts/*)
+      case "${p##*/}" in *'*'*|*'?'*|*'['*|*'{'*) return 0 ;; esac ;;
+  esac
   al_is_workflow_path "$p" || return 1
   name=${p##*/}
   case "$name" in *'*'*|*'?'*|*'['*|*'{'*) return 0 ;; esac
@@ -523,4 +551,141 @@ al_workflow_file_risks() {
   printf '%s\n' "$t" | grep -Eq '^permissions:' \
     || echo "sets no top-level permissions:, so it gets the repo's default token, which may write"
   return 0
+}
+
+# --- Run settings against the repo's (LOOP.md: Keeping settings current) ------
+#
+# GOAL.md is written at intake from .loop/settings.md and then locked, so a
+# change merged to the repo's settings later doesn't reach a running goal.
+# Reading the repo's file live would let a loop PR that changes it loosen the
+# hook, so the harness reports the difference and the human edits GOAL.md.
+
+# AL_SETTING_KEYS: every "- key:" line the harness reads, with the value it
+# uses when the line is missing. Keys with no default have nothing after "=".
+# Keep in step with GOAL.template.md's "Harness settings".
+# shellcheck disable=SC2034 # read by al_settings_report
+AL_SETTING_KEYS='main-branch=
+branch-prefix=loop/
+worktree-prefix=loop-
+media-branch=loop-media
+merging-deploys=no
+may-merge-deploys=no
+require-ci=yes
+require-up-to-date=no
+reviewer-login=
+deny=
+ignore-main-check=
+gate-main-check=
+gate-workflow='
+
+# Keys that may appear on many lines; the rest are read from their first line.
+AL_LIST_KEYS='deny ignore-main-check gate-main-check gate-workflow'
+
+# al_file_settings <file> <key>: every value of "- key: value" lines in a file.
+al_file_settings() {
+  [ -f "$1" ] || return 0
+  grep -E "^[[:space:]]*[-*][[:space:]]+$2:" "$1" | al_clean_value "$2"
+}
+
+# al_default_pins <file> <label> <key> <default>: reports the key's first line
+# in the file when it is marked as a default. Its value is either today's
+# default, pinned so a new one never reaches it, or an older default that has
+# changed since, such as require-up-to-date before decision 0007.
+al_default_pins() {
+  local first value
+  first=$(grep -E "^[[:space:]]*[-*][[:space:]]+$3:" "$1" 2>/dev/null | head -n 1)
+  printf '%s' "$first" | grep -q '\[default' || return 0
+  value=$(printf '%s\n' "$first" | al_clean_value "$3")
+  if [ "$value" = "$4" ]; then
+    printf 'pins a default: %s: %s: %s (leave the line out to follow the harness default)\n' "$2" "$3" "$value"
+  else
+    printf 'stale default: %s: %s: "%s" is marked [default], but the harness default is now "%s"\n' "$2" "$3" "$value" "$4"
+  fi
+}
+
+# al_setting_direction <key> <goal-value> <repo-value>, or <key> added|dropped
+# for a list key's line that only .loop/settings.md on main has (added) or
+# only GOAL.md has (dropped): says whether main's line would loosen the run's
+# rules if copied into GOAL.md, so the loop never recommends a loosening that
+# a loop PR may have merged (LOOP.md: Keeping settings current).
+AL_LOOSER=' (looser on main: keep GOAL.md'"'"'s line unless the human meant the change)'
+AL_STRICTER=' (stricter on main)'
+AL_NAMES=' (changes a name the hard stops guard: the human decides)'
+al_setting_direction() {
+  local key=$1 g r gy ry
+  case "$key:$2" in
+    deny:added|gate-workflow:added|gate-main-check:added|ignore-main-check:dropped)
+      printf '%s' "$AL_STRICTER"; return 0 ;;
+    deny:dropped|gate-workflow:dropped|gate-main-check:dropped|ignore-main-check:added)
+      printf '%s' "$AL_LOOSER"; return 0 ;;
+  esac
+  g=$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')
+  r=$(printf '%s' "${3:-}" | tr '[:upper:]' '[:lower:]')
+  # Each rule as on or off, the way the merge gate reads it; on is stricter,
+  # except may-merge-deploys, where on lets a deploy merge.
+  case "$key" in
+    require-ci|merging-deploys)
+      gy=yes; [ "$g" != no ] || gy=no
+      ry=yes; [ "$r" != no ] || ry=no ;;
+    require-up-to-date)
+      gy=no; [ "$g" != yes ] || gy=yes
+      ry=no; [ "$r" != yes ] || ry=yes ;;
+    may-merge-deploys)
+      gy=yes; [ "$g" != yes ] || gy=no
+      ry=yes; [ "$r" != yes ] || ry=no ;;
+    *)
+      printf '%s' "$AL_NAMES"; return 0 ;;
+  esac
+  if [ "$gy" = "$ry" ]; then
+    printf ' (same effect)'
+  elif [ "$gy" = yes ]; then
+    printf '%s' "$AL_LOOSER"
+  else
+    printf '%s' "$AL_STRICTER"
+  fi
+}
+
+# al_settings_report <goal-file> [<repo-settings-file>]: one line per finding,
+# nothing when GOAL.md is current. Findings:
+#   differs: a harness key whose value in GOAL.md isn't the one in the repo's
+#     .loop/settings.md (a missing line counts as the harness default), which
+#     is either this goal's own override or a stale copy;
+#   pins a default / stale default: a line marked [default], in GOAL.md or
+#     .loop/settings.md, whose value is today's harness default (so a later
+#     one never reaches it) or an older default that has since changed.
+al_settings_report() {
+  local goal=$1 repo=${2:-} entry key def g r first tmp
+  tmp=$(mktemp -d) || return 1
+  while IFS= read -r entry; do
+    [ -n "$entry" ] || continue
+    key=${entry%%=*}; def=${entry#*=}
+    case " $AL_LIST_KEYS " in
+      *" $key "*)
+        [ -n "$repo" ] || continue
+        al_file_settings "$goal" "$key" | sort -u > "$tmp/g"
+        al_file_settings "$repo" "$key" | sort -u > "$tmp/r"
+        comm -23 "$tmp/g" "$tmp/r" | while IFS= read -r g; do
+          printf 'differs: %s: only GOAL.md has "%s"%s\n' "$key" "$g" "$(al_setting_direction "$key" dropped)"
+        done
+        comm -13 "$tmp/g" "$tmp/r" | while IFS= read -r r; do
+          printf 'differs: %s: only .loop/settings.md on main has "%s"%s\n' "$key" "$r" "$(al_setting_direction "$key" added)"
+        done
+        continue
+        ;;
+    esac
+    g=$(al_file_settings "$goal" "$key" | head -n 1)
+    [ -n "$g" ] || g=$def
+    if [ -n "$repo" ]; then
+      r=$(al_file_settings "$repo" "$key" | head -n 1)
+      [ -n "$r" ] || r=$def
+      if [ "$g" != "$r" ]; then
+        printf 'differs: %s: GOAL.md has "%s", .loop/settings.md on main has "%s"%s\n' "$key" "${g:-(none)}" "${r:-(none)}" "$(al_setting_direction "$key" "$g" "$r")"
+      fi
+    fi
+    [ -z "$def" ] || al_default_pins "$goal" GOAL.md "$key" "$def"
+    [ -z "$def" ] || [ -z "$repo" ] || al_default_pins "$repo" ".loop/settings.md on main" "$key" "$def"
+  done <<KEYS_EOF
+$AL_SETTING_KEYS
+KEYS_EOF
+  rm -rf "$tmp"
 }
