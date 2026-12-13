@@ -2,7 +2,7 @@
 
 Date: 2026-12-13
 
-The restart part of this record is superseded by [0006](0006-agent-loop-scheduled-restart-writes-nothing-without-an-answer.md).
+The restart part of this record is superseded by [0006](0006-agent-loop-start-on-a-waiting-run-writes-nothing-without-an-answer.md).
 
 ## Context
 

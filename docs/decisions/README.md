@@ -7,4 +7,4 @@ One file per settled choice: the context, the choice, the reason, the date and w
 - [0003](0003-minor-dependency-updates-merge-on-their-own.md): Dependabot's minor and patch updates merge on their own once CI passes; majors and GitHub Actions updates wait for a person
 - [0004](0004-engineering-plugin-points-sessions-at-its-rules.md): the engineering plugin points every session at its rules with a short pointer, from a hook or a Cursor rule, and never loads the rules themselves
 - [0005](0005-agent-loop-checks-for-answers-on-its-own-cadence.md): the agent loop checks for answered decisions every few minutes on its own cadence, and keeps checking slowly for a while before it stops waiting
-- [0006](0006-agent-loop-scheduled-restart-writes-nothing-without-an-answer.md): a scheduled restart of a waiting agent loop checks for answers first and, finding none, stops without writing anything (supersedes 0005's restart rule)
+- [0006](0006-agent-loop-start-on-a-waiting-run-writes-nothing-without-an-answer.md): a start on an agent loop stopped waiting checks for answers first and, finding nothing new, stops without writing anything (supersedes 0005's restart rule)
