@@ -736,6 +736,122 @@ hook 2 "author GraphQL query with a quoted variable and a hidden --input" "$(bas
 hook 2 "author GraphQL query with a quoted variable as its key after -t" "$(bash_in "gh api graphql -f query='$r57_q' -t -F \"\$X\"=1" "$REPO" author)"
 hook 2 "author GraphQL query with a quoted variable beside a piped command" "$(bash_in "echo \"\$X\" | gh api graphql -f query='$r57_q' -F n=\"\$PR\"" "$REPO" author)"
 hook_says "author GraphQL reply mutation with a quoted shell variable keeps the reply reason" "$r57_why" "$(bash_in "gh api graphql -f query='mutation(\$b: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: \"x\", body: \$b}) { comment { id } } }' -F b=\"\$B\"" "$REPO" author)" "$r57_gq"
+# Issue 59: with bash history on, a later line reruns the reply with its text
+# changed, so the body the hook read isn't the one gh posts. A reply or a
+# GraphQL write beside anything that turns history on is refused, with no
+# marker needed in the command.
+r59=repos/o/r/pulls/3/comments/9/replies
+r59_why="Post the reply as a command of its own, without history expansion."
+r59_quick=$(cat <<'CMD59'
+set -o history -H
+gh api R59 -f body="ZZnow blocking** x"
+^ZZ^"**"^
+CMD59
+)
+r59_bang=$(cat <<'CMD59'
+set -H -o history
+gh api R59 -f body='ZZnow blocking** x'
+!!:s/ZZ/**/
+CMD59
+)
+r59_fc=$(cat <<'CMD59'
+history -s "gh api R59 -f body='ZZnow blocking** x'"
+fc -s ZZ='**'
+CMD59
+)
+for r59_cmd in "$r59_quick" "$r59_bang" "$r59_fc"; do
+  hook_says "author builds a re-label through history: $r59_cmd" "$r59_why" "$(bash_in "${r59_cmd//R59/$r59}" "$REPO" author)"
+done
+for r59_on in 'set -H' 'set -eH' 'set -o history' 'set -o histexpand' 'set -euo histexpand' 'histchars=%^#' 'shopt -s -o history' 'export SHELLOPTS' 'set -$OPTS'; do
+  hook_says "author posts a plain reply beside $r59_on" "$r59_why" "$(bash_in "$r59_on; gh api $r59 -f body='Fixed in abc.'" "$REPO" author)"
+done
+hook_says "author posts a plain reply in bash -o history -H -c" "$r59_why" "$(bash_in "bash -o history -H -c \"gh api $r59 -f body='Fixed in abc.'\"" "$REPO" author)"
+hook_says "author posts a GraphQL reply beside set -H" "$r59_why" "$(bash_in "set -H; gh api graphql -f query='mutation { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: \"x\", body: \"Fixed.\"}) { comment { id } } }'" "$REPO" author)"
+hook 0 "author runs a non-reply command with set -H" "$(bash_in 'set -H; git status' "$REPO" author)"
+hook 0 "author views a PR with history on" "$(bash_in 'set -o history -H; gh pr view 3' "$REPO" author)"
+hook 0 "author posts a reply after set -euo pipefail" "$(bash_in "set -euo pipefail; gh api $r59 -f body='Fixed in abc.'" "$REPO" author)"
+hook 0 "author posts a reply after set +H" "$(bash_in "set +H; gh api $r59 -f body='Fixed in abc.'" "$REPO" author)"
+hook 0 "author reply that mentions set -H, histchars and history in its body" "$(bash_in "gh api $r59 -f body='Refused now: set -H, histchars; history -s with fc -s.'" "$REPO" author)"
+hook 0 "author reply after cd that says it keeps the history" "$(bash_in "cd $REPO && gh api $r59 -f body='Fixed. It keeps the history.'" "$REPO" author)"
+hook 0 "reviewer replies beside set -H" "$(bash_in "set -H; gh api $r59 -f body='Fixed in abc.'" "$REPO" cold-reviewer)"
+# An interactive shell (bash -i, sh -i) has history on by default.
+r59_interactive=$(cat <<'CMD59'
+bash -i <<'X'
+gh api R59 -f body="ZZnow blocking** x"
+^ZZ^**^
+X
+CMD59
+)
+hook_says "author builds a re-label through history in bash -i" "$r59_why" "$(bash_in "${r59_interactive//R59/$r59}" "$REPO" author)"
+hook_says "author builds a re-label through history in sh -i" "$r59_why" "$(bash_in "$(printf '%s' "${r59_interactive//R59/$r59}" | sed 's/^bash -i/sh -i/')" "$REPO" author)"
+for r59_sh in 'bash -li -c' 'bash --rcfile /dev/null -i -c' 'sh -ic'; do
+  hook_says "author posts a plain reply in $r59_sh" "$r59_why" "$(bash_in "$r59_sh \"gh api $r59 -f body='Fixed in abc.'\"" "$REPO" author)"
+done
+# fc or history is a command after an assignment, a redirect or a keyword too.
+r59_hist="history -s \"gh api $r59 -f body=ZZnow\""
+for r59_at in 'X=1 ' 'A[1]=x ' '2>/dev/null ' '>&/dev/null ' '2>&1 >& /dev/null ' 'if ' '! ' 'time -p '; do
+  hook_says "author reruns a reply through history after $r59_at" "$r59_why" "$(bash_in "$r59_at$r59_hist
+${r59_at}fc -s ZZ=**" "$REPO" author)"
+done
+hook_says "author reruns a reply through history after while and until" "$r59_why" "$(bash_in "while $r59_hist; do break; done; until fc -s ZZ=**; do break; done" "$REPO" author)"
+hook_says "author reruns a reply through history after elif" "$r59_why" "$(bash_in "if false; then :; elif $r59_hist; then :; fi; fc -s ZZ=**" "$REPO" author)"
+hook_says "author posts a reply from bash with history on in a heredoc" "$r59_why" "$(bash_in "bash <<'X'
+set -o history -H
+gh api $r59 -f body='Fixed in abc.'
+X" "$REPO" author)"
+# What gh only sends (a heredoc or here-string body, a quoted word, a -f
+# value, or what a plain echo, printf or cat pipes in) is never run, so a
+# reply about history passes.
+hook 0 "author heredoc reply that mentions history, fc, histchars and SHELLOPTS" "$(bash_in "gh api $r59 -F body=@- <<'X'
+Fixed in abc. histchars, SHELLOPTS and histexpand count now.
+history -s is refused too.
+fc -s as well; set -H and bash -i too.
+X" "$REPO" author)"
+hook 0 "author reply piped from echo that mentions history -s" "$(bash_in "echo 'Fixed; history -s and histchars are refused.' | gh api $r59 -F body=@-" "$REPO" author)"
+hook 0 "author reply piped from a cat heredoc that mentions history -s" "$(bash_in "cat <<'X' | gh api $r59 -F body=@-
+Fixed.
+history -s is refused.
+X" "$REPO" author)"
+hook 0 "author reply after cd whose body says history -s; fc -s" "$(bash_in "cd $REPO && gh api $r59 -f body='Fixed; history -s and fc -s; histchars.'" "$REPO" author)"
+hook 0 "author GraphQL reply whose body mentions history -s" "$(bash_in "gh api graphql -f query='mutation { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: \"x\", body: \"Fixed; history -s and histchars\"}) { comment { id } } }'" "$REPO" author)"
+hook 0 "author reply beside grep -i" "$(bash_in "grep -i foo /dev/null; gh api $r59 -f body='Fixed.'" "$REPO" author)"
+hook 0 "author reply beside sh -c running grep -i" "$(bash_in "sh -c 'grep -i x /dev/null'; gh api $r59 -f body='Fixed.'" "$REPO" author)"
+hook_says "author heredoc reply beside set -H is still refused" "$r59_why" "$(bash_in "set -H; gh api $r59 -F body=@- <<'X'
+Fixed.
+X" "$REPO" author)"
+# A -f value whose substitutions the hook accepts is cut too, but each
+# substitution's own text is kept, since the shell runs it.
+hook 0 "author reply with a commit from a substitution that mentions histchars and history -s" "$(bash_in 'gh api '"$r59"' -f body="Fixed in $(git rev-parse --short HEAD): histchars and history -s now count."' "$REPO" author)"
+hook 0 "author reply with a commit from backticks that says ; fc -s" "$(bash_in 'gh api '"$r59"' --raw-field=body="Fixed in `git rev-parse --short HEAD`; fc -s and history -s are refused."' "$REPO" author)"
+hook_says "author reply whose -f substitution runs fc" "$r59_why" "$(bash_in 'gh api '"$r59"' -f body="Fixed in $(fc -l)."' "$REPO" author)"
+hook_says "author reply whose -f backticks run history" "$r59_why" "$(bash_in 'gh api '"$r59"' -f body="Fixed in `history -s x`."' "$REPO" author)"
+# A word the shell builds by brace expansion, a pattern as a command word,
+# and a trap's string, which runs later, count as written out.
+r59_brace=$(cat <<'CMD59'
+{set,} -o history -H
+gh api R59 -f body="ZZnow blocking** x"
+^ZZ^"**"^
+CMD59
+)
+r59_brace_i=$(cat <<'CMD59'
+{bash,} -i <<'X'
+gh api R59 -f body="ZZnow blocking** x"
+^ZZ^**^
+X
+CMD59
+)
+r59_brace_fc='{history,} -s "gh api R59 -f body='"'"'ZZnow blocking** x'"'"'"; {fc,} -s ZZ=**'
+r59_glob='h?story -s "gh api R59 -f body='"'"'ZZnow blocking** x'"'"'"; f[c] -s ZZ=**'
+r59_trap='trap '"'"'history -s "gh api R59 -f body=\"ZZnow blocking** x\""'"'"' ERR; false; trap '"'"'fc -s ZZ=**'"'"' EXIT'
+for r59_cmd in "$r59_brace" "$r59_brace_i" "$r59_brace_fc" "$r59_glob" "$r59_trap"; do
+  hook_says "author builds a re-label through history: $r59_cmd" "$r59_why" "$(bash_in "${r59_cmd//R59/$r59}" "$REPO" author)"
+done
+for r59_on in 'set {-H,}' 'set -o {hist,}ory' 'export {hist,}chars=%^#' 'trap -- "set -H" EXIT'; do
+  hook_says "author posts a plain reply beside $r59_on" "$r59_why" "$(bash_in "$r59_on; gh api $r59 -f body='Fixed in abc.'" "$REPO" author)"
+done
+hook 0 "author reply beside a trap that removes a file" "$(bash_in "trap 'rm -f /tmp/x' EXIT; gh api $r59 -f body='Fixed.'" "$REPO" author)"
+hook 0 "author reply after a [ test" "$(bash_in "[ -d /tmp ] && gh api $r59 -f body='Fixed.'" "$REPO" author)"
+hook 0 "author reply in a { } group" "$(bash_in "{ gh api $r59 -f body='Fixed.'; }" "$REPO" author)"
 # Under a wrapper the body gh gets isn't the word the hook read, so it isn't cut.
 hook 2 "author re-labels through eval with the body re-quoted" "$(bash_in "eval gh api repos/o/r/pulls/3/comments/9/replies -f 'body=\"**now blocking** y\"'" "$REPO" author)"
 hook 2 "author re-labels through bash -c with the body re-quoted" "$(bash_in "bash -c 'gh api repos/o/r/pulls/3/comments/9/replies -f body=\"**now blocking** y\"'" "$REPO" author)"

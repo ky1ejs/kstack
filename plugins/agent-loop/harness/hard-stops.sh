@@ -489,6 +489,9 @@ gh_api_parts() {
 #                                 heredoc with $, a backtick or \ in its body,
 #                                 or a here-string with an expansion
 #   S <cmd> <flags> :<word>       a here-string's word
+#   B <cmd> <start> <end>         a heredoc's body (its lines before the
+#                                 delimiter) or a here-string's word
+#   Q <cmd> <start> <end>         a word with quotes in it (W lines only)
 #   P <cmd>                       the command pipes into the next one
 #   F <cmd> <kind> <start> <end> <flags> :<key> :<value>
 #                                 a gh field: kind f (-f/--raw-field), F
@@ -569,15 +572,19 @@ function readword(   ch, nx, q) {
   return 1
 }
 # skip_heredocs: from i, the start of the line after <<, skip each body.
-function skip_heredocs(   k, j, line) {
+function skip_heredocs(   k, j, line, b, e) {
   for (k = 1; k <= nh; k++) {
+    b = i; e = n
     while (i <= n) {
       j = index(substr(s, i), "\n")
+      e = i - 1
       if (j == 0) { line = substr(s, i); i = n + 1 } else { line = substr(s, i, j - 1); i += j }
       if (hdash[k]) sub(/^\t+/, "", line)
       if (line == hdel[k]) break
+      e = i - 1
       if (!hq[k] && !hx[k] && line ~ /[$`\\]/) { print "X\t" hidx[k]; hx[k] = 1 }
     }
+    if (e >= b) print "B\t" hidx[k] "\t" b "\t" e
   }
   nh = 0
 }
@@ -637,6 +644,7 @@ END {
     if (expect == "R" || expect == "A") { print expect "\t" idx "\t" fl "\t:" esc(W_val); expect = ""; continue }
     if (expect == "S") {
       print "S\t" idx "\t" fl "\t:" esc(W_val)
+      print "B\t" idx "\t" W_start "\t" W_end
       if (W_exp) print "X\t" idx
       expect = ""; continue
     }
@@ -662,6 +670,7 @@ END {
       prev = ""; continue
     }
     print "W\t" idx "\t" fl "\t:" esc(W_val)
+    if (W_quoted) print "Q\t" idx "\t" W_start "\t" W_end
     prev = g
   }
 }'
@@ -687,6 +696,49 @@ text_without() {
   printf '%s\n' "$TEXT" | LC_ALL=C awk -v a="$1" -v b="$2" '{ s = s $0 "\n" } END { printf "%s", substr(s, 1, a - 1) " " substr(s, b + 1) }'
 }
 
+# cut_spans <spans>: TEXT with each span ("<start> <end>" a line, in order,
+# in SCAN_AWK's units) cut to a space.
+cut_spans() {
+  printf '%s\n' "$TEXT" | LC_ALL=C awk -v spans="$1" '{ s = s $0 "\n" } END {
+      n = split(spans, p, /[ \n]+/); o = ""; at = 1
+      for (k = 1; k < n; k += 2) {
+        if (p[k] < at) continue
+        o = o substr(s, at, p[k] - at) " "; at = p[k + 1] + 1
+      }
+      printf "%s", o substr(s, at) }'
+}
+
+# gh_data_text: the text uses_history reads. In a plain command (plain_cmd),
+# what gh only sends is data, never run, so it is cut: the -f, -F and
+# --input values, quoted words and heredoc or here-string of each command
+# whose first word is gh, and the quoted words and heredoc of an echo,
+# printf or cat (cmd_inline_words) piped into one. A reply whose body says
+# "history -s" or names histchars then passes. The same goes for a command
+# that is plain but for -f values whose substitutions the hook accepts
+# (no_file_from_expansions), such as -f body="Fixed in $(git rev-parse
+# HEAD)": those are cut too, but each $(...), ${...} or backtick in them is
+# kept, since the shell runs it. Otherwise it is REST.
+# shellcheck disable=SC2016 # awk conditions, not shell
+gh_data_text() {
+  local k spans="" plain=1
+  scan_text || { printf '%s\n' "$REST"; return; }
+  if ! plain_cmd; then
+    no_file_from_expansions || { printf '%s\n' "$REST"; return; }
+    plain=0
+  fi
+  for k in $(scan_lines '$1 == "W" && !($2 in seen) { seen[$2] = 1; if ($4 == ":gh") print $2 }'); do
+    spans="$spans$(scan_lines "\$2 == \"$k\" && (\$1 == \"F\" || \$1 == \"B\" || \$1 == \"Q\") { print (\$1 == \"F\") ? \$4 \" \" \$5 : \$3 \" \" \$4 }")
+"
+    if [ "$k" -gt 0 ] && scan_has P "$((k - 1))" && cmd_inline_words "$((k - 1))"; then
+      spans="$spans$(scan_lines "\$2 == \"$((k - 1))\" && (\$1 == \"B\" || \$1 == \"Q\") { print \$3, \$4 }")
+"
+    fi
+  done
+  spans=$(printf '%s' "$spans" | grep . | sort -n -k1,1)
+  if [ "$plain" = 1 ]; then cut_spans "$spans"; return; fi
+  fvals_cut "$spans" "$(scan_lines '$1 == "F" && $3 == "f" { print $4 }')" || printf '%s\n' "$REST"
+}
+
 # opens_with_relabel: true when the text on stdin opens, after any space, with
 # a re-label marker. It uses the same jq test as relabel in cold-review's
 # lib/cold-reviews.jq, so the two agree on what space may come first.
@@ -698,6 +750,66 @@ opens_with_relabel() {
 
 # has_marker: true when the text on stdin carries a re-label marker anywhere.
 has_marker() { grep -Fq -e '**now non-blocking**' -e '**now blocking**'; }
+
+# uses_history <text>: true when the text turns on bash's history list or
+# history expansion, or reruns a line from it. Then a later line such as
+# ^old^new^, !!:s/old/new/ or fc -s old=new runs a command the hook never
+# read, so a reply's body can be built after the checks. It counts: set,
+# shopt or bash/sh with -o history or -o histexpand, or a flag group holding
+# H; bash/sh with a flag group holding i (an interactive shell has both on);
+# shopt naming history; any word naming histchars, histexpand or SHELLOPTS;
+# fc or history as a command; a flag or -o name the shell expands ($ or
+# a backtick); and words the shell builds: a brace expansion ({set,},
+# -{H,}, {hist,}chars) anywhere, or a pattern (* ? [) as a command word. A
+# command word is the first in a segment, or the one after a variable
+# assignment, a redirect and its target, a keyword (if, elif, while, until,
+# then, do, else, !, {), a word that runs the next one (env, command, eval,
+# exec, time, trap...) and its flags, or a flag group ending in c, so prose
+# such as "keeps history" in a body doesn't count. A trap's string runs later,
+# so its first word is a command word too. The text goes
+# through segments, after >&file is written as >file, which segments
+# would read as a plain word.
+# shellcheck disable=SC2016 # awk program, not shell
+uses_history() {
+  segments "$(printf '%s\n' "$1" | sed -E 's/>&([[:space:]]*[^0-9[:space:]-])/>\1/g')" | LC_ALL=C awk '
+    {
+      gsub(/[<>]+/, " < "); n = split($0, w, " "); mode = ""; arg = 0; cmd = 1; wrap = 0; tgt = 0
+      for (k = 1; k <= n; k++) {
+        x = w[k]
+        if (x ~ /histchars|histexpand|SHELLOPTS/) found = 1
+        # ${x,} changes case: it is not a brace expansion.
+        if (x ~ /(^|[^$])[{][^{}]*(,|[.][.])[^{}]*[}]/) found = 1
+        # A redirect and its target leave the command word where it was.
+        if (x == "<") { tgt = 1; continue }
+        if (tgt) { tgt = 0; continue }
+        c = cmd; cmd = (x ~ /^-[A-Za-z]*c$/)
+        if (c) {
+          if (x == "fc" || x == "history") found = 1
+          if (x ~ /^[A-Za-z_][A-Za-z0-9_]*(\[[^=]*\])?[+]?=/ || (wrap && x ~ /^-/)) { cmd = 1; continue }
+          if (x ~ /^((.*\/)?(env|command|builtin|eval|exec|time|sudo|nohup|xargs|coproc|trap)|if|elif|while|until|then|do|else|!|[{])$/) { cmd = 1; wrap = 1; continue }
+          if (x ~ /[*?]/ || (x ~ /[[]/ && x != "[" && x != "[[")) found = 1
+          wrap = 0
+        }
+        if (mode != "") {
+          if (arg) { if (arg == 1 && (x == "history" || x ~ /[$`]/)) found = 1; arg = 0; continue }
+          if (x ~ /^[-+]/ && x ~ /[$`]/) { found = 1; continue }
+          if (x ~ /^-[A-Za-z]+$/) {
+            if (mode != "shopt" && x ~ /H/) found = 1
+            if (mode != "set" && mode != "shopt" && x ~ /i/) found = 1
+            if (x ~ /o$/) arg = 1; else if (x ~ /O$/) arg = 2
+            continue
+          }
+          if (x ~ /^[+][A-Za-z]+$/) { if (x ~ /[oO]$/) arg = 2; continue }
+          if (x == "--rcfile" || x == "--init-file") { arg = 2; continue }
+          if (x ~ /^--./) continue
+          if (mode == "shopt" && x == "history") { found = 1; continue }
+          mode = ""
+        }
+        if (x ~ /^(set|shopt|(.*\/)?(ba)?sh)$/) { mode = x; sub(/.*\//, "", mode); arg = 0 }
+      }
+    }
+    END { exit !found }'
+}
 
 # marker_in_cmd: true when the command carries a re-label marker anywhere:
 # in its text, or in its words as the shell reads them, each command's words
@@ -955,14 +1067,18 @@ no_file_from_expansions() {
   plain_text "$(printf '%s\n' "$rest" | sed -E 's/[{](owner|repo|branch)[}]/x/g')"
 }
 
-# fvals_cut <spans>: TEXT with each -f value (its start and end, as SCAN_AWK
-# counted them) cut to an x. It fails when a value holds an unquoted glob or
-# brace, an unquoted $name, $(...), ${...} or backtick (bash splits those into
-# words), a $(...), ${...} or backtick holding a quote that isn't closed or any
-# of ( ) { } $ ` \ # < (where the scanner may end it elsewhere), or a $'...'
-# ending in an odd number of backslashes (\' doesn't end it in bash).
+# fvals_cut <spans> [<starts>]: TEXT with each -f value (its start and end,
+# as SCAN_AWK counted them) cut to an x. It fails when a value holds an
+# unquoted glob or brace, an unquoted $name, $(...), ${...} or backtick (bash
+# splits those into words), a $(...), ${...} or backtick holding a quote that
+# isn't closed or any of ( ) { } $ ` \ # < (where the scanner may end it
+# elsewhere), or a $'...' ending in an odd number of backslashes (\' doesn't
+# end it in bash). Given <starts>, the starts of the spans that are -f values,
+# it cuts each span to a space instead and keeps each $(...), ${...} or
+# backtick (written $(...)) of a -f value, since the shell runs it
+# (gh_data_text).
 fvals_cut() {
-  printf '%s\n' "$TEXT" | LC_ALL=C awk -v spans="$1" '
+  printf '%s\n' "$TEXT" | LC_ALL=C awk -v spans="$1" -v starts="${2-}" -v keep="${2+1}" '
     function inner(b,   k, ch, sq, dq) {
       if (b ~ /[(){}$`\\#<]/) return 0
       sq = 0; dq = 0
@@ -985,6 +1101,7 @@ fvals_cut() {
         if (c == "`") {
           j = index(substr(v, i + 1), "`")
           if (q != 2 || !j || !inner(substr(v, i + 1, j - 1))) return 0
+          subs = subs " $(" substr(v, i + 1, j - 1) ") "
           i += j + 1; continue
         }
         if (c == "$") {
@@ -992,6 +1109,7 @@ fvals_cut() {
           if (nx == "(" || nx == "{") {
             j = index(substr(v, i + 2), (nx == "(") ? ")" : "}")
             if (q != 2 || !j || !inner(substr(v, i + 2, j - 1))) return 0
+            subs = subs " " substr(v, i, j + 2) " "
             i += j + 2; continue
           }
           if (q == 0 && nx == "\047") {
@@ -1009,9 +1127,12 @@ fvals_cut() {
     { s = s $0 "\n" }
     END {
       n = split(spans, p, /[ \n]+/); o = ""; at = 1
+      split(starts, f, /[ \n]+/); for (k in f) isf[f[k]] = 1
       for (k = 1; k < n; k += 2) {
-        if (!fval(substr(s, p[k], p[k + 1] - p[k] + 1))) exit 1
-        o = o substr(s, at, p[k] - at) "x"; at = p[k + 1] + 1
+        if (keep && p[k] < at) continue
+        subs = ""
+        if ((!keep || (p[k] in isf)) && !fval(substr(s, p[k], p[k + 1] - p[k] + 1))) exit 1
+        o = o substr(s, at, p[k] - at) (keep ? " " subs : "x"); at = p[k + 1] + 1
       }
       printf "%s", o substr(s, at)
     }'
@@ -1111,6 +1232,8 @@ check_source() {
 # in the command counts, and so does one anywhere in a body file.
 READ_BODY=""
 UNCUT_BODY=""
+# POSTS_REPLY: the command holds a reply or GraphQL write the checks above read.
+POSTS_REPLY=0
 # shellcheck disable=SC2016 # awk conditions, not shell
 reply_relabels() {
   local src n t k kind ws we fl key val r
@@ -1541,6 +1664,7 @@ check_gh_api() {
         if marker_in_cmd; then
           al_add_reason "Only the cold reviewer re-labels a finding (**now non-blocking** or **now blocking**)."
         elif ! graphql_reads_only; then
+          POSTS_REPLY=1
           graphql_files_relabel
           r=$?
           # With no mutation in its text and every $ or backtick in a
@@ -1610,6 +1734,7 @@ check_gh_api() {
       */pulls/[0-9]*/reviews|*/pulls/[0-9]*/reviews/*)
         al_add_reason "Only the cold reviewer posts PR reviews. Reply on the review's threads instead." ;;
       */pulls/[0-9]*/comments|*/pulls/[0-9]*/comments/[0-9]*/replies|*/pulls/comments/[0-9]*|*'$'*)
+        POSTS_REPLY=1
         reply_relabels
         r=$?
         # A $ in the endpoint makes any write unreadable (an unquoted $N can
@@ -1758,6 +1883,13 @@ SEG_EOF
       else
         al_add_reason "Only the cold reviewer re-labels a finding (**now non-blocking** or **now blocking**)."
       fi
+    fi
+    # With bash history in play, a later line can rerun the reply with its
+    # text changed, so the body the checks read isn't the one gh posts.
+    # What gh only sends (gh_data_text) is left out, so a reply about history
+    # passes.
+    if [ "$POSTS_REPLY" = 1 ] && uses_history "$(gh_data_text)"; then
+      al_add_reason "This command turns on bash history (set -H, set -o history or histexpand, bash -i, histchars, fc or history), or may through a brace expansion or a pattern the shell expands, so a later line can rerun the reply with its text changed after the hard stops read it. Post the reply as a command of its own, without history expansion."
     fi
   fi
 
