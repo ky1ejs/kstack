@@ -13,11 +13,13 @@ Supersedes the 10-minute cadence in [0005](0005-agent-loop-checks-for-answers-on
 - While any of the goal's decisions is open, the parent checks for answers every 5 minutes by default. `GOAL.md`'s decision-check setting still overrides it.
 - Step 5's timer round stays at least every 10 minutes while a subagent or CI is running. Every other check falls due with it, and that round's reconcile is the check.
 - The slower check while the run waits only on the human stays at every 20 minutes for 8 hours.
-- `scripts/validate.sh` checks that `LOOP.md`, `DECISIONS.md` and the plugin README state the same defaults as `GOAL.template.md`, so the cadence can't drift between them.
+- A cadence that intake stored with the source `default`, in `GOAL.md` or `.loop/settings.md`, follows the plugin's current default when the loop reads it. Repos where intake already wrote `every 10 minutes [default]` get 5 minutes without editing their settings. A number the human gave stays.
+- `scripts/validate.sh` checks that `LOOP.md`, `DECISIONS.md` and the plugin README state the same defaults as `GOAL.template.md`, along with the README's example sleep and its turn cost per hour, so those can't drift from the defaults.
 
 ## Reason
 
 - An answer is acted on within 5 minutes instead of 10, so the human waits half as long for the loop to pick it up.
+- A stored default is a copy of the plugin's choice, not the human's. Treating it as an override would leave every repo that ran the loop before this change on 10 minutes, with nothing to refresh it.
 - A 5-minute wait fits in one command under a 10-minute shell timeout, so each check is still one wait and one turn for its reads.
 
 ## Trade-offs

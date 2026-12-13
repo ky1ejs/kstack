@@ -75,6 +75,8 @@ When you write `GOAL.md`, follow each value with its source in square brackets: 
 - How often to check for answers while any decision is open (LOOP.md, "Checking for answers"). **default:** every 5 minutes
 - How often, and for how long, to keep checking once the run waits only on the human, before it stops with status waiting. **default:** every 20 minutes, for 8 hours
 
+A cadence written with the source `default` follows the plugin's current default when the loop reads it, not the number stored (LOOP.md, "Checking for answers"). To keep a number when the default changes, the human gives it.
+
 ## Run (in `GOAL.md` only)
 
 - Goal item ID. **infer**, set at intake

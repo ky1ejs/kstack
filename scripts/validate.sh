@@ -158,6 +158,10 @@ if [ -f "$loop_skill/GOAL.template.md" ]; then
     expect_text "$loop_skill/DECISIONS.md" "checks for answers every $decision_every minutes by default"
     expect_text plugins/agent-loop/README.md "answered decisions every $decision_every minutes"
     expect_text plugins/agent-loop/README.md "every $wait_every minutes for $wait_hours hours"
+    # The README's example sleep is one check's interval, and its turn cost per
+    # hour with a decision open is two turns (the wait and the reads) per check.
+    expect_text plugins/agent-loop/README.md "such as \`sleep $((decision_every * 60))\`"
+    expect_text plugins/agent-loop/README.md "with a decision open while subagents work takes about $((120 / decision_every)) more"
   fi
 fi
 
