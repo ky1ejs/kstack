@@ -959,7 +959,12 @@ cat > "$FAKE/bin/gh" <<'GH'
 # changes-<sha> files hold a commit's changes against the base (head: changes-abc).
 case "$*" in
   # A re-read of mergeability answers from mergeable-again when it exists.
-  *"pr view"*"--json mergeable") if [ -f "$FAKE_GH/mergeable-again" ]; then printf '{"mergeable":"%s"}\n' "$(cat "$FAKE_GH/mergeable-again")"; else cat "$FAKE_GH/pr.json"; fi ;;
+  # Its contents are "MERGEABLE" or "MERGEABLE BEHIND": the answer and an
+  # optional merge state status.
+  *"pr view"*"--json mergeable,mergeStateStatus") if [ -f "$FAKE_GH/mergeable-again" ]; then
+      read -r m s < "$FAKE_GH/mergeable-again"
+      printf '{"mergeable":"%s","mergeStateStatus":"%s"}\n' "$m" "${s:-CLEAN}"
+    else cat "$FAKE_GH/pr.json"; fi ;;
   *"pr view"*) cat "$FAKE_GH/pr.json" ;;
   *"/reviews"*) cat "$FAKE_GH/reviews.json" ;;
   *compare*behind_by*) cat "$FAKE_GH/behind" ;;
@@ -1066,6 +1071,18 @@ out=$(PATH="$FAKE/bin:$PATH" "$HARNESS/merge-gate.sh" 7 "$REPO" 2>&1); code=$?
 if [ "$code" = 1 ] && printf '%s' "$out" | grep -q "hasn't said yet whether it merges"; then ok; else bad "merge gate: behind main, mergeability unknown (exit $code)" "$out"; fi
 behind_ok UNKNOWN; echo MERGEABLE > "$FAKE/mergeable-again"; gate 0 "behind main, mergeable once the host has worked it out"
 behind_ok UNKNOWN; echo CONFLICTING > "$FAKE/mergeable-again"; gate 1 "behind main, conflicting once the host has worked it out"
+# Issue 81: main's own rules still require an up-to-date branch, so the host
+# reports BEHIND and would refuse the merge the gate allows.
+behind_state() { behind_ok MERGEABLE; pr_set --arg s "$1" '. + {mergeStateStatus: $s}'; }
+behind_state BEHIND
+out=$(PATH="$FAKE/bin:$PATH" "$HARNESS/merge-gate.sh" 7 "$REPO" 2>&1); code=$?
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'rules still require an up-to-date branch' \
+  && printf '%s' "$out" | grep -q 'require-up-to-date: yes'; then ok; else bad "merge gate: behind main whose rules require an up-to-date branch (exit $code)" "$out"; fi
+behind_state CLEAN; gate 0 "behind main, clean merge state"
+behind_state UNSTABLE; gate 0 "behind main, merge state unstable"
+behind_state BLOCKED; gate 0 "behind main, merge state blocked (the host's other rules aren't the gate's)"
+behind_ok UNKNOWN; echo "MERGEABLE BEHIND" > "$FAKE/mergeable-again"; gate 1 "behind main, re-read says the rules require up to date"
+behind_ok UNKNOWN; echo "MERGEABLE CLEAN" > "$FAKE/mergeable-again"; gate 0 "behind main, re-read says clean"
 good_state; echo 3 > "$FAKE/behind"; gate 1 "behind main, no mergeable field"
 behind_ok MERGEABLE; pr_set '.statusCheckRollup[0].conclusion="FAILURE"'; gate 1 "behind main, clean, failed check"
 behind_ok MERGEABLE; pr_set '.statusCheckRollup[0].status="IN_PROGRESS"'; gate 1 "behind main, clean, running check"

@@ -7,7 +7,9 @@
 #     green and watches main). Where GOAL.md says "- require-up-to-date: yes",
 #     the branch must also have every commit on the base (rebased on current
 #     main). CI on its head commit and a review of its current changes are
-#     required below either way.
+#     required below either way. A branch behind main that the host reports
+#     as BEHIND (mergeStateStatus) is refused too: main's own rules still
+#     require an up-to-date branch, so the host would refuse the merge.
 #   - every check on its head commit passed, and at least one ran besides the
 #     loop-review status and its job, which only mirror the review
 #     (unless GOAL.md says "- require-ci: no")
@@ -68,7 +70,7 @@ pr_args=()
 [ "$PR" = CURRENT ] || pr_args+=("$PR")
 [ -z "$REPO_ARG" ] || pr_args+=(--repo "$REPO_ARG")
 
-if ! info=$(gh pr view ${pr_args[@]+"${pr_args[@]}"} --json number,url,isDraft,state,baseRefName,headRefOid,statusCheckRollup,labels,mergeable 2>&1); then
+if ! info=$(gh pr view ${pr_args[@]+"${pr_args[@]}"} --json number,url,isDraft,state,baseRefName,headRefOid,statusCheckRollup,labels,mergeable,mergeStateStatus 2>&1); then
   echo "- Couldn't read PR $PR: $info" >&2
   exit 1
 fi
@@ -92,15 +94,18 @@ api() { gh api --hostname "$host" "$@"; }
 require_up_to_date=$(al_setting require-up-to-date no | tr '[:upper:]' '[:lower:]')
 # The repo host works out mergeability in the background and says UNKNOWN
 # until it has, often on the first read after main moves. Read it again a
-# couple of times before giving up.
+# couple of times before giving up. Prints the mergeable answer, a space and
+# the merge state status (BEHIND when main's rules require an up-to-date
+# branch and this one isn't).
 mergeable_now() {
   local m tries=0
-  m=$(printf '%s' "$info" | jq -r '.mergeable // "UNKNOWN"')
-  while [ "$m" = UNKNOWN ] && [ "$tries" -lt 2 ]; do
+  m=$(printf '%s' "$info" | jq -r '"\(.mergeable // "UNKNOWN") \(.mergeStateStatus // "UNKNOWN")"')
+  while [ "${m%% *}" = UNKNOWN ] && [ "$tries" -lt 2 ]; do
     sleep "${AGENT_LOOP_MERGEABLE_WAIT:-3}"
     tries=$((tries + 1))
-    m=$(gh pr view "$number" --repo "$host/$repo" --json mergeable 2>/dev/null | jq -r '.mergeable // "UNKNOWN"' 2>/dev/null) || m=UNKNOWN
-    [ -n "$m" ] || m=UNKNOWN
+    m=$(gh pr view "$number" --repo "$host/$repo" --json mergeable,mergeStateStatus 2>/dev/null \
+      | jq -r '"\(.mergeable // "UNKNOWN") \(.mergeStateStatus // "UNKNOWN")"' 2>/dev/null) || m="UNKNOWN UNKNOWN"
+    case "$m" in *" "*) ;; *) m="UNKNOWN UNKNOWN" ;; esac
   done
   printf '%s' "$m"
 }
@@ -112,8 +117,9 @@ if behind=$(api "repos/$repo/compare/$base...$head" --jq '.behind_by' 2>/dev/nul
     fail "The branch is $behind commits behind $base. Rebase it and let CI run again."
   else
     case "$(mergeable_now)" in
-      MERGEABLE) ;;
-      CONFLICTING) fail "The branch is $behind commits behind $base and conflicts with it. Rebase it and let CI run again." ;;
+      "MERGEABLE BEHIND") fail "The branch is $behind commits behind $base, and $base's rules still require an up-to-date branch, so the repo host won't merge it. Rebase it and let CI run again. GOAL.md doesn't ask for this rule (require-up-to-date: yes), so raise it with the human: turn the rule off, or set require-up-to-date: yes (LOOP.md step 9)." ;;
+      "MERGEABLE "*) ;;
+      "CONFLICTING "*) fail "The branch is $behind commits behind $base and conflicts with it. Rebase it and let CI run again." ;;
       *) fail "The branch is $behind commits behind $base, and the repo host hasn't said yet whether it merges without conflicts. Run the gate again in a minute." ;;
     esac
   fi

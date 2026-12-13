@@ -300,6 +300,11 @@ behind_case CONFLICTING
 expect "behind main, conflicting" "$(says "$(verdict)" "conflicts with it")" "refused: conflicts with it"
 behind_case UNKNOWN
 expect "behind main, mergeability unknown" "$(says "$(verdict)" "hasn't said yet")" "refused: hasn't said yet"
+# Issue 81: when main's own rules still require an up-to-date branch, GitHub
+# says BEHIND in mergeStateStatus and refuses the merge, so the gate refuses
+# it too and names the rule.
+behind_case MERGEABLE; edit pr-view.json '.mergeStateStatus = "BEHIND"'
+expect "behind main, main's rules require an up-to-date branch" "$(says "$(verdict)" "rules still require an up-to-date branch")" "refused: rules still require an up-to-date branch"
 behind_case MERGEABLE; add_pr_check COMPLETED FAILURE
 expect "behind main, clean, a failed check" "$(says "$(verdict)" "is FAILURE on the PR")" "refused: is FAILURE on the PR"
 

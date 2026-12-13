@@ -4,3 +4,4 @@ pr-view.json: built from REST pulls/60 and the head's check runs and statuses, i
 api/graphql.json: written by hand from the REST review-thread list on the same day (4 threads, all resolved), because GraphQL was refused.
 The api/ files are REST responses trimmed to the fields the harness reads.
 pr-view.json mergeable: added by hand for issue 73 as MERGEABLE, which REST pulls/60 reports as mergeable: true (it merged at 09:27).
+pr-view.json mergeStateStatus: added by hand for issue 81 as CLEAN, which REST pulls/60 reports as mergeable_state: clean.

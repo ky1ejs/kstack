@@ -131,6 +131,8 @@ gh api -X POST repos/<owner>/<repo>/rulesets --input ruleset.json
 
 Add `--require-up-to-date yes` to the `branch-rules.sh` commands if `GOAL.md` turns the up-to-date rule on.
 
+When you upgrade to 0.15.11 or later, run `branch-rules.sh --check ...` again. If main's rules still require an up-to-date branch, either turn that rule off or set `require-up-to-date: yes`. Until you do, from 0.15.12 the merge gate refuses a branch behind main that the host reports as behind, because the host would refuse the merge too.
+
 When you upgrade from 0.1.0, copy `templates/ci/loop-review.yml` into the repo again. Its job is now named `loop-review-verdict`, and the merge gate leaves that job out of its CI count; the old `verdict` job counts as CI, so on its own it would meet `require-ci: yes`.
 
 ## What's built
@@ -192,7 +194,7 @@ Any other workflow is the loop's to write. Weakening an existing check needs the
 
 ### 2. Merge gate
 
-**Rule.** Merge only when, checked just before the merge: CI passed on the head commit and the host says the PR merges without conflicts, so a branch behind main passes (with `require-up-to-date: yes` in `GOAL.md`, it must also be rebased on current main); main itself is green, unless this is the `main-fix` PR and every check failing on main passed on it; the latest review's `loop-review` line exists and shows 0 blocking; every review comment has a reply with a fix commit or a follow-up task ID, and every thread is resolved; each follow-up task named exists in the tracker, linked to this task; the PR's head branch is the one the parent recorded on the task; the acceptance checks pass. The author's status in the tracker counts for none of these. Merge one PR at a time.
+**Rule.** Merge only when, checked just before the merge: CI passed on the head commit and the host says the PR merges without conflicts, so a branch behind main passes unless main's own rules still require an up-to-date branch (with `require-up-to-date: yes` in `GOAL.md`, it must also be rebased on current main); main itself is green, unless this is the `main-fix` PR and every check failing on main passed on it; the latest review's `loop-review` line exists and shows 0 blocking; every review comment has a reply with a fix commit or a follow-up task ID, and every thread is resolved; each follow-up task named exists in the tracker, linked to this task; the PR's head branch is the one the parent recorded on the task; the acceptance checks pass. The author's status in the tracker counts for none of these. Merge one PR at a time.
 
 **Script.** `harness/merge-gate.sh <pr>`, called by a pre-tool hook matching the merge command (`gh pr merge`) and the repo host's MCP merge tool.
 

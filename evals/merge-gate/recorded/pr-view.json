@@ -28,5 +28,6 @@
       "workflowName": ""
     }
   ],
-  "mergeable": "MERGEABLE"
+  "mergeable": "MERGEABLE",
+  "mergeStateStatus": "CLEAN"
 }
