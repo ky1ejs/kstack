@@ -699,6 +699,44 @@ opens_with_relabel() {
 # has_marker: true when the text on stdin carries a re-label marker anywhere.
 has_marker() { grep -Fq -e '**now non-blocking**' -e '**now blocking**'; }
 
+# uses_history: true when a segment on stdin (one a line, as segments prints
+# them) turns on bash's history list or history expansion, or reruns a line
+# from it. Then a later line such as ^old^new^, !!:s/old/new/ or fc -s
+# old=new runs a command the hook never read, so a reply's body can be built
+# after the checks. It counts: set, shopt or bash/sh with -o history or -o
+# histexpand, or a flag group holding H; shopt naming history; any word
+# naming histchars, histexpand or SHELLOPTS; fc or history as a command (at
+# a segment's start or after a word that runs the next one, so prose such as
+# "keeps history" in a body doesn't count); and a flag or -o name the shell
+# expands ($ or a backtick).
+# shellcheck disable=SC2016 # awk program, not shell
+uses_history() {
+  LC_ALL=C awk '
+    {
+      gsub(/[<>]/, " "); n = split($0, w, " "); mode = ""; arg = 0
+      for (k = 1; k <= n; k++) {
+        x = w[k]
+        if (x ~ /histchars|histexpand|SHELLOPTS/) found = 1
+        if (mode != "") {
+          if (arg) { if (arg == 1 && (x == "history" || x ~ /[$`]/)) found = 1; arg = 0; continue }
+          if (x ~ /^[-+]/ && x ~ /[$`]/) { found = 1; continue }
+          if (x ~ /^-[A-Za-z]+$/) {
+            if (mode != "shopt" && x ~ /H/) found = 1
+            if (x ~ /o$/) arg = 1; else if (x ~ /O$/) arg = 2
+            continue
+          }
+          if (x ~ /^[+][A-Za-z]+$/) { if (x ~ /[oO]$/) arg = 2; continue }
+          if (x ~ /^--./) continue
+          if (mode == "shopt" && x == "history") { found = 1; continue }
+          mode = ""
+        }
+        if ((x == "fc" || x == "history") && (k == 1 || w[k - 1] ~ /^(.*\/)?(env|command|builtin|eval|exec|time|sudo|nohup|xargs|then|do|else|!|[{]|-[A-Za-z]*c)$/)) found = 1
+        else if (x ~ /^(set|shopt|(.*\/)?(ba)?sh)$/) { mode = x; sub(/.*\//, "", mode); arg = 0 }
+      }
+    }
+    END { exit !found }'
+}
+
 # marker_in_cmd: true when the command carries a re-label marker anywhere:
 # in its text, or in its words as the shell reads them, each command's words
 # joined by a space as echo joins them ('**now'' blocking**', echo '**now'
@@ -1111,6 +1149,8 @@ check_source() {
 # in the command counts, and so does one anywhere in a body file.
 READ_BODY=""
 UNCUT_BODY=""
+# POSTS_REPLY: the command holds a reply or GraphQL write the checks above read.
+POSTS_REPLY=0
 # shellcheck disable=SC2016 # awk conditions, not shell
 reply_relabels() {
   local src n t k kind ws we fl key val r
@@ -1541,6 +1581,7 @@ check_gh_api() {
         if marker_in_cmd; then
           al_add_reason "Only the cold reviewer re-labels a finding (**now non-blocking** or **now blocking**)."
         elif ! graphql_reads_only; then
+          POSTS_REPLY=1
           graphql_files_relabel
           r=$?
           # With no mutation in its text and every $ or backtick in a
@@ -1610,6 +1651,7 @@ check_gh_api() {
       */pulls/[0-9]*/reviews|*/pulls/[0-9]*/reviews/*)
         al_add_reason "Only the cold reviewer posts PR reviews. Reply on the review's threads instead." ;;
       */pulls/[0-9]*/comments|*/pulls/[0-9]*/comments/[0-9]*/replies|*/pulls/comments/[0-9]*|*'$'*)
+        POSTS_REPLY=1
         reply_relabels
         r=$?
         # A $ in the endpoint makes any write unreadable (an unquoted $N can
@@ -1758,6 +1800,11 @@ SEG_EOF
       else
         al_add_reason "Only the cold reviewer re-labels a finding (**now non-blocking** or **now blocking**)."
       fi
+    fi
+    # With bash history in play, a later line can rerun the reply with its
+    # text changed, so the body the checks read isn't the one gh posts.
+    if [ "$POSTS_REPLY" = 1 ] && segments "$REST" | uses_history; then
+      al_add_reason "This command turns on bash history (set -H, set -o history or histexpand, histchars, fc or history), so a later line can rerun the reply with its text changed after the hard stops read it. Post the reply as a command of its own, without history expansion."
     fi
   fi
 
