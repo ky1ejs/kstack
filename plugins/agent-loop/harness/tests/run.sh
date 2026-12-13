@@ -736,6 +736,9 @@ hook 2 "author GraphQL query with a quoted variable and a hidden --input" "$(bas
 hook 2 "author GraphQL query with a quoted variable as its key after -t" "$(bash_in "gh api graphql -f query='$r57_q' -t -F \"\$X\"=1" "$REPO" author)"
 hook 2 "author GraphQL query with a quoted variable beside a piped command" "$(bash_in "echo \"\$X\" | gh api graphql -f query='$r57_q' -F n=\"\$PR\"" "$REPO" author)"
 hook_says "author GraphQL reply mutation with a quoted shell variable keeps the reply reason" "$r57_why" "$(bash_in "gh api graphql -f query='mutation(\$b: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: \"x\", body: \$b}) { comment { id } } }' -F b=\"\$B\"" "$REPO" author)" "$r57_gq"
+# Issue 86: variables in the form the hook clears get no advice about them
+# when something else, such as a mutation in the query file, fails.
+hook_says "author GraphQL mutation from a file with a quoted shell variable gets the reply reason" "$r57_why" "$(bash_in "gh api graphql -F query=@$WORK/gql-reply.graphql -F n=\"\$PR\"" "$REPO" author)" "$r57_gq"
 # Issue 59: with bash history on, a later line reruns the reply with its text
 # changed, so the body the hook read isn't the one gh posts. A reply or a
 # GraphQL write beside anything that turns history on is refused, with no
@@ -852,6 +855,17 @@ done
 hook 0 "author reply beside a trap that removes a file" "$(bash_in "trap 'rm -f /tmp/x' EXIT; gh api $r59 -f body='Fixed.'" "$REPO" author)"
 hook 0 "author reply after a [ test" "$(bash_in "[ -d /tmp ] && gh api $r59 -f body='Fixed.'" "$REPO" author)"
 hook 0 "author reply in a { } group" "$(bash_in "{ gh api $r59 -f body='Fixed.'; }" "$REPO" author)"
+# Issue 85: the shell expands braces only outside quotes and backslashes, so
+# a quoted {a,b} beside a reply passes, and a brace the shell expands, even
+# with a quoted part inside it, is still refused.
+hook 0 "author reply piped to jq '{id,url}'" "$(bash_in "gh api $r59 -f body='Fixed.' | jq '{id,url}'" "$REPO" author)"
+hook 0 "author reply beside grep -E 'a{1,3}'" "$(bash_in "grep -E 'a{1,3}' /dev/null; gh api $r59 -f body='Fixed.'" "$REPO" author)"
+hook 0 "author reply beside echo '{a,b}'" "$(bash_in "echo '{a,b}'; gh api $r59 -f body='Fixed.'" "$REPO" author)"
+hook 0 "author reply beside echo \"{1..3}\" and an escaped \\{a,b}" "$(bash_in "echo \"{1..3}\" \\{a,b}; gh api $r59 -f body='Fixed.'" "$REPO" author)"
+hook 0 "author reply beside a brace with its comma quoted" "$(bash_in "echo {set','}; gh api $r59 -f body='Fixed.'" "$REPO" author)"
+for r59_on in '{set,} -o history -H' 'set {-H,}' 'export {hist,}chars=%^#' "{'set',} -H" "set {\"-H\",}" "echo '{a,b}'; {set,} -H"; do
+  hook_says "author posts a reply piped to jq '{id,url}' beside $r59_on" "$r59_why" "$(bash_in "$r59_on; gh api $r59 -f body='Fixed.' | jq '{id,url}'" "$REPO" author)"
+done
 # Under a wrapper the body gh gets isn't the word the hook read, so it isn't cut.
 hook 2 "author re-labels through eval with the body re-quoted" "$(bash_in "eval gh api repos/o/r/pulls/3/comments/9/replies -f 'body=\"**now blocking** y\"'" "$REPO" author)"
 hook 2 "author re-labels through bash -c with the body re-quoted" "$(bash_in "bash -c 'gh api repos/o/r/pulls/3/comments/9/replies -f body=\"**now blocking** y\"'" "$REPO" author)"
