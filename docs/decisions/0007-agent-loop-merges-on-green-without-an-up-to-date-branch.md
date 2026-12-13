@@ -24,7 +24,7 @@ The merge gate refused any PR whose branch was behind main. With several reviewe
 
 - Two PRs that each pass alone can break main together. Main goes red until a `main-fix` task lands, and every other merge waits for that.
 - Because a merge doesn't wait for main's CI on the merge before it, several merges can land on an untested main, so it can be less clear which one broke it.
-- A ruleset that still requires up-to-date branches makes the host refuse merges the gate allows. Intake reports that as a gap, and LOOP.md step 9 says to rebase and raise a decision if it happens anyway.
+- A ruleset that still requires up-to-date branches makes the host refuse merges the gate allows. Intake reports that as a gap. Until it's fixed, the gate refuses a behind branch that the host reports as behind (issue 81), and while the host hasn't reported a merge state yet; LOOP.md step 9 says to rebase and raise a decision.
 
 ## What would reopen it
 
