@@ -1162,6 +1162,14 @@ inside 2 "in the repo, empty cwd, CLAUDE_PROJECT_DIR names a plain folder" "$(cu
 inside 2 "in the repo, empty cwd, CURSOR_PROJECT_DIR names a plain folder" "$(cur 'git push origin main' '' '')" "CURSOR_PROJECT_DIR=$WORK/plain"
 inside 2 "in the repo, empty cwd, a plain root: .env read" \
   "$(jq -cn --arg p "$REPO/.env" --arg r "$WORK/plain" '{hook_event_name:"beforeReadFile", file_path:$p, cwd:"", workspace_roots:[$r]}')"
+# AGENT_LOOP_RUN_DIR names the run from any folder, so it must not make a
+# plain root win: the pushed-CI check reads the repo the hook works in.
+wf_reset; wf_commit .gitlab-ci.yml 'test: {script: make}'
+inside 2 "AGENT_LOOP_RUN_DIR set, in the repo, empty cwd, a plain root: push a branch that changes another CI system" \
+  "$(cur 'git push -u origin loop/goal/task-1' '' "$WORK/plain")" "AGENT_LOOP_RUN_DIR=$RUN"
+inside 2 "AGENT_LOOP_RUN_DIR set, in the repo, empty cwd, CLAUDE_PROJECT_DIR a plain folder: the same push" \
+  "$(cur 'git push -u origin loop/goal/task-1' '' '')" "AGENT_LOOP_RUN_DIR=$RUN" "CLAUDE_PROJECT_DIR=$WORK/plain"
+wf_reset
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

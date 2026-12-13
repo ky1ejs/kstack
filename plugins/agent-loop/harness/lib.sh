@@ -41,7 +41,7 @@ al_json() {
 # al_cwd: the folder the agent works in. The hook's own cwd is that folder
 # whenever it names one. Cursor can send an empty cwd and name the folder only
 # in workspace_roots, and cursor-agent does the same for Claude Code hooks it
-# imports. Then the first of these with an active loop is taken: each workspace
+# imports. Then the first of these whose repo has an active loop marker is taken: each workspace
 # root, the project folder that Cursor or Claude Code puts in the environment,
 # and the hook's own working folder. A folder with no loop never wins over one
 # that has one, so a guess can only add a refusal, never lift one.
@@ -68,7 +68,10 @@ al_cwd() {
     return 0
   fi
   while IFS= read -r dir; do
-    if [ -n "$dir" ] && [ -d "$dir" ] && (al_find_run_dir "$dir"); then
+    # The folder's own loop marker, not al_find_run_dir: with AGENT_LOOP_RUN_DIR
+    # set, that finds a run from any folder, and the checks that read the repo
+    # would then look in one with no loop.
+    if [ -n "$dir" ] && [ -d "$dir" ] && al_has_loop_marker "$dir"; then
       printf '%s' "$dir"
       return 0
     fi
@@ -79,6 +82,12 @@ ${CLAUDE_PROJECT_DIR:-}
 $PWD
 EOF
   printf '%s' "$PWD"
+}
+
+# al_has_loop_marker <dir>: the repo that holds <dir> has an active loop marker.
+al_has_loop_marker() {
+  local common
+  common=$(al_common_dir "$1") && [ -n "$common" ] && [ -f "$common/loop/active" ]
 }
 
 al_common_dir() {
