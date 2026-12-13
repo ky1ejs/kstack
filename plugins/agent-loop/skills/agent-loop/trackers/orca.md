@@ -58,7 +58,7 @@ Orca's local MCP server also has `get_current_task` and `update_task_status`, fo
 ## The goal
 
 - **Project:** one per goal, named for the goal, and holding nothing else. Every item of the goal goes in it, so the project replaces the goal's label. Its description holds the round log (below). To file the goal under a larger effort, put its project in that effort's initiative rather than reusing an existing project.
-- **Goal task:** one task in the project titled `Goal: <the goal>`, with the `goal` label. This is the goal item, and the goal's tasks are its sub-tasks ("Task items"): its description holds the goal statement and the **Done when** checks, and it is where the human edits them. Its status is the run's status: `IN_PROGRESS` while the run works, `DONE` once done. Write any other stop reason as the description's first line, such as `run: waiting (2026-12-10 09:40)`, with a blank line after it so it doesn't join the goal statement, and remove both when the run resumes.
+- **Goal task:** one task in the project titled `Goal: <the goal>`, with the `goal` label. This is the goal item, and the goal's tasks are its sub-tasks ("Task items"): its description holds the goal statement and the **Done when** checks, and it is where the human edits them. Its status is the run's status: `IN_PROGRESS` while the run works, `DONE` once done. Write any other stop reason as the description's first line, such as `run: waiting (2026-12-10 09:40 UTC)`, with a blank line after it so it doesn't join the goal statement, and remove both when the run resumes.
 
 ## Task items
 
@@ -89,15 +89,15 @@ Orca has no comments, so each task's description ends with a log, just above the
 <acceptance criteria and the rest of the task>
 
 ## Log
-- 2026-12-10 09:05 [loop] Created under CUT-40.
-- 2026-12-10 09:12 [loop] Assigned to CUT-42/author-1 on the fast tier.
-- 2026-12-10 09:15 [CUT-42/author-1] Work started.
-- 2026-12-10 10:02 [CUT-42/author-1] PR #41 opened. `npm test`: exit 0.
+- 2026-12-10 09:05 UTC [loop] Created under CUT-40.
+- 2026-12-10 09:12 UTC [loop] Assigned to CUT-42/author-1 on the fast tier.
+- 2026-12-10 09:15 UTC [CUT-42/author-1] Work started.
+- 2026-12-10 10:02 UTC [CUT-42/author-1] PR #41 opened. `npm test`: exit 0.
 
 loop-state: {"owner": "CUT-42/author-1", ...}
 ```
 
-- One line per entry, newest last, each starting with the date and time and the writer's tag: `[loop]` for the parent, the owner ID for an author. Write every entry `LOOP.md` asks for as a task comment here.
+- One line per entry, newest last, each starting with the date and time, read from the clock (`LOOP.md`, "Checking"), and the writer's tag: `[loop]` for the parent, the owner ID for an author. Write every entry `LOOP.md` asks for as a task comment here.
 - Never edit or delete an older entry.
 - The round log goes in the project's description (`update_project`), under `## Rounds`, one entry per round, in the round comment format from `LOOP.md`. Keeping it off the tasks keeps it out of every STATUS block, since `list_tasks` returns each task's whole description. If the project's description passes about 40,000 characters, move the older rounds into a new project named `<goal> round log <n>` and leave one line pointing to it. Keep the `## Decisions` section ("Decision records", below) where it is. A stop comment (`LOOP.md`, "When to stop") is the newest entry under `## Rounds`, starting with its `Stopped:` line; the goal task's first-line stop reason ("Goal task", above) is set as well. On a done stop, set the goal task `DONE` before you add the entry, so the entry is the last write (`LOOP.md`, "When to stop").
 
@@ -116,7 +116,7 @@ With `decisions: records`, a decision is an Orca decision, filed with `create_de
 
 **Only the decider answers.** The decider answers on the decision's page in Orca, or through their own client. The loop never calls `answer_decision`. In an interactive session, ask the human to answer it in Orca, naming its display ID, such as `CUT-D3`, and carry on with what it doesn't block. Their answer reaches the loop like any other.
 
-**The loop's notes.** A decision record has no comments or labels, and the loop changes it only while it is open. So the loop's `[loop]` notes on a decision (`Raised:`, `Applying:`, `Recorded:`, `No longer needed:` and `Asked back:`) go in a `## Decisions` section of the project's description, above `## Rounds`. Write one line per note, starting with the date and time, `[loop]` and the decision's display ID: `- 2026-12-12 10:04 [loop] CUT-D3 Recorded: A, keep the token in the Keychain. Added CUT-51.` Right after `create_decision`, add a `Raised:` line with the question. This section stands in for the `loop-read` label: a decision is read once it has a `Recorded:` or `No longer needed:` line there. Never edit or delete an older line.
+**The loop's notes.** A decision record has no comments or labels, and the loop changes it only while it is open. So the loop's `[loop]` notes on a decision (`Raised:`, `Applying:`, `Recorded:`, `No longer needed:` and `Asked back:`) go in a `## Decisions` section of the project's description, above `## Rounds`. Write one line per note, starting with the date and time, `[loop]` and the decision's display ID: `- 2026-12-12 10:04 UTC [loop] CUT-D3 Recorded: A, keep the token in the Keychain. Added CUT-51.` Right after `create_decision`, add a `Raised:` line with the question. This section stands in for the `loop-read` label: a decision is read once it has a `Recorded:` or `No longer needed:` line there. Never edit or delete an older line.
 
 **Reading the answer.** `get_decision` gives the decider's `chosenOption`, their `answer` in words, or both. Then follow `DECISIONS.md`:
 
