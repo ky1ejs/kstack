@@ -374,11 +374,11 @@ printf '{"body": "Fixed in abc."}\n' >"$WORK/plain-reply2.json"
 hook 2 "author copies over an --input file before posting" "$(bash_in "cp $WORK/relabel-reply.json $WORK/plain-reply2.json; gh api -X POST repos/o/r/pulls/3/comments/9/replies --input $WORK/plain-reply2.json" "$REPO" author)"
 hook 0 "author reads the body file, then posts it" "$(bash_in "cat $WORK/plain-reply2.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
 hook 0 "author posts the body file, then removes it" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md && rm -f $WORK/plain-reply2.md" "$REPO" author)"
-hook 0 "author writes a new body file from a heredoc and posts it" "$(bash_in "cat > $WORK/fresh-reply.md <<'EOF'
+hook 2 "author writes a new body file from a heredoc and posts it in the same command" "$(bash_in "cat > $WORK/fresh-reply.md <<'EOF'
 Fixed in abc. Isn't that neat?
 EOF
 gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
-hook 0 "author writes a new body file with echo and posts it" "$(bash_in "echo 'Fixed in abc.' > $WORK/fresh-reply.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
+hook 2 "author writes a new body file with echo and posts it in the same command" "$(bash_in "echo 'Fixed in abc.' > $WORK/fresh-reply.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
 hook 2 "author writes a new body file from a variable and posts it" "$(bash_in "echo \"\$R\" > $WORK/fresh-reply.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
 mkdir -p "$WORK/dir" "$WORK/dir name"
 printf '**now non-blocking** minor\n' >"$WORK/dir name/reply.md"
@@ -446,6 +446,10 @@ gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REP
 hook 0 "author reply on stdin that mentions enable, alias and PATH=" "$(bash_in "cat <<'EOF' | gh api repos/o/r/pulls/3/comments/9/replies -F body=@-
 Fixed: enable the flag, drop the alias and set PATH=/usr/bin.
 EOF" "$REPO" author)"
+hook 2 "author rewrites the body file from a substitution in the gh call" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md -f x=\"\$(cp $WORK/relabel-reply.md $WORK/plain-reply2.md)\"" "$REPO" author)"
+hook 2 "author rewrites the body file from a backtick in the gh call" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md -f x=\`cp $WORK/relabel-reply.md $WORK/plain-reply2.md\`" "$REPO" author)"
+hook 2 "author downloads over the body file with another gh command" "$(bash_in "gh release download v1 -p relabel.md -O $WORK/plain-reply2.md --clobber; gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
+hook 2 "author pipes an echo of a -f word with a spliced marker" "$(bash_in "echo -fx='**now'' blocking**' | gh api repos/o/r/pulls/3/comments/9/replies -F body=@-" "$REPO" author)"
 hook 2 "author re-labels from a file after a -ii flag group" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -iiF body=@$WORK/relabel-reply.md" "$REPO" author)"
 hook 0 "author replies on a thread" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="fixed in abc"' "$REPO" author)"
 hook 0 "author resolves a thread through GraphQL" "$(bash_in 'gh api graphql -f query="mutation { resolveReviewThread(input: {threadId: \"x\"}) { thread { id } } }"' "$REPO" author)"

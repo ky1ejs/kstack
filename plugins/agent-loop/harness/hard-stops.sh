@@ -746,18 +746,22 @@ WORDS_EOF
 }
 
 # only_writes_and_gh: every command in the text is one cmd_inline_words
-# accepts or a gh call. Anything else (source, eval, hash, export, a function)
-# could change what echo, printf or cat run, so no body written in the
-# command is trusted.
+# accepts, but for one gh call. Anything else (source, eval, hash, export, a
+# function) could change what echo, printf or cat run, so no stdin written in
+# the command is trusted. A -f or -F word outside the gh call counts as
+# anything else: cmd_inline_words reads only plain words.
 ONLY_WRITES=""
 # shellcheck disable=SC2016 # awk program, not shell
 only_writes_and_gh() {
-  local k
+  local k ghs=0
   if [ -z "$ONLY_WRITES" ]; then
     ONLY_WRITES=yes
-    for k in $(scan_lines '$1 == "W" && !($2 in seen) { seen[$2] = 1; print $2 }'); do
-      [ "$(unesc "$(scan_lines "\$1 == \"W\" && \$2 == \"$k\" { print \$4; exit }")")" = gh ] && continue
-      cmd_inline_words "$k" || { ONLY_WRITES=no; break; }
+    for k in $(scan_lines '($1 == "W" || $1 == "F") && !($2 in seen) { seen[$2] = 1; print $2 }'); do
+      if [ "$(unesc "$(scan_lines "\$1 == \"W\" && \$2 == \"$k\" { print \$4; exit }")")" = gh ]; then
+        ghs=$((ghs + 1)); [ "$ghs" = 1 ] && continue
+      elif ! scan_has F "$k" && cmd_inline_words "$k"; then continue
+      fi
+      ONLY_WRITES=no; break
     done
   fi
   [ "$ONLY_WRITES" = yes ]
@@ -776,13 +780,14 @@ names_file() {
 }
 
 # cmd_writes <cmd>: the command has a word that can write a file, other than
-# one that only deletes it (a deleted file can't be posted).
+# one that only deletes it (a deleted file can't be posted), or is a gh
+# command, which can download to one.
 cmd_writes() {
   local t c fl w
   while IFS=$TAB read -r t c fl w; do
     [ -n "$t" ] || continue
     w=$(unesc "$w")
-    case "$w" in rm|rmdir|unlink|*/rm|*/unlink) continue ;; esac
+    case "$w" in rm|rmdir|unlink|*/rm|*/unlink) continue ;; gh|*/gh) return 0 ;; esac
     has_word "$WRITE_WORDS_RE" "${w##*/}" && return 0
   done <<WORDS_EOF
 $(scan_lines "\$1 == \"W\" && \$2 == \"$1\"")
@@ -792,36 +797,20 @@ WORDS_EOF
 
 # file_rewritten <path>: some command in this one may change the file, so what
 # the hook reads now may not be what gh posts: a command that writes files and
-# names it (cp, mv, tee, sed -i...), a >> into it, or a > into it from
-# anything but text written in the command (cmd_inline). Order doesn't
-# matter: a loop can run a later command first.
+# names it (cp, mv, tee, sed -i, another gh command...), a > or >> into it, or
+# a $(...), backtick or <(...) anywhere, which runs before gh reads the file.
+# Order doesn't matter: a loop can run a later command first.
 # shellcheck disable=SC2016 # awk conditions, not shell
 file_rewritten() {
   local base=${1##*/} t c fl w
+  printf '%s\n' "$CMD" | grep -Eq '\$\(|`|[<>]\(' && return 0
   while IFS=$TAB read -r t c fl w; do
     [ -n "$t" ] || continue
     names_file "$fl" "$(unesc "$w")" "$base" || continue
-    case "$t" in
-      W) cmd_writes "$c" || continue ;;
-      R) cmd_inline "$c" && continue ;;
-    esac
+    if [ "$t" = W ]; then cmd_writes "$c" || continue; fi
     return 0
   done <<NAMES_EOF
 $(scan_lines '$1 == "W" || $1 == "R" || $1 == "A"')
-NAMES_EOF
-  return 1
-}
-
-# written_inline <path>: the command writes the file with > from text written
-# in the command, so marker_in_cmd reads what gh will post.
-# shellcheck disable=SC2016 # awk conditions, not shell
-written_inline() {
-  local base=${1##*/} t c fl w
-  while IFS=$TAB read -r t c fl w; do
-    [ -n "$t" ] || continue
-    names_file "$fl" "$(unesc "$w")" "$base" && cmd_inline "$c" && return 0
-  done <<NAMES_EOF
-$(scan_lines '$1 == "R"')
 NAMES_EOF
   return 1
 }
@@ -870,15 +859,7 @@ check_source() {
       return 1 ;;
   esac
   file_rewritten "$path" && return 3
-  [ "$kind" = I ] && written_inline "$path" && json_escapes && return 4
-  if ! path_usable "$fl" "$path"; then
-    # A file the command writes from its own text, and that isn't there yet:
-    # what gh posts is in the command, which marker_in_cmd read.
-    case "$path" in /*|"~"*) ;; *) [ "$MOVES" = 1 ] && return 2 ;; esac
-    case "$fl:$path" in 1?:*|?1:"~"*|*:*[[:space:]]*) return 2 ;; esac
-    if written_inline "$path" && [ ! -e "$(abs_path "$path")" ]; then return 1; fi
-    return 2
-  fi
+  path_usable "$fl" "$path" || return 2
   path=$(abs_path "$path")
   if [ "$kind" = I ]; then
     if [ "$any" = 1 ]; then
