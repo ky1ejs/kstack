@@ -26,7 +26,7 @@ Three rules hold in every repo, whether or not the repo adopts them, and each is
 
 Their reasons cost more to rediscover than the rules cost to follow, so they don't bend case by case:
 
-- **An agent doesn't depart from a required rule on its own judgment,** even where its reason seems not to hold. It asks the person who owns the repo. Only that person decides to depart, and the choice goes in a decision record in the repo that names the rule and the reason. The record is the only way a repo departs.
+- **An agent doesn't depart from a required rule on its own judgment,** even where its reason seems not to hold. It asks the person who owns the repo. Only that person decides to depart, and the choice goes in the repo's decision records, or its agent guidance, naming the rule and the reason. That written departure is the only way a repo departs, so "the repo's own guidance wins" (below) applies to a required rule only where the guidance names it.
 - **A repo that doesn't meet one yet isn't blocked by it.** Bring the part your task touches up to the rule when that fits in your change, such as the dead code check for the package you are adding. Otherwise name the gap in the pull request as a follow-up.
 - **New work meets them from its first pull request.** A new app, service, package or API arrives with its dead code check, its schema and generated code, and its place in CI's map of targets.
 
@@ -40,7 +40,7 @@ Their reasons cost more to rediscover than the rules cost to follow, so they don
 
 ## Reviewing against them
 
-A reviewer reads the areas a pull request touches and checks the change against them. A rule the change breaks with no stated reason is a finding: blocking when it breaks a Security rule, a required rule or a rule the repo adopts, non-blocking otherwise. A required rule's only stated reason is a decision record in the repo that departs from it. Where the repo broke a required rule before the change and the change doesn't touch that part, it is a follow-up, not a finding on the change. A repo adopts a rule when its agent guidance or a decision record names that rule as required; the one-line pointer to these rules adopts none. A stated reason that holds is not a finding.
+A reviewer reads the areas a pull request touches and checks the change against them. A rule the change breaks with no stated reason is a finding: blocking when it breaks a Security rule, a required rule or a rule the repo adopts, non-blocking otherwise. A required rule's only stated reason is a departure the repo has written down, in a decision record or its agent guidance, naming that rule. Where the repo broke a required rule before the change and the change doesn't touch that part, it is a follow-up, not a finding on the change. A repo adopts a rule when its agent guidance or a decision record names that rule as required; the one-line pointer to these rules adopts none. A stated reason that holds is not a finding.
 
 ## Where these rules live
 

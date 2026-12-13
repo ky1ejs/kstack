@@ -47,7 +47,9 @@ jobs:
           server=false; ios=false; web=false
           all() { server=true; ios=true; web=true; }
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            files=$(git diff --name-only HEAD^1 HEAD) || { echo "can't diff against the base branch"; exit 1; }
+            # --no-renames lists a moved file's old path as well as its new one,
+            # so moving a file out of a target still runs that target.
+            files=$(git diff --name-only --no-renames HEAD^1 HEAD) || { echo "can't diff against the base branch"; exit 1; }
           else
             # A push to the default branch tests everything, so a dependency
             # the map below misses shows up on the next merge.

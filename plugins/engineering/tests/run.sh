@@ -339,6 +339,19 @@ commit_all "$R"
 expect "no workflow runs the check" 1 "$D" "$R"
 
 new_repo "$R"
+mkdir -p "$R/.github/workflows"
+printf '{ "scripts": { "dead-code": "knip" } }\n' >"$R/package.json"
+printf 'jobs:\n  a:\n    steps:\n      - run: bash scripts/engineering/check-dead-code.sh\n' >"$R/.github/workflows/engineering-checks.yml"
+commit_all "$R"
+expect "only the setup check runs, no checker" 1 "$D" "$R"
+
+dc_repo
+mkdir -p "$R/café/app"
+printf '{ "name": "app", "scripts": { "build": "x" } }\n' >"$R/café/app/package.json"
+commit_all "$R"
+expect "package in a non-ASCII folder is still checked" 1 "$D" "$R"
+
+new_repo "$R"
 printf '[package]\nname = "svc"\n' >"$R/Cargo.toml"
 commit_all "$R"
 expect "unknown stack is a note" 0 "$D" "$R"
