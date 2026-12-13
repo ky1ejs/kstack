@@ -1,0 +1,17 @@
+// Knip: unused files, exports and dependencies in a TypeScript or JavaScript
+// package. Copy to knip.jsonc beside the package's package.json. See any-tech.md
+// in the engineering rules (Dead code).
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  // Only files that nothing imports but that still run: servers, workers,
+  // scripts, tests. Knip's plugins already find the entry points of the
+  // frameworks and tools in package.json (Next.js, Vite, ESLint, GraphQL
+  // Codegen and so on), so don't list those.
+  "entry": ["src/index.ts", "scripts/*.ts", "src/**/*.test.ts"],
+  "project": ["src/**/*.{ts,tsx}", "scripts/**/*.ts"],
+  // Generated code: nobody deletes from it by hand.
+  "ignore": ["**/__generated__/**"],
+  // A dependency used only where knip can't see it, each with the reason
+  // beside it, for example a package loaded by name from a config file.
+  "ignoreDependencies": []
+}

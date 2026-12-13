@@ -18,8 +18,13 @@ set -euo pipefail
 #                host, owner, repo, changedFiles, additions, deletions },
 #     "files": [ { path, status, additions, deletions } ],
 #     "diff":  "<raw unified diff>",
-#     "annotatedDiff": "<diff with an 'old new' line-number gutter>"
+#     "annotatedDiff": "<diff with an 'old new' line-number gutter>",
+#     "rounds": { full, delta }
 #   }
+#
+# "rounds" counts the cold reviews already on the PR (lib/cold-reviews.jq): "full"
+# is the number of full reviews, so a new full review is round full + 1, and
+# "delta" the number of delta checks. REVIEW.md's "From round 3" turns on it.
 #
 # The annotatedDiff exists so the reviewer can anchor comments to exact line
 # numbers. Only lines shown in the diff are commentable on GitHub — build-review.sh
@@ -29,6 +34,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AWK_LIB="$SCRIPT_DIR/lib/diff-lines.awk"
+JQ_LIB="$SCRIPT_DIR/lib"
 
 die() { echo "Error: $1" >&2; exit 1; }
 
@@ -49,6 +55,7 @@ command -v gh >/dev/null 2>&1 || die "gh CLI is not installed"
 command -v jq >/dev/null 2>&1 || die "jq is not installed"
 command -v awk >/dev/null 2>&1 || die "awk is not installed"
 [[ -f "$AWK_LIB" ]] || die "missing helper: $AWK_LIB"
+[[ -f "$JQ_LIB/cold-reviews.jq" ]] || die "missing helper: $JQ_LIB/cold-reviews.jq"
 
 api() { gh api --hostname "$HOST" "$@"; }
 
@@ -92,9 +99,23 @@ LC_ALL=C awk -v MODE=annotate -f "$AWK_LIB" "$TMP/diff" >"$TMP/annotated"
 printf '%s' "$pr_meta" >"$TMP/pr.json"
 printf '%s' "$files_json" >"$TMP/files.json"
 
+# --- Earlier cold reviews, counted into rounds ---
+# Pages by number rather than --paginate, which some proxies cut short.
+echo '[]' >"$TMP/reviews.json"
+page=1
+while :; do
+  api "repos/$OWNER/$REPO/pulls/$NUM/reviews?per_page=100&page=$page" >"$TMP/page" \
+    || die "could not read the reviews on PR #$NUM"
+  jq -s '.[0] + .[1]' "$TMP/reviews.json" "$TMP/page" >"$TMP/merged" && mv "$TMP/merged" "$TMP/reviews.json"
+  [[ $(jq 'length' "$TMP/page") -lt 100 ]] && break
+  page=$((page + 1))
+done
+jq -L "$JQ_LIB" 'include "cold-reviews"; rounds' "$TMP/reviews.json" >"$TMP/rounds.json"
+
 jq -n \
   --slurpfile pr "$TMP/pr.json" \
   --slurpfile files "$TMP/files.json" \
   --rawfile diff "$TMP/diff" \
   --rawfile annotatedDiff "$TMP/annotated" \
-  '{ pr: $pr[0], files: $files[0], diff: $diff, annotatedDiff: $annotatedDiff }'
+  --slurpfile rounds "$TMP/rounds.json" \
+  '{ pr: $pr[0], files: $files[0], diff: $diff, annotatedDiff: $annotatedDiff, rounds: $rounds[0] }'

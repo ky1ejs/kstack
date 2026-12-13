@@ -8,9 +8,10 @@ set -euo pipefail
 # Usage: bash review-threads.sh <PR_URL> [REVIEW_ID]
 #
 # Without REVIEW_ID it lists the threads of every review whose body has a
-# loop-review line, which is every cold review on the PR, from every round. A
-# re-review judges earlier findings on their own threads rather than opening
-# new ones, so those threads have to be listed too. "review" is then the
+# loop-review line (lib/cold-reviews.jq), which is every cold review on the
+# PR, from every round. A re-review judges earlier findings on their own
+# threads rather than opening new ones, so those threads have to be listed
+# too. "review" is then the
 # newest of those reviews. With REVIEW_ID it lists that one review's threads.
 #
 # Works against github.com and GitHub Enterprise Server: the host comes from
@@ -23,15 +24,26 @@ set -euo pipefail
 #     "pr":     { host, owner, repo, number },
 #     "review": { id, url, commit, body },
 #     "resolvedKnown": true | false,
-#     "threads": [ { commentId, reviewId, path, line, side, label, body, url,
+#     "rounds": { full, delta },
+#     "threads": [ { commentId, reviewId, path, line, side, label,
+#                    originalLabel, body, url,
 #                    resolved, replies: [ { id, author, body } ] } ]
 #   }
 # "label" is "blocking", "non-blocking" or null, read from the comment's
-# opening "**blocking**" or "**non-blocking**". "commentId" is the comment
-# to reply to and the one resolve-thread.sh takes. "reviewId" is the review
-# that opened the thread. Replies are oldest first.
+# opening "**blocking**" or "**non-blocking**", unless a reply from the
+# account that posted the finding opens with "**now non-blocking**" or
+# "**now blocking**": the newest such reply's label then wins (REVIEW.md: From
+# round 3). Anyone else's reply never changes it. "originalLabel" is the
+# comment's own.
+# "commentId" is the comment to reply to and the one resolve-thread.sh takes.
+# "reviewId" is the review that opened the thread. Replies are oldest first. "rounds" counts every cold
+# review on the PR, whatever REVIEW_ID says (lib/cold-reviews.jq): "full" is the
+# round the newest full review was, which ACTION.md's "From round 3" turns on.
 #
 # Requires: gh (authenticated), jq
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+JQ_LIB="$SCRIPT_DIR/lib"
 
 die() { echo "Error: $1" >&2; exit 1; }
 
@@ -51,6 +63,7 @@ NUM="${BASH_REMATCH[4]}"
 
 command -v gh >/dev/null 2>&1 || die "gh CLI is not installed"
 command -v jq >/dev/null 2>&1 || die "jq is not installed"
+[[ -f "$JQ_LIB/cold-reviews.jq" ]] || die "missing helper: $JQ_LIB/cold-reviews.jq"
 
 api() { gh api --hostname "$HOST" "$@"; }
 
@@ -74,12 +87,13 @@ pages() {
 
 # --- The review(s) ---
 pages "repos/$OWNER/$REPO/pulls/$NUM/reviews" "$TMP/reviews.json"
+jq -L "$JQ_LIB" 'include "cold-reviews"; rounds' "$TMP/reviews.json" >"$TMP/rounds.json"
 if [[ -n "$REVIEW_ID" ]]; then
   jq --argjson id "$REVIEW_ID" '[.[] | select(.id == $id)] | .[0] // empty' "$TMP/reviews.json" >"$TMP/review.json"
   [[ -s "$TMP/review.json" ]] || die "no review $REVIEW_ID on PR #$NUM"
   echo "[$REVIEW_ID]" >"$TMP/review-ids.json"
 else
-  jq '[.[] | select((.body // "") | test("<!-- loop-review: "))] | sort_by(.submitted_at // "")' \
+  jq -L "$JQ_LIB" 'include "cold-reviews"; [.[] | select(is_cold_review)] | sort_by(.submitted_at // "")' \
     "$TMP/reviews.json" >"$TMP/loop-reviews.json"
   jq '.[-1] // empty' "$TMP/loop-reviews.json" >"$TMP/review.json"
   [[ -s "$TMP/review.json" ]] || die "no review with a loop-review line on PR #$NUM; pass the review's ID"
@@ -122,13 +136,15 @@ while :; do
   after=$(jq -r '.data.repository.pullRequest.reviewThreads.pageInfo.endCursor' "$TMP/threads.json")
 done
 
-jq -n \
+jq -n -L "$JQ_LIB" \
   --arg host "$HOST" --arg owner "$OWNER" --arg repo "$REPO" --argjson number "$NUM" \
   --argjson known "$resolved_known" \
   --slurpfile review "$TMP/review.json" \
   --slurpfile ids "$TMP/review-ids.json" \
   --slurpfile all "$TMP/all-comments.json" \
-  --slurpfile resolved "$TMP/resolved.json" '
+  --slurpfile resolved "$TMP/resolved.json" \
+  --slurpfile rounds "$TMP/rounds.json" '
+  include "cold-reviews";
   def finding_label: if test("^\\s*\\*\\*blocking\\*\\*") then "blocking"
              elif test("^\\s*\\*\\*non-blocking\\*\\*") then "non-blocking"
              else null end;
@@ -136,6 +152,7 @@ jq -n \
     pr: {host: $host, owner: $owner, repo: $repo, number: $number},
     review: ($review[0] | {id, url: .html_url, commit: .commit_id, body: (.body // "")}),
     resolvedKnown: $known,
+    rounds: $rounds[0],
     threads: [
       $all[0][] | select(.in_reply_to_id == null)
       | select(.pull_request_review_id as $r | $ids[0] | any(.[]; . == $r))
@@ -143,7 +160,11 @@ jq -n \
         commentId: .id,
         reviewId: .pull_request_review_id,
         path, line: (.line // .original_line), side: (.side // "RIGHT"),
-        label: ((.body // "") | finding_label),
+        originalLabel: ((.body // "") | finding_label),
+        label: (([$all[0][] | select(.in_reply_to_id == $c.id)
+                  | select(.user.login == $c.user.login)] | sort_by(.id)
+                 | map((.body // "") | relabel) | map(select(. != null)) | last)
+                // ((.body // "") | finding_label)),
         body: (.body // ""),
         url: .html_url,
         resolved: (if $known then ($resolved[0][(.id | tostring)] // false) else null end),
