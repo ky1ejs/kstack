@@ -66,7 +66,7 @@ setting() { printf -- '- %s: %s\n' "$1" "$2" >> "$T/case/run/GOAL.md"; }
 route() { printf 'github.com %s\t%s\n' "$1" "$2" >> "$T/case/api/INDEX"; }
 # gate: runs the merge gate on the case; prints its exit code, keeps stderr.
 gate() {
-  GH_REPLAY_DIR="$T/case" AGENT_LOOP_RUN_DIR="$T/case/run" \
+  GH_REPLAY_DIR="$T/case" AGENT_LOOP_RUN_DIR="$T/case/run" AGENT_LOOP_MERGEABLE_WAIT=0 \
     "$HARNESS/merge-gate.sh" "$PR" "$T/case" >"$T/out" 2>"$T/err"
   echo $?
 }
@@ -286,9 +286,29 @@ expect "PR: unless GOAL.md says require-ci: no" "$(verdict)" merge
 
 # --- The rest of the gate, on the recording ----------------------------------------
 
-fresh
-edit "compare~main...$HEAD_SHA.json" '.behind_by = 2'
-expect "a branch behind main" "$(says "$(verdict)" "2 commits behind main")" "refused: 2 commits behind main"
+# Issue 73 and docs/decisions/0007. GitHub's pull request "mergeable" field
+# says whether a PR merges into its base without conflicts: MERGEABLE,
+# CONFLICTING, or UNKNOWN while GitHub is still working it out. By default a
+# branch behind main merges when GitHub says MERGEABLE; the rest of the gate
+# still applies. "- require-up-to-date: yes" refuses any branch behind main.
+behind_case() { fresh; edit "compare~main...$HEAD_SHA.json" '.behind_by = 2'; edit pr-view.json --arg m "$1" '.mergeable = $m'; }
+behind_case MERGEABLE
+expect "behind main, clean, setting unset" "$(verdict)" merge
+behind_case MERGEABLE; setting require-up-to-date "yes [given]"
+expect "behind main, clean, require-up-to-date: yes" "$(says "$(verdict)" "2 commits behind main")" "refused: 2 commits behind main"
+behind_case CONFLICTING
+expect "behind main, conflicting" "$(says "$(verdict)" "conflicts with it")" "refused: conflicts with it"
+behind_case UNKNOWN
+expect "behind main, mergeability unknown" "$(says "$(verdict)" "hasn't said yet")" "refused: hasn't said yet"
+# Issue 81: when main's own rules still require an up-to-date branch, GitHub
+# says BEHIND in mergeStateStatus and refuses the merge, so the gate refuses
+# it too and names the rule.
+behind_case MERGEABLE; edit pr-view.json '.mergeStateStatus = "BEHIND"'
+expect "behind main, main's rules require an up-to-date branch" "$(says "$(verdict)" "rules still require an up-to-date branch")" "refused: rules still require an up-to-date branch"
+behind_case MERGEABLE; edit pr-view.json '.mergeStateStatus = "UNKNOWN"'
+expect "behind main, merge state not worked out yet" "$(says "$(verdict)" "hasn't said yet whether main's rules let it merge")" "refused: hasn't said yet whether main's rules let it merge"
+behind_case MERGEABLE; add_pr_check COMPLETED FAILURE
+expect "behind main, clean, a failed check" "$(says "$(verdict)" "is FAILURE on the PR")" "refused: is FAILURE on the PR"
 
 fresh
 edit pr-view.json '.isDraft = true'

@@ -46,6 +46,42 @@ if ! al_has_jq; then
   al_deny "jq is not installed, so the hard stops can't read this step. Install jq."
 fi
 
+# With an empty cwd and a run named by AGENT_LOOP_RUN_DIR, al_cwd keeps the
+# hook's own folder, which may be outside the repo the agent works in. Unless
+# that folder's repo holds the run, check the step again from each workspace
+# root or project folder in another git repo (al_cwd_others), and refuse if any
+# of those checks refuses. The second check
+# names its folder as the cwd and runs with AL_RECHECK set, so it doesn't come
+# back here. Input that isn't a JSON object names no folder, so it gets no
+# second check, as before.
+OTHERS=$(al_cwd_others)
+if [ -n "$OTHERS" ]; then
+  ERR_FILE=$(mktemp) || al_deny "The hard stops couldn't make a temporary file to check the workspace folders."
+  while IFS= read -r other; do
+    [ -n "$other" ] || continue
+    recheck=$(printf '%s' "$AL_INPUT" | jq -c --arg d "$other" 'select(type == "object") | .cwd = $d' 2>/dev/null)
+    [ -n "$recheck" ] || continue
+    out=$(printf '%s' "$recheck" | AL_RECHECK=1 "$HARNESS_DIR/hard-stops.sh" "$@" 2>"$ERR_FILE")
+    code=$?
+    case "$code" in
+      0) ;;
+      2)
+        [ -z "$out" ] || printf '%s\n' "$out"
+        cat "$ERR_FILE" >&2
+        rm -f "$ERR_FILE"
+        exit 2
+        ;;
+      *)
+        rm -f "$ERR_FILE"
+        al_deny "The hard stops couldn't check this step from the workspace folder $other (exit $code)."
+        ;;
+    esac
+  done <<EOF
+$OTHERS
+EOF
+  rm -f "$ERR_FILE"
+fi
+
 TOOL=$(al_json '.tool_name')
 EVENT=$(al_json '.hook_event_name')
 AGENT_TYPE=$(al_json '.agent_type')

@@ -67,7 +67,7 @@ if [ -z "$raw" ]; then
   gh api "repos/$repo/compare/$base...$head" > "$raw/compare.json"
   gh api --paginate "repos/$repo/pulls/$pr/files?per_page=100" | jq -s 'add' > "$raw/files.json"
   gh api --paginate "repos/$repo/pulls/$pr/reviews?per_page=100" | jq -s 'add' > "$raw/reviews.json"
-  if gh pr view "$pr" --repo "$repo" --json number,url,isDraft,state,baseRefName,headRefOid,statusCheckRollup,labels > "$raw/pr-view.json" 2>/dev/null; then :; else rm -f "$raw/pr-view.json"; fi
+  if gh pr view "$pr" --repo "$repo" --json number,url,isDraft,state,baseRefName,headRefOid,statusCheckRollup,labels,mergeable,mergeStateStatus > "$raw/pr-view.json" 2>/dev/null; then :; else rm -f "$raw/pr-view.json"; fi
   # The gate's own query, so the recording answers exactly what it asks.
   if gh api graphql -F owner="${repo%%/*}" -F name="${repo#*/}" -F number="$pr" -f query="$query" > "$raw/graphql.json" 2>/dev/null; then :; else rm -f "$raw/graphql.json"; fi
   date -u +%Y-%m-%dT%H:%M:%SZ > "$raw/RECORDED_AT"
@@ -119,6 +119,8 @@ else
     {number, url: .html_url, isDraft: .draft,
      state: (if .merged then "MERGED" else (.state | up) end),
      baseRefName: .base.ref, headRefOid: .head.sha,
+     mergeable: (if .mergeable == true then "MERGEABLE" elif .mergeable == false then "CONFLICTING" else "UNKNOWN" end),
+     mergeStateStatus: (if .mergeable_state == null then "UNKNOWN" else (.mergeable_state | ascii_upcase) end),
      labels: [.labels[] | {id: .node_id, name, description, color}],
      statusCheckRollup: (
        [$runs[0].check_runs[] | {__typename: "CheckRun", name, status: (.status | up), conclusion: (.conclusion | up),

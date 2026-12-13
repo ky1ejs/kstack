@@ -4,7 +4,8 @@
 # (LOOP.md: Hard stops). GitHub only.
 #
 # Usage: branch-rules.sh [--repo owner/repo] [--branch name] [--check name]...
-#        branch-rules.sh --print-ruleset [--check name]...
+#                        [--require-up-to-date yes|no]
+#        branch-rules.sh --print-ruleset [--check name]... [--require-up-to-date yes|no]
 #
 # Each --check names a status check that must pass before a merge, as the
 # repo host shows it (a CI job's name, or loop-review from the CI template).
@@ -14,33 +15,56 @@
 # is missing, 1 when something is, 3 when the rules can't be read.
 # --print-ruleset prints templates/rulesets/github-main.json with the checks
 # filled in, for the human to apply in the repo's settings.
+#
+# By default the loop merges branches that are behind main when they merge
+# without conflicts (docs/decisions/0007), so a required-checks rule that also
+# demands an up-to-date branch is a gap: the host would refuse the merges the
+# gate lets through. --print-ruleset prints
+# strict_required_status_checks_policy: false.
+# --require-up-to-date yes, or "- require-up-to-date: yes" in an active run's
+# GOAL.md when the flag isn't given, turns the up-to-date rule on: the rule
+# must then demand an up-to-date branch, and --print-ruleset prints true.
+# The flag wins over GOAL.md, so intake can check before GOAL.md is written.
+# Anything but "yes" means no.
 
 set -u
 HARNESS_DIR=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=lib.sh
+. "$HARNESS_DIR/lib.sh"
 TEMPLATE="$HARNESS_DIR/../templates/rulesets/github-main.json"
 
 REPO=""
 BRANCH=""
 CHECKS=""
 PRINT=0
+UP_TO_DATE=""
 need_value() {
   if [ $# -lt 2 ] || [ -z "$2" ]; then echo "branch-rules: $1 needs a value" >&2; exit 3; fi
 }
 while [ $# -gt 0 ]; do
   case "$1" in
-    --repo|--branch|--check) need_value "$@" ;;
+    --repo|--branch|--check|--require-up-to-date) need_value "$@" ;;
   esac
   case "$1" in
     --repo) REPO=${2:-}; shift 2 ;;
     --branch) BRANCH=${2:-}; shift 2 ;;
     --check) CHECKS="$CHECKS${CHECKS:+
 }${2:-}"; shift 2 ;;
+    --require-up-to-date) UP_TO_DATE=${2:-}; shift 2 ;;
     --print-ruleset) PRINT=1; shift ;;
     *) echo "branch-rules: unknown argument $1" >&2; exit 3 ;;
   esac
 done
 
 command -v jq >/dev/null 2>&1 || { echo "branch-rules: needs jq" >&2; exit 3; }
+
+if [ -z "$UP_TO_DATE" ] && al_find_run_dir "$PWD"; then
+  UP_TO_DATE=$(al_setting require-up-to-date no)
+fi
+UP_TO_DATE=$(printf '%s' "${UP_TO_DATE:-no}" | tr '[:upper:]' '[:lower:]')
+[ "$UP_TO_DATE" = yes ] || UP_TO_DATE=no
+STRICT=true
+[ "$UP_TO_DATE" = yes ] || STRICT=false
 
 checks_json() {
   printf '%s\n' "$CHECKS" | jq -R 'select(length > 0) | {context: .}' | jq -s .
@@ -51,8 +75,8 @@ if [ "$PRINT" = 1 ]; then
     echo "branch-rules: --print-ruleset needs at least one --check <CI job name>, or main would require no checks" >&2
     exit 3
   fi
-  jq --argjson c "$(checks_json)" \
-    '(.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks) = $c' "$TEMPLATE"
+  jq --argjson c "$(checks_json)" --argjson strict "$STRICT" \
+    '(.rules[] | select(.type == "required_status_checks") | .parameters) |= (.required_status_checks = $c | .strict_required_status_checks_policy = $strict)' "$TEMPLATE"
   exit 0
 fi
 
@@ -113,7 +137,14 @@ if [ -z "$REQUIRED" ]; then
   report missing "status checks must pass before a merge"
 elif printf '%s' "$RULES" | jq -e 'any(.[]; .type == "required_status_checks" and .parameters.strict_required_status_checks_policy == true)' >/dev/null \
   || prot '.required_status_checks.strict == true'; then
-  report ok "status checks must pass on a branch up to date with $BRANCH"
+  if [ "$UP_TO_DATE" = no ]; then
+    # The gate would pass a branch behind main that the host then refuses.
+    report missing "$BRANCH's rules require an up-to-date branch, but the loop merges branches behind $BRANCH, so the host refuses merges the gate allows: turn that rule off, or set require-up-to-date: yes"
+  else
+    report ok "status checks must pass on a branch up to date with $BRANCH"
+  fi
+elif [ "$UP_TO_DATE" = no ]; then
+  report ok "status checks must pass (the branch needn't be up to date with $BRANCH)"
 else
   report missing "status checks must pass on a branch up to date with $BRANCH"
 fi

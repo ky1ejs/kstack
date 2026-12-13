@@ -61,7 +61,7 @@ To end a run's enforcement, remove the marker yourself:
 rm "$(git rev-parse --path-format=absolute --git-common-dir)/loop/active"
 ```
 
-Setting `AGENT_LOOP_RUN_DIR` to a run folder also turns the hooks on, for a session that starts with it.
+Setting `AGENT_LOOP_RUN_DIR` to a run folder also turns the hooks on, for a session that starts with it. When such a session's hook starts outside the repo with no working folder, as Cursor can, the hooks also check each step from every workspace root or project folder that is inside a git repo, and refuse if any of those checks does. A hook that starts inside the repo that holds the run checks only that repo. A hook that starts in another repo can't tell which repo the step runs in, so it checks both.
 
 Codex runs a plugin's hooks only after you trust them, and Cursor may not load them at all (see "Not yet verified"). So intake checks: right after writing the marker, the parent runs `git push --dry-run origin HEAD:<main>`. The hook must refuse it. If the command runs, the hooks aren't active, and the parent tells you and follows the hard stops itself until you fix it.
 
@@ -107,7 +107,7 @@ Where your tracker can send a webhook when a decision closes, a small listener t
 Hooks only bind the agents that load them. The repo host binds everyone, so it is the loop's real guard. Set these on the main branch's ruleset:
 
 - block force-pushes and deletion
-- require a pull request, with conversations resolved and the branch up to date
+- require a pull request, with conversations resolved, but don't require the branch to be up to date: the loop merges on green and watches main, and fixes a broken main with a new task rather than rebasing every ready PR. Set `require-up-to-date: yes` in `GOAL.md` only if you want that rule; at scale, use a merge queue instead
 - require status checks to pass, including `loop-review` from `templates/ci/loop-review.yml`
 - no bypass actors, so the agent is bound even when it runs with your token
 - for a repo where merging deploys, a protected environment with required reviewers
@@ -128,6 +128,10 @@ On GitHub, intake checks these with `harness/branch-rules.sh --repo <owner/repo>
 plugins/agent-loop/harness/branch-rules.sh --print-ruleset --check <job> --check loop-review > ruleset.json
 gh api -X POST repos/<owner>/<repo>/rulesets --input ruleset.json
 ```
+
+Add `--require-up-to-date yes` to the `branch-rules.sh` commands if `GOAL.md` turns the up-to-date rule on.
+
+When you upgrade to 0.15.16 or later, run `branch-rules.sh --check ...` again. If main's rules still require an up-to-date branch, either turn that rule off or set `require-up-to-date: yes`. Until you do, from 0.15.18 the merge gate refuses a branch behind main that the host reports as behind, because the host would refuse the merge too.
 
 When you upgrade from 0.1.0, copy `templates/ci/loop-review.yml` into the repo again. Its job is now named `loop-review-verdict`, and the merge gate leaves that job out of its CI count; the old `verdict` job counts as CI, so on its own it would meet `require-ci: yes`.
 
@@ -177,7 +181,7 @@ Each rule below must hold even if the model gets it wrong, so it belongs in a ho
 
 ### 1. Hard stops on risky commands
 
-**Rule.** The repo host's rules on main are the guard: a required pull request with threads resolved, required checks on an up-to-date branch, no force-pushes or deletion, no bypass. On top, deny and tell the agent to ask the human before: pushing to main or a branch without the loop's prefix, or force-pushing without `--force-with-lease`; merging any way but `gh pr merge <number>`; writing to main through `gh api`, or writing a file through it without naming the branch; changing the repo's settings, rules, protection, secrets, keys or collaborators; reading or writing credential files (`.env*`, keys, `~/.ssh`, cloud and registry credentials); writing a gate workflow (`loop-review.yml` and each `- gate-workflow:` in `GOAL.md`) or another CI system's config (`.gitlab-ci.yml`, `.circleci/`, `.buildkite/`); writing a workflow that runs on `pull_request_target` or `workflow_run`, grants a write permission or sets none, names the `loop-review` check, touches commit statuses or check runs, reads a secret other than `GITHUB_TOKEN`, or reviews, approves or merges a PR; writing hook and harness settings, `GOAL.md` or the run marker; anything under **Ask first** in `GOAL.md` that a command pattern can express, such as deploys and real-database migrations; changing `.loop/settings.md` outside intake (the hook can't tell intake from later, so this one is LOOP.md's rule only). MCP tools are covered only for merges (through the gate), auto-merge, and the cold reviewer's limits; an MCP server's file and branch tools rest on the host's rules.
+**Rule.** The repo host's rules on main are the guard: a required pull request with threads resolved, required checks (on an up-to-date branch only where `GOAL.md` says `require-up-to-date: yes`), no force-pushes or deletion, no bypass. On top, deny and tell the agent to ask the human before: pushing to main or a branch without the loop's prefix, or force-pushing without `--force-with-lease`; merging any way but `gh pr merge <number>`; writing to main through `gh api`, or writing a file through it without naming the branch; changing the repo's settings, rules, protection, secrets, keys or collaborators; reading or writing credential files (`.env*`, keys, `~/.ssh`, cloud and registry credentials); writing a gate workflow (`loop-review.yml` and each `- gate-workflow:` in `GOAL.md`) or another CI system's config (`.gitlab-ci.yml`, `.circleci/`, `.buildkite/`); writing a workflow that runs on `pull_request_target` or `workflow_run`, grants a write permission or sets none, names the `loop-review` check, touches commit statuses or check runs, reads a secret other than `GITHUB_TOKEN`, or reviews, approves or merges a PR; writing hook and harness settings, `GOAL.md` or the run marker; anything under **Ask first** in `GOAL.md` that a command pattern can express, such as deploys and real-database migrations; changing `.loop/settings.md` outside intake (the hook can't tell intake from later, so this one is LOOP.md's rule only). MCP tools are covered only for merges (through the gate), auto-merge, and the cold reviewer's limits; an MCP server's file and branch tools rest on the host's rules.
 
 Any other workflow is the loop's to write. Weakening an existing check needs the human, and that rule rests on LOOP.md and the cold review.
 
@@ -190,12 +194,12 @@ Any other workflow is the loop's to write. Weakening an existing check needs the
 
 ### 2. Merge gate
 
-**Rule.** Merge only when, checked just before the merge: the branch is rebased on current main and CI passed on that commit; main itself is green, unless this is the `main-fix` PR and every check failing on main passed on it; the latest review's `loop-review` line exists and shows 0 blocking; every review comment has a reply with a fix commit or a follow-up task ID, and every thread is resolved; each follow-up task named exists in the tracker, linked to this task; the PR's head branch is the one the parent recorded on the task; the acceptance checks pass. The author's status in the tracker counts for none of these. Merge one PR at a time.
+**Rule.** Merge only when, checked just before the merge: CI passed on the head commit and the host says the PR merges without conflicts, so a branch behind main passes unless main's own rules still require an up-to-date branch (with `require-up-to-date: yes` in `GOAL.md`, it must also be rebased on current main); main itself is green, unless this is the `main-fix` PR and every check failing on main passed on it; the latest review's `loop-review` line exists and shows 0 blocking; every review comment has a reply with a fix commit or a follow-up task ID, and every thread is resolved; each follow-up task named exists in the tracker, linked to this task; the PR's head branch is the one the parent recorded on the task; the acceptance checks pass. The author's status in the tracker counts for none of these. Merge one PR at a time.
 
 **Script.** `harness/merge-gate.sh <pr>`, called by a pre-tool hook matching the merge command (`gh pr merge`) and the repo host's MCP merge tool.
 
 - **Claude Code, Codex, Cursor:** pre-tool hook on shell and MCP calls that runs the script and denies on any failure.
-- **Repo host (strongest):** a ruleset on main requiring status checks to pass (including `loop-review` from rule 3), branches to be up to date, and conversations to be resolved. That covers everything except "each follow-up exists in the tracker", "the head branch is the recorded one" and "acceptance checks pass", which stay with the agent or a CI job. With these set, no agent can merge around the gate, hooks or not.
+- **Repo host (strongest):** a ruleset on main requiring status checks to pass (including `loop-review` from rule 3), branches to be up to date only where `require-up-to-date: yes`, and conversations to be resolved. That covers everything except "each follow-up exists in the tracker", "the head branch is the recorded one" and "acceptance checks pass", which stay with the agent or a CI job. With these set, no agent can merge around the gate, hooks or not.
 
 ### 3. Parsed review verdict
 

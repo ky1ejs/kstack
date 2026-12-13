@@ -958,6 +958,13 @@ cat > "$FAKE/bin/gh" <<'GH'
 [ -z "${FAKE_GH_LOG:-}" ] || printf '%s\n' "$*" >> "$FAKE_GH_LOG"
 # changes-<sha> files hold a commit's changes against the base (head: changes-abc).
 case "$*" in
+  # A re-read of mergeability answers from mergeable-again when it exists.
+  # Its contents are "MERGEABLE" or "MERGEABLE BEHIND": the answer and an
+  # optional merge state status.
+  *"pr view"*"--json mergeable,mergeStateStatus") if [ -f "$FAKE_GH/mergeable-again" ]; then
+      read -r m s < "$FAKE_GH/mergeable-again"
+      printf '{"mergeable":"%s","mergeStateStatus":"%s"}\n' "$m" "${s:-CLEAN}"
+    else cat "$FAKE_GH/pr.json"; fi ;;
   *"pr view"*) cat "$FAKE_GH/pr.json" ;;
   *"/reviews"*) cat "$FAKE_GH/reviews.json" ;;
   *compare*behind_by*) cat "$FAKE_GH/behind" ;;
@@ -1006,6 +1013,7 @@ esac
 GH
 chmod +x "$FAKE/bin/gh"
 export FAKE_GH=$FAKE
+export AGENT_LOOP_MERGEABLE_WAIT=0
 
 good_state() {
   cat > "$FAKE/pr.json" <<'J'
@@ -1018,7 +1026,8 @@ J
  {"id":102,"submitted_at":"2026-12-01T12:00:00Z","commit_id":"abc","user":{"login":"bot"},"body":"Summary\n<!-- loop-review: {\"verdict\": \"ok to merge\", \"blocking\": 0, \"nonblocking\": 1} -->"},
  {"id":103,"submitted_at":"2026-12-01T13:00:00Z","commit_id":"abc","user":{"login":"author"},"body":"LGTM"}]
 J
-  rm -f "$FAKE"/changes-* "$FAKE/content"
+  rm -f "$FAKE"/changes-* "$FAKE/content" "$FAKE/mergeable-again"
+  sed -i.bak '/require-up-to-date/d' "$RUN/GOAL.md"
   echo 0 > "$FAKE/behind"
   echo '{"check_runs":[{"name":"build","status":"completed","conclusion":"success"}]}' > "$FAKE/main-runs.json"
   : > "$FAKE/main-status"
@@ -1040,7 +1049,54 @@ gate() {
 good_state; gate 0 "all green"
 good_state; out=$(PATH="$FAKE/bin:$PATH" "$HARNESS/review-verdict.sh" 7 "$REPO" 2>&1)
 if [ "$(printf '%s' "$out" | jq -r '.review_id' 2>/dev/null)" = 102 ]; then ok; else bad "review-verdict: prints the counted review's id" "$out"; fi
-good_state; echo 3 > "$FAKE/behind"; gate 1 "behind main"
+# Issue 73 and docs/decisions/0007: a branch behind main merges when the host
+# says it merges without conflicts; "- require-up-to-date: yes" turns the
+# rebase rule back on. CI and the review still have to pass.
+pr_set() { jq "$@" "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"; }
+behind_ok() { good_state; echo 3 > "$FAKE/behind"; pr_set --arg m "$1" '. + {mergeable: $m, mergeStateStatus: "CLEAN"}'; }
+up_to_date() { printf -- '- require-up-to-date: %s\n' "$1" >> "$RUN/GOAL.md"; }
+behind_ok MERGEABLE; gate 0 "behind main, clean, setting unset"
+behind_ok MERGEABLE; up_to_date "no [default]"; gate 0 "behind main, clean, require-up-to-date: no"
+behind_ok MERGEABLE; up_to_date "nope"; gate 0 "behind main, clean, a setting that isn't a plain yes"
+behind_ok MERGEABLE; up_to_date "yes [given]"
+out=$(PATH="$FAKE/bin:$PATH" "$HARNESS/merge-gate.sh" 7 "$REPO" 2>&1); code=$?
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'commits behind main. Rebase it'; then ok; else bad "merge gate: behind main, clean, require-up-to-date: yes (exit $code)" "$out"; fi
+behind_ok MERGEABLE; up_to_date "Yes [given]"; gate 1 "behind main, clean, require-up-to-date: Yes"
+behind_ok CONFLICTING
+out=$(PATH="$FAKE/bin:$PATH" "$HARNESS/merge-gate.sh" 7 "$REPO" 2>&1); code=$?
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'behind main and conflicts with it. Rebase it'; then ok; else bad "merge gate: behind main and conflicting, setting unset (exit $code)" "$out"; fi
+behind_ok CONFLICTING; up_to_date "yes [given]"; gate 1 "behind main and conflicting, require-up-to-date: yes"
+behind_ok UNKNOWN
+out=$(PATH="$FAKE/bin:$PATH" "$HARNESS/merge-gate.sh" 7 "$REPO" 2>&1); code=$?
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q "hasn't said yet whether it merges"; then ok; else bad "merge gate: behind main, mergeability unknown (exit $code)" "$out"; fi
+behind_ok UNKNOWN; echo MERGEABLE > "$FAKE/mergeable-again"; gate 0 "behind main, mergeable once the host has worked it out"
+behind_ok UNKNOWN; echo CONFLICTING > "$FAKE/mergeable-again"; gate 1 "behind main, conflicting once the host has worked it out"
+# Issue 81: main's own rules still require an up-to-date branch, so the host
+# reports BEHIND and would refuse the merge the gate allows.
+behind_state() { behind_ok MERGEABLE; pr_set --arg s "$1" '. + {mergeStateStatus: $s}'; }
+behind_state BEHIND
+out=$(PATH="$FAKE/bin:$PATH" "$HARNESS/merge-gate.sh" 7 "$REPO" 2>&1); code=$?
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'rules still require an up-to-date branch' \
+  && printf '%s' "$out" | grep -q 'require-up-to-date: yes'; then ok; else bad "merge gate: behind main whose rules require an up-to-date branch (exit $code)" "$out"; fi
+behind_state CLEAN; gate 0 "behind main, clean merge state"
+behind_state UNSTABLE; gate 0 "behind main, merge state unstable"
+behind_state BLOCKED; gate 0 "behind main, merge state blocked (the host's other rules aren't the gate's)"
+behind_ok UNKNOWN; echo "MERGEABLE BEHIND" > "$FAKE/mergeable-again"; gate 1 "behind main, re-read says the rules require up to date"
+behind_ok UNKNOWN; echo "MERGEABLE CLEAN" > "$FAKE/mergeable-again"; gate 0 "behind main, re-read says clean"
+# The merge state can lag the mergeable answer: read it again, and refuse
+# while it stays unknown rather than pass a PR the host may refuse.
+behind_state UNKNOWN
+out=$(PATH="$FAKE/bin:$PATH" "$HARNESS/merge-gate.sh" 7 "$REPO" 2>&1); code=$?
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q "hasn't said yet whether main's rules let it merge"; then ok; else bad "merge gate: behind main, mergeable, merge state unknown (exit $code)" "$out"; fi
+behind_state UNKNOWN; echo "MERGEABLE BEHIND" > "$FAKE/mergeable-again"; gate 1 "behind main, merge state unknown, re-read says behind"
+behind_state UNKNOWN; echo "MERGEABLE CLEAN" > "$FAKE/mergeable-again"; gate 0 "behind main, merge state unknown, re-read says clean"
+good_state; echo 3 > "$FAKE/behind"; gate 1 "behind main, no mergeable field"
+behind_ok MERGEABLE; pr_set '.statusCheckRollup[0].conclusion="FAILURE"'; gate 1 "behind main, clean, failed check"
+behind_ok MERGEABLE; pr_set '.statusCheckRollup[0].status="IN_PROGRESS"'; gate 1 "behind main, clean, running check"
+behind_ok MERGEABLE; pr_set '.headRefOid="def"'; echo '["changed"]' > "$FAKE/changes-def"; gate 1 "behind main, clean, review on older changes"
+behind_ok MERGEABLE; echo '{"check_runs":[{"name":"build","status":"completed","conclusion":"failure"}]}' > "$FAKE/main-runs.json"; gate 1 "behind main, clean, main red"
+good_state; echo null > "$FAKE/behind"; gate 1 "a compare that isn't a number"
+good_state
 good_state; jq '.isDraft=true' "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"; gate 1 "draft"
 good_state; jq '.statusCheckRollup[0].conclusion="FAILURE"' "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"; gate 1 "failed check"
 good_state; jq '.statusCheckRollup[0].status="IN_PROGRESS"' "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"; gate 1 "running check"
@@ -1444,12 +1500,47 @@ rm -f "$BR/bypass"
 out=$(br --check ci --check loop-review); code=$?
 if [ "$code" = 1 ] && printf '%s' "$out" | grep -q '^missing: required check: loop-review'; then ok; else bad "branch-rules: a check that isn't required is a gap (exit $code)" "$out"; fi
 
+# Issue 73 and docs/decisions/0007: the loop merges branches behind main by
+# default; --require-up-to-date yes (or GOAL.md) turns the rule on.
+strict_of() { jq -c '[.[] | select(.type == "required_status_checks") | .parameters.strict_required_status_checks_policy]' "$1"; }
+strict=$(strict_of "$BR/rules.json")
+if [ "$strict" = '[false]' ]; then ok; else bad "branch-rules: --print-ruleset leaves the up-to-date rule off by default" "$strict"; fi
+out=$(br --check ci); code=$?
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q "^ok: status checks must pass (the branch needn't be up to date"; then ok; else bad "branch-rules: no up-to-date rule is fine by default (exit $code)" "$out"; fi
+cp "$BR/rules.json" "$BR/loose.json"
+"$HARNESS/branch-rules.sh" --print-ruleset --check ci --require-up-to-date yes | jq '[.rules[] | {type: .type, parameters: .parameters, ruleset_id: 5}]' > "$BR/strict.json"
+strict=$(strict_of "$BR/strict.json")
+if [ "$strict" = '[true]' ]; then ok; else bad "branch-rules: --print-ruleset --require-up-to-date yes turns the up-to-date rule on" "$strict"; fi
+out=$(br --check ci --require-up-to-date yes); code=$?
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q "^missing: status checks must pass on a branch up to date"; then ok; else bad "branch-rules: no up-to-date rule is a gap with require-up-to-date: yes (exit $code)" "$out"; fi
+cp "$BR/strict.json" "$BR/rules.json"
+out=$(br --check ci); code=$?
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q "^missing: main's rules require an up-to-date branch, but the loop merges branches behind main"; then ok; else bad "branch-rules: a rule that demands an up-to-date branch is a gap by default (exit $code)" "$out"; fi
+out=$(br --check ci --require-up-to-date yes); code=$?
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q "^ok: status checks must pass on a branch up to date"; then ok; else bad "branch-rules: the up-to-date rule is fine with require-up-to-date: yes (exit $code)" "$out"; fi
+printf -- '- require-up-to-date: yes [given]\n' >> "$RUN/GOAL.md"
+out=$(AGENT_LOOP_RUN_DIR=$RUN br --check ci); code=$?
+if [ "$code" = 0 ]; then ok; else bad "branch-rules: reads require-up-to-date: yes from GOAL.md (exit $code)" "$out"; fi
+out=$(AGENT_LOOP_RUN_DIR=$RUN br --check ci --require-up-to-date no); code=$?
+if [ "$code" = 1 ]; then ok; else bad "branch-rules: --require-up-to-date no wins over GOAL.md (exit $code)" "$out"; fi
+strict=$(AGENT_LOOP_RUN_DIR=$RUN "$HARNESS/branch-rules.sh" --print-ruleset --check ci | jq -c '[.rules[] | select(.type == "required_status_checks") | .parameters.strict_required_status_checks_policy]')
+if [ "$strict" = '[true]' ]; then ok; else bad "branch-rules: --print-ruleset follows GOAL.md's require-up-to-date: yes" "$strict"; fi
+sed -i.bak '/require-up-to-date/d' "$RUN/GOAL.md"
+out=$(br --check ci --require-up-to-date maybe); code=$?
+if [ "$code" = 1 ]; then ok; else bad "branch-rules: a value that isn't yes counts as no (exit $code)" "$out"; fi
+cp "$BR/loose.json" "$BR/rules.json"
+
 echo '[]' > "$BR/rules.json"
 cat > "$BR/prot.json" <<'JSON'
-{"url":"x","required_pull_request_reviews":{},"required_conversation_resolution":{"enabled":true},"allow_force_pushes":{"enabled":false},"allow_deletions":{"enabled":false},"required_status_checks":{"strict":true,"contexts":["ci"],"checks":[{"context":"ci"}]},"enforce_admins":{"enabled":false}}
+{"url":"x","required_pull_request_reviews":{},"required_conversation_resolution":{"enabled":true},"allow_force_pushes":{"enabled":false},"allow_deletions":{"enabled":false},"required_status_checks":{"strict":false,"contexts":["ci"],"checks":[{"context":"ci"}]},"enforce_admins":{"enabled":false}}
 JSON
 out=$(br --check ci); code=$?
 if [ "$code" = 1 ] && [ "$(printf '%s\n' "$out" | grep '^missing:')" = "missing: branch protection binds admins" ]; then ok; else bad "branch-rules: classic protection read, admins not bound (exit $code)" "$out"; fi
+jq '.required_status_checks.strict = true' "$BR/prot.json" > "$BR/x" && mv "$BR/x" "$BR/prot.json"
+out=$(br --check ci); code=$?
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q "^missing: main's rules require an up-to-date branch"; then ok; else bad "branch-rules: classic protection's up-to-date rule is a gap by default (exit $code)" "$out"; fi
+out=$(br --check ci --require-up-to-date yes); code=$?
+if [ "$code" = 1 ] && [ "$(printf '%s\n' "$out" | grep '^missing:')" = "missing: branch protection binds admins" ]; then ok; else bad "branch-rules: classic protection's up-to-date rule is fine with require-up-to-date: yes (exit $code)" "$out"; fi
 cat > "$BR/prot.json" <<'JSON'
 {"url":"x","required_pull_request_reviews":{"bypass_pull_request_allowances":{"users":[{"login":"bot"}],"teams":[],"apps":[]}},"required_conversation_resolution":{"enabled":true},"allow_force_pushes":{"enabled":false},"allow_deletions":{"enabled":false},"required_status_checks":{"strict":true,"contexts":["ci"]},"enforce_admins":{"enabled":true}}
 JSON
@@ -1565,6 +1656,100 @@ env_run 2 "AGENT_LOOP_RUN_DIR set in a repo with no marker, empty cwd, a root wi
 env_run 2 "the same, with the hook's repo as the first of two roots" \
   "$(two 'git push -u origin loop/goal/task-4' "$WORK/env-run" "$REPO")"
 rm -rf "$WORK/env-run"
+# A run named by AGENT_LOOP_RUN_DIR keeps the hook's own folder. Started
+# outside the repo with an empty cwd, the hook checks the step again from each
+# workspace root or project folder inside a git repo, and refuses if any does.
+wf_reset; wf_commit .gitlab-ci.yml 'test: {script: make}'
+away 2 "AGENT_LOOP_RUN_DIR set, outside the repo, empty cwd, the repo as root: push a branch that changes another CI system" \
+  "$(cur 'git push -u origin loop/goal/task-1' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
+away 2 "the same, with the repo as the second of two roots" \
+  "$(two 'git push -u origin loop/goal/task-1' "$WORK/plain" "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
+# A marker in the hook's own repo for another run doesn't make that repo the
+# loop's: the hook still checks the step from the root that holds this run.
+git init -q -b main "$WORK/other-loop"
+mkdir -p "$WORK/other-loop/.git/loop" "$WORK/other-run"
+printf '%s\n' "$WORK/other-run" > "$WORK/other-loop/.git/loop/active"
+other_loop() {
+  local want=$1 desc=$2 json=$3 out code
+  out=$(cd "$WORK/other-loop" && printf '%s' "$json" | env -u CURSOR_PROJECT_DIR -u CLAUDE_PROJECT_DIR AGENT_LOOP_RUN_DIR="$RUN" "$HARNESS/hard-stops.sh" --cursor 2>&1)
+  code=$?
+  if [ "$code" = "$want" ]; then ok; else bad "$desc (exit $code, want $want)" "$out"; fi
+}
+other_loop 2 "AGENT_LOOP_RUN_DIR set, in a repo whose marker names another run, empty cwd, the repo as root: push a branch that changes another CI system" \
+  "$(cur 'git push -u origin loop/goal/task-1' '' "$REPO")"
+rm -rf "$WORK/other-loop" "$WORK/other-run"
+away 2 "the same, with no roots and CLAUDE_PROJECT_DIR naming the repo" \
+  "$(cur 'git push -u origin loop/goal/task-1' '' '')" "AGENT_LOOP_RUN_DIR=$RUN" "CLAUDE_PROJECT_DIR=$REPO"
+away 2 "the same through cursor-agent's imported Claude Code hook" \
+  "$(jq -cn --arg r "$REPO" '{hook_event_name:"PreToolUse", tool_name:"Shell", tool_input:{command:"git push -u origin loop/goal/task-1", cwd:""}, cwd:"", workspace_roots:[$r]}')" "AGENT_LOOP_RUN_DIR=$RUN"
+mv "$REPO/.git/loop/active" "$WORK/active.kept"
+away 2 "the same with no loop marker, the repo holding the run folder" \
+  "$(cur 'git push -u origin loop/goal/task-1' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
+mv "$WORK/active.kept" "$REPO/.git/loop/active"
+away 0 "the same with a plain folder as the only root: nothing more to check" \
+  "$(cur 'git push -u origin loop/goal/task-1' '' "$WORK/plain")" "AGENT_LOOP_RUN_DIR=$RUN"
+# A run folder can live outside the repo. The repo is still checked, marker or
+# not, and a workflow that reads a secret is refused as from inside it.
+wf_reset; wf_commit .github/workflows/d.yml 'on: [pull_request]
+permissions: read-all
+jobs:
+  t: {runs-on: ubuntu-latest, steps: [{run: echo ${{ secrets.DEPLOY_KEY }}}]}'
+away 2 "AGENT_LOOP_RUN_DIR set, outside the repo, empty cwd, the repo as root: push a workflow that reads a secret" \
+  "$(cur 'git push -u origin loop/goal/task-1' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
+mkdir -p "$WORK/outside-run" && cp "$RUN/GOAL.md" "$WORK/outside-run/" 2>/dev/null
+mv "$REPO/.git/loop/active" "$WORK/active.kept"
+away 2 "the same with the run folder outside the repo and no marker" \
+  "$(cur 'git push -u origin loop/goal/task-1' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$WORK/outside-run"
+mv "$WORK/active.kept" "$REPO/.git/loop/active"
+# Input that isn't a JSON object names no folder: no second check, and no loop.
+for odd in '' '[]' '"x"' 'not json'; do
+  out=$(cd "$WORK/plain" && printf '%s' "$odd" | env -u CURSOR_PROJECT_DIR AGENT_LOOP_RUN_DIR="$RUN" CLAUDE_PROJECT_DIR="$REPO" "$HARNESS/hard-stops.sh" 2>&1); code=$?
+  if [ "$code" = 0 ]; then ok; else bad "AGENT_LOOP_RUN_DIR set, outside the repo, input '$odd': exit $code, want 0" "$out"; fi
+done
+wf_reset
+away 0 "AGENT_LOOP_RUN_DIR set, outside the repo, empty cwd, the repo as root: a plain loop branch push is still allowed" \
+  "$(cur 'git push -u origin loop/goal/task-1' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
+away 0 "the same: ls" "$(cur 'ls' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
+# Started inside the loop's own repo, the hook checks only that repo: the main
+# checkout on main as a root doesn't refuse a push from a loop worktree.
+# from <dir> <expected-exit> <description> <json> [VAR=value...]: hard-stops.sh run from <dir>.
+from() {
+  local dir=$1 want=$2 desc=$3 json=$4 out code
+  shift 4
+  out=$(cd "$dir" && printf '%s' "$json" | env -u CURSOR_PROJECT_DIR -u CLAUDE_PROJECT_DIR "$@" "$HARNESS/hard-stops.sh" --cursor 2>&1)
+  code=$?
+  if [ "$code" = "$want" ]; then ok; else bad "$desc (exit $code, want $want)" "$out"; fi
+}
+was=$(git -C "$REPO" symbolic-ref --short HEAD)
+git -C "$REPO" checkout -q main
+git -C "$REPO" worktree add -q -B loop/goal/task-5 "$WORK/wt-task-5" origin/main
+mv "$REPO/.git/loop/active" "$WORK/active.kept"
+from "$WORK/wt-task-5" 0 "AGENT_LOOP_RUN_DIR set, in a loop worktree with no marker, empty cwd, the main checkout on main as root: push HEAD" \
+  "$(cur 'git push -u origin HEAD' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
+from "$WORK/wt-task-5" 0 "the same: a bare push" "$(cur 'git push' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
+from "$WORK/wt-task-5" 0 "the same with CLAUDE_PROJECT_DIR the main checkout" \
+  "$(cur 'git push -u origin HEAD' '' '')" "AGENT_LOOP_RUN_DIR=$RUN" "CLAUDE_PROJECT_DIR=$REPO"
+mv "$WORK/active.kept" "$REPO/.git/loop/active"
+git -C "$REPO" worktree remove --force "$WORK/wt-task-5"
+git -C "$REPO" checkout -q "$was"
+# Repo A holds the run, so a hook started there checks A alone, and repo B on
+# main as a root doesn't refuse A's push. Started in a repo that doesn't hold
+# the run, the hook can't tell which repo the step runs in, so it checks both.
+git clone -q "$REPO" "$WORK/repo-a"
+git -C "$WORK/repo-a" checkout -q -b loop/goal/task-6 origin/main
+mkdir -p "$WORK/repo-a/.git/loop/runs/goal" && cp "$RUN/GOAL.md" "$WORK/repo-a/.git/loop/runs/goal/"
+git clone -q "$REPO" "$WORK/repo-b"
+git -C "$WORK/repo-b" checkout -q main
+A_RUN="AGENT_LOOP_RUN_DIR=$WORK/repo-a/.git/loop/runs/goal"
+from "$WORK/repo-a" 0 "the run in repo A, hook in A on a loop branch, empty cwd, repo B on main as root: push HEAD" \
+  "$(cur 'git push -u origin HEAD' '' "$WORK/repo-b")" "$A_RUN"
+from "$WORK/repo-a" 0 "the same with B as CLAUDE_PROJECT_DIR: a bare push" \
+  "$(cur 'git push' '' '')" "$A_RUN" "CLAUDE_PROJECT_DIR=$WORK/repo-b"
+from "$WORK/repo-a" 2 "the same: push to main is still refused from repo A" \
+  "$(cur 'git push origin HEAD:main' '' "$WORK/repo-b")" "$A_RUN"
+from "$WORK/repo-b" 2 "the run in repo A, hook in repo B on main, A as root: push HEAD is refused" \
+  "$(cur 'git push origin HEAD' '' "$WORK/repo-a")" "$A_RUN"
+rm -rf "$WORK/repo-a" "$WORK/repo-b"
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
