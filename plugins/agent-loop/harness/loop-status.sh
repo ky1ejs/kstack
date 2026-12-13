@@ -3,7 +3,8 @@
 # from live data, and exits 0 when that side is done.
 #
 # Done here means: no open PR on a loop branch, and the main branch's latest
-# commit has no failed or running checks. The tracker's side (every task
+# commit has no failed or running checks among those that speak for its own
+# code (lib.sh: al_main_check_runs). The tracker's side (every task
 # merged or cancelled by a decision, no decision open, none in flight) and
 # the goal's "Done when" checks stay with the agent, which adds them to the
 # STATUS block.
@@ -34,7 +35,9 @@ done=1
 echo "STATUS $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 echo
 echo "\$ main branch ($main) checks"
-if runs=$(gh api "repos/{owner}/{repo}/commits/$main/check-runs?per_page=100" --jq '.check_runs[] | "\(.name)\t\(.status)\t\(.conclusion // "-")"' 2>&1); then
+# The same runs the merge gate counts (lib.sh: al_main_check_runs).
+if al_main_check_runs "" "{owner}/{repo}" "$main"; then
+  runs=$AL_MAIN_RUNS
   if [ -z "$runs" ]; then
     echo "  (no checks)"
   else
@@ -43,8 +46,23 @@ if runs=$(gh api "repos/{owner}/{repo}/commits/$main/check-runs?per_page=100" --
       done=0
     fi
   fi
+  [ "$AL_MAIN_EVENTS_READ" = yes ] || echo "  (couldn't read the workflow runs, so checks that other events started count too)"
 else
-  echo "  error: $runs"
+  echo "  error: couldn't read $main's check runs"
+  exit 2
+fi
+# Commit statuses count too, as in the merge gate: a failed or pending one
+# means main isn't done.
+if al_main_statuses "" "{owner}/{repo}" "$main"; then
+  if [ -n "$AL_MAIN_STATUSES" ]; then
+    echo "  statuses:"
+    printf '%s\n' "$AL_MAIN_STATUSES" | sed 's/^/    /'
+    if printf '%s\n' "$AL_MAIN_STATUSES" | awk -F'\t' '$2 != "success" { bad = 1 } END { exit !bad }'; then
+      done=0
+    fi
+  fi
+else
+  echo "  error: couldn't read $main's commit statuses"
   exit 2
 fi
 

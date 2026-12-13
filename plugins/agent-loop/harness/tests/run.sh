@@ -673,8 +673,9 @@ mkdir -p "$FAKE/bin"
 cat > "$FAKE/bin/gh" <<'GH'
 #!/usr/bin/env bash
 # Answers from files in $FAKE_GH: pr.json, reviews.json (REST reviews), behind, main-runs.json,
+# main-workflow-runs.json (main's Actions runs; missing means the read fails),
 # main-status (failing status contexts on main, one per line), threads. With --paginate,
-# main-runs-2.json and main-status-2 are the second pages.
+# main-runs-2.json, main-workflow-runs-2.json and main-status-2 are the second pages.
 [ -z "${FAKE_GH_LOG:-}" ] || printf '%s\n' "$*" >> "$FAKE_GH_LOG"
 # changes-<sha> files hold a commit's changes against the base (head: changes-abc).
 case "$*" in
@@ -682,17 +683,26 @@ case "$*" in
   *"/reviews"*) cat "$FAKE_GH/reviews.json" ;;
   *compare*behind_by*) cat "$FAKE_GH/behind" ;;
   *compare*) all="$*"; sha=${all##*...}; sha=${sha%% *}; cat "$FAKE_GH/changes-$sha" 2>/dev/null || echo "[\"$sha\"]" ;;
-  *check-runs*)
-    pages=("$FAKE_GH/main-runs.json")
-    case "$*" in *--paginate*) [ ! -f "$FAKE_GH/main-runs-2.json" ] || pages+=("$FAKE_GH/main-runs-2.json") ;; esac
+  *check-runs*|*actions/runs*)
+    # Applies the caller's --jq to each page, as gh does.
+    expr=""; prev=""
+    for a in "$@"; do [ "$prev" != --jq ] || expr=$a; prev=$a; done
+    case "$*" in *check-runs*) base=main-runs ;; *) base=main-workflow-runs ;; esac
+    [ -f "$FAKE_GH/$base.json" ] || { echo "fake gh: no $base.json" >&2; exit 1; }
+    pages=("$FAKE_GH/$base.json")
+    case "$*" in *--paginate*) [ ! -f "$FAKE_GH/$base-2.json" ] || pages+=("$FAKE_GH/$base-2.json") ;; esac
     for page in "${pages[@]}"; do
-      jq -r '.check_runs[] | select(.status == "completed" and ((.conclusion | IN("success", "neutral", "skipped")) | not)) | .name' "$page"
+      jq -c "${expr:-.}" "$page" || exit 1
     done ;;
   *"/status"*)
-    cat "$FAKE_GH/main-status"
-    case "$*" in *--paginate*) [ ! -f "$FAKE_GH/main-status-2" ] || cat "$FAKE_GH/main-status-2" ;; esac ;;
+    # A line with no state is a failing context.
+    { cat "$FAKE_GH/main-status"
+      case "$*" in *--paginate*) [ ! -f "$FAKE_GH/main-status-2" ] || cat "$FAKE_GH/main-status-2" ;; esac
+    } | awk -F'\t' 'NF { print (NF > 1 ? $0 : $1 "\tfailure") }' ;;
   *graphql*) cat "$FAKE_GH/threads" ;;
   *"/files"*) cat "$FAKE_GH/files.json" ;;
+  *"pr list"*) : ;;
+  *"repo view"*) echo main ;;
   *"/contents/"*) cat "$FAKE_GH/content" ;;
   *) echo "fake gh: unhandled: $*" >&2; exit 1 ;;
 esac
@@ -715,7 +725,8 @@ J
   echo 0 > "$FAKE/behind"
   echo '{"check_runs":[{"name":"build","status":"completed","conclusion":"success"}]}' > "$FAKE/main-runs.json"
   : > "$FAKE/main-status"
-  rm -f "$FAKE/main-runs-2.json" "$FAKE/main-status-2"
+  echo '{"workflow_runs":[]}' > "$FAKE/main-workflow-runs.json"
+  rm -f "$FAKE/main-runs-2.json" "$FAKE/main-workflow-runs-2.json" "$FAKE/main-status-2"
   echo 0 > "$FAKE/threads"
   printf '%s' '[{"filename":"src/a.ts","status":"modified","changes":2,"patch":"@@ -1 +1 @@\n-a\n+b"}]' > "$FAKE/files.json"
 }
@@ -748,6 +759,65 @@ good_state; echo ci/external > "$FAKE/main-status"; jq '. + {labels:[{name:"main
 good_state; echo loop-review > "$FAKE/main-status"; jq '. + {labels:[{name:"main-fix"}]}' "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"; gate 0 "main commit status red, main-fix PR passed that status"
 # A matrix job's name holds a comma; it must still match the PR's check.
 good_state; echo '{"check_runs":[{"name":"test (ubuntu-latest, 20)","status":"completed","conclusion":"failure"}]}' > "$FAKE/main-runs.json"; jq '. + {labels:[{name:"main-fix"}]} | .statusCheckRollup[0].name="test (ubuntu-latest, 20)"' "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"; gate 0 "main red on a matrix job, main-fix PR passed it"
+# Main's checks: only runs that speak for main's own code count (issue 49).
+# Actions runs carry their suite; main-workflow-runs.json maps suites to events.
+mainruns() { printf '%s' "$1" > "$FAKE/main-runs.json"; }
+wfruns() { printf '%s' "$1" > "$FAKE/main-workflow-runs.json"; }
+GA='"app":{"slug":"github-actions"},"head_sha":"m1"'
+good_state; mainruns "{\"check_runs\":[{\"name\":\"build\",\"status\":\"completed\",\"conclusion\":\"success\",\"check_suite\":{\"id\":1},$GA},{\"name\":\"gate\",\"status\":\"completed\",\"conclusion\":\"cancelled\",\"check_suite\":{\"id\":2},$GA},{\"name\":\"label\",\"status\":\"completed\",\"conclusion\":\"failure\",\"check_suite\":{\"id\":3},$GA}]}"
+wfruns '{"workflow_runs":[{"check_suite_id":1,"event":"push"},{"check_suite_id":2,"event":"workflow_run"},{"check_suite_id":3,"event":"pull_request_target"}]}'
+gate 0 "main green, with cancelled and failed runs that workflow_run and pull_request_target started"
+good_state; mainruns "{\"check_runs\":[{\"name\":\"build\",\"status\":\"completed\",\"conclusion\":\"failure\",\"check_suite\":{\"id\":1},$GA}]}"
+wfruns '{"workflow_runs":[{"check_suite_id":1,"event":"push"}]}'; gate 1 "main red on a push-started run"
+good_state; mainruns "{\"check_runs\":[{\"name\":\"nightly\",\"status\":\"completed\",\"conclusion\":\"failure\",\"check_suite\":{\"id\":1},$GA}]}"
+wfruns '{"workflow_runs":[{"check_suite_id":1,"event":"schedule"}]}'; gate 1 "main red on a scheduled run"
+good_state; mainruns "{\"check_runs\":[{\"name\":\"build\",\"status\":\"completed\",\"conclusion\":\"cancelled\",\"check_suite\":{\"id\":1},$GA}]}"
+wfruns '{"workflow_runs":[{"check_suite_id":1,"event":"push"}]}'; gate 1 "main has a cancelled push-started run and no newer pass"
+good_state; mainruns "{\"check_runs\":[{\"name\":\"build\",\"status\":\"completed\",\"conclusion\":\"cancelled\",\"completed_at\":\"2026-12-13T08:00:00Z\",\"check_suite\":{\"id\":1},$GA},{\"name\":\"build\",\"status\":\"completed\",\"conclusion\":\"success\",\"completed_at\":\"2026-12-13T08:05:00Z\",\"check_suite\":{\"id\":4},$GA}]}"
+wfruns '{"workflow_runs":[{"check_suite_id":1,"event":"push"},{"check_suite_id":4,"event":"workflow_dispatch"}]}'; gate 0 "main's cancelled run passed on a later run of the same check"
+good_state; mainruns "{\"check_runs\":[{\"name\":\"build\",\"status\":\"completed\",\"conclusion\":\"success\",\"completed_at\":\"2026-12-13T08:00:00Z\",\"check_suite\":{\"id\":1},$GA},{\"name\":\"build\",\"status\":\"completed\",\"conclusion\":\"cancelled\",\"completed_at\":\"2026-12-13T08:05:00Z\",\"check_suite\":{\"id\":4},$GA}]}"
+wfruns '{"workflow_runs":[{"check_suite_id":1,"event":"push"},{"check_suite_id":4,"event":"push"}]}'; gate 1 "main's run was cancelled after an earlier run passed"
+good_state; mainruns "{\"check_runs\":[{\"name\":\"build\",\"status\":\"completed\",\"conclusion\":\"cancelled\",\"completed_at\":\"2026-12-13T08:00:00Z\",\"check_suite\":{\"id\":1},$GA},{\"name\":\"build\",\"status\":\"completed\",\"conclusion\":\"success\",\"completed_at\":\"2026-12-13T08:05:00Z\",\"check_suite\":{\"id\":2},$GA}]}"
+wfruns '{"workflow_runs":[{"check_suite_id":1,"event":"push"},{"check_suite_id":2,"event":"workflow_run"}]}'; gate 1 "a later pass from a workflow_run run doesn't clear main's cancelled push run"
+good_state; mainruns "{\"check_runs\":[{\"name\":\"build\",\"status\":\"completed\",\"conclusion\":\"failure\",\"check_suite\":{\"id\":9},$GA}]}"
+wfruns '{"workflow_runs":[]}'; gate 1 "main red on an Actions run whose event isn't listed"
+good_state; mainruns "{\"check_runs\":[{\"name\":\"gate\",\"status\":\"completed\",\"conclusion\":\"cancelled\",\"check_suite\":{\"id\":2},$GA}]}"
+rm -f "$FAKE/main-workflow-runs.json"; out=$(PATH="$FAKE/bin:$PATH" "$HARNESS/merge-gate.sh" 7 "$REPO" 2>&1); code=$?
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q "Couldn't read main's workflow runs"; then ok; else bad "merge gate: unreadable workflow runs count every run and say so (exit $code)" "$out"; fi
+good_state; mainruns "{\"check_runs\":[{\"name\":\"gate\",\"status\":\"completed\",\"conclusion\":\"cancelled\",\"check_suite\":{\"id\":2},$GA}]}"
+printf 'not json' > "$FAKE/main-workflow-runs.json"; gate 1 "workflow runs that won't parse count every run"
+good_state; mainruns '{"check_runs":[{"name":"external","status":"completed","conclusion":"cancelled","app":{"slug":"circleci-checks"},"head_sha":"m1","check_suite":{"id":5}}]}'; gate 1 "a cancelled run from another app still counts"
+good_state; mainruns '{"check_runs":[{"name":"flaky-e2e","status":"completed","conclusion":"failure","app":{"slug":"circleci-checks"},"head_sha":"m1"}]}'
+printf -- '- ignore-main-check: flaky-e2e [given]\n' >> "$RUN/GOAL.md"; gate 0 "a check GOAL.md says to ignore on main"
+sed -i.bak '/ignore-main-check/d' "$RUN/GOAL.md"; gate 1 "the same check counts without the GOAL.md line"
+good_state; printf 'not json' > "$FAKE/main-runs.json"; gate 1 "main's check runs won't parse"
+# A main-fix PR still has to pass what fails on main among the counted runs.
+good_state; mainruns "{\"check_runs\":[{\"name\":\"test\",\"status\":\"completed\",\"conclusion\":\"failure\",\"check_suite\":{\"id\":1},$GA},{\"name\":\"gate\",\"status\":\"completed\",\"conclusion\":\"cancelled\",\"check_suite\":{\"id\":2},$GA}]}"
+wfruns '{"workflow_runs":[{"check_suite_id":1,"event":"push"},{"check_suite_id":2,"event":"workflow_run"}]}'
+jq '. + {labels:[{name:"main-fix"}]}' "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"; gate 0 "main-fix PR passes main's failing check; a cancelled workflow_run gate on main doesn't hold it"
+
+# loop-status.sh counts main's checks the same way.
+status_run() {
+  local want=$1 desc=$2 out code
+  out=$(PATH="$FAKE/bin:$PATH" "$HARNESS/loop-status.sh" "$REPO" 2>&1)
+  code=$?
+  if [ "$code" = "$want" ]; then ok; else bad "loop-status: $desc (exit $code, want $want)" "$out"; fi
+}
+good_state; mainruns "{\"check_runs\":[{\"name\":\"build\",\"status\":\"completed\",\"conclusion\":\"success\",\"check_suite\":{\"id\":1},$GA},{\"name\":\"gate\",\"status\":\"completed\",\"conclusion\":\"cancelled\",\"check_suite\":{\"id\":2},$GA},{\"name\":\"label\",\"status\":\"in_progress\",\"conclusion\":null,\"check_suite\":{\"id\":3},$GA}]}"
+wfruns '{"workflow_runs":[{"check_suite_id":1,"event":"push"},{"check_suite_id":2,"event":"workflow_run"},{"check_suite_id":3,"event":"workflow_run"}]}'
+status_run 0 "main green, with workflow_run runs cancelled and running"
+good_state; mainruns "{\"check_runs\":[{\"name\":\"build\",\"status\":\"in_progress\",\"conclusion\":null,\"check_suite\":{\"id\":1},$GA}]}"
+wfruns '{"workflow_runs":[{"check_suite_id":1,"event":"push"}]}'; status_run 1 "main's push run still running"
+good_state; mainruns "{\"check_runs\":[{\"name\":\"build\",\"status\":\"completed\",\"conclusion\":\"failure\",\"check_suite\":{\"id\":1},$GA}]}"
+wfruns '{"workflow_runs":[{"check_suite_id":1,"event":"push"}]}'; status_run 1 "main red on a push run"
+
+good_state; echo ci/external > "$FAKE/main-status"; status_run 1 "a failed commit status on main"
+good_state; printf 'ci/external\tpending\n' > "$FAKE/main-status"; status_run 1 "a pending commit status on main"
+good_state; printf 'ci/external\tsuccess\n' > "$FAKE/main-status"; status_run 0 "a passing commit status on main"
+good_state; echo ci/external > "$FAKE/main-status"; printf -- '- ignore-main-check: ci/external [given]\n' >> "$RUN/GOAL.md"
+gate 0 "a commit status GOAL.md says to ignore on main"; status_run 0 "loop-status: a commit status GOAL.md says to ignore"
+sed -i.bak '/ignore-main-check/d' "$RUN/GOAL.md"
+
 # CI files in the PR: the second look after the hook.
 files() { printf '%s' "$1" > "$FAKE/files.json"; }
 good_state; files '[{"filename":".github/workflows/lint.yml","status":"added","changes":5,"patch":"@@ -0,0 +1,5 @@\n+on: [pull_request]\n+permissions:\n+  contents: read\n+jobs:\n+  l: {runs-on: ubuntu-latest, steps: [{run: make lint}]}"}]'; gate 0 "a PR that adds a safe workflow"
