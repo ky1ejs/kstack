@@ -5,15 +5,19 @@
 #   - an extension-safe module (one whose Swift settings pass
 #     -application-extension) depends only on extension-safe modules
 #   - no module depends on a feature module (a name ending in Feature) except
-#     a Root module (a name ending in Root) and test targets
+#     a Root module (a name ending in Root), a Testing module and test targets
 #   - no module depends on a Testing module (a name ending in Testing) except
 #     test targets and other Testing modules
 #   - every app extension target in an XcodeGen project.yml (a type containing
 #     "extension") links only products of the package whose modules are
 #     extension-safe
+# Macro, plugin, binary and system targets aren't modules here: a macro runs
+# in the compiler, and a binary or system target can't take the flag.
 # It also prints notes, which don't fail: a module with no <Name>Tests test
-# target, an extension that links a product the package doesn't declare, and a
-# project.yml with include: (included files aren't read). It can't read which
+# target, an extension-safe module that depends on a binary or system target,
+# an extension that links a product the package doesn't declare, an extension
+# whose dependencies the reader couldn't parse (flow style), and a project.yml
+# with include: (included files aren't read). It can't read which
 # products a Tuist project links; review covers those, and dependencies on
 # other packages' products.
 #
@@ -21,8 +25,8 @@
 # every tracked Package.swift in the repo the current folder is in). It reads
 # each manifest with `swift package dump-package`, which runs the manifest's
 # code, so run it only on a checkout you'd build anyway. Needs git, swift, jq
-# and awk; GitHub's Ubuntu runners have all four. Exits 0 when every check
-# passes, 1 when any fails, 2 when it can't run.
+# and awk; pin the swift version in CI, as the template's job does. Exits 0
+# when every check passes, 1 when any fails, 2 when it can't run.
 #
 # A flag counts wherever the target's Swift settings name it, including under
 # a platform or configuration condition; review checks conditions.
@@ -48,20 +52,25 @@ ROOTABS=$(abspath "$ROOT")
 RULES='
 def deps: [.dependencies[]? | (.byName // .target // empty) | .[0]];
 def safe: any(.settings[]? | select(.tool == "swift") | .. | strings; . == "-application-extension");
-([.targets[].name]) as $names
+([.targets[] | select(.type == "regular" or .type == "executable") | .name]) as $names
+| ([.targets[] | select(.type == "binary" or .type == "system") | .name]) as $opaque
 | ([.targets[] | select(safe) | .name]) as $safe
 | ([.targets[] | select(.type == "test") | .name]) as $tests
-| .targets[] | select(.type != "test" and .type != "plugin" and .type != "macro") as $t
+| .targets[] | select(.type == "regular" or .type == "executable") as $t
 | ($t | deps | map(. as $d | select($names | index($d)))) as $local
 | (if ($t | safe) then
      ($local | map(. as $d | select($safe | index($d) | not))) as $bad
-     | if ($bad | length) > 0
-       then "FAIL\textension-safe module \($t.name) depends on \($bad | join(", ")), not compiled with -application-extension"
-       else "ok\t\($t.name) is extension-safe, and so is everything it depends on in the package" end
+     | ($t | deps | map(. as $d | select($opaque | index($d)))) as $o
+     | (if ($bad | length) > 0
+        then "FAIL\textension-safe module \($t.name) depends on \($bad | join(", ")), not compiled with -application-extension"
+        else "ok\t\($t.name) is extension-safe, and so is every module it depends on in the package" end),
+       (if ($o | length) > 0
+        then "note\textension-safe module \($t.name) depends on \($o | join(", ")), a binary or system target this check can'"'"'t read; review what it calls"
+        else empty end)
    else empty end),
   ($local | map(select(endswith("Feature")))) as $f
-  | (if ($f | length) > 0 and ($t.name | endswith("Root") | not)
-     then "FAIL\t\($t.name) depends on feature module \($f | join(", ")); only app targets, a Root module and tests depend on features"
+  | (if ($f | length) > 0 and ($t.name | (endswith("Root") or endswith("Testing")) | not)
+     then "FAIL\t\($t.name) depends on feature module \($f | join(", ")); only app targets, a Root module, Testing modules and tests depend on features"
      else empty end),
   ($local | map(select(endswith("Testing")))) as $g
   | (if ($g | length) > 0 and ($t.name | endswith("Testing") | not)
@@ -130,11 +139,15 @@ xcodegen_links() {
         next
       }
       if (propind < 0) propind = ind
-      if (ind == propind) {
+      if (ind == propind && indeps && line ~ /^ *- /) depdash = (depdash < 0 ? ind : depdash)
+      else if (ind == propind) {
         flushdep(); indeps = 0
         k = keyof(line)
         if (k == "type") type = val(line)
-        if (k == "dependencies") { indeps = 1; depdash = -1 }
+        if (k == "dependencies") {
+          indeps = 1; depdash = -1
+          if (val(line) != "" && val(line) != "[]") print "unread\t" target
+        }
         next
       }
       if (!indeps) next
@@ -190,6 +203,9 @@ check_package() { # check_package <folder>
 $(echo "$links" | grep "^pkg$TAB")
 EOF_PKG
     [ -n "$names" ] || continue
+    echo "$links" | grep "^unread$TAB" | while IFS="$TAB" read -r _ target; do
+      echo "note: $spec: $target lists its dependencies in flow style, which this check doesn't read"
+    done
     while IFS="$TAB" read -r _ target type pkg products; do
       [ -n "$target" ] || continue
       case "$TAB$names" in *"$TAB$pkg$TAB"*) ;; *) continue ;; esac

@@ -50,10 +50,19 @@ jobs:
       - name: Generated project, deployment target, Xcode selected
         run: bash scripts/engineering/check-apple-project.sh
 
+  # The check runs the manifest with swift, so pin the Swift version: record
+  # the one your pinned Xcode ships in .swift-version. An unpinned runner Swift
+  # changes with the image and can fail a manifest with a newer tools version.
   swift-modules:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@<commit sha> # v4
+      - name: Read the pinned Swift version
+        id: swift
+        run: echo "version=$(cat .swift-version)" >>"$GITHUB_OUTPUT"
+      - uses: swift-actions/setup-swift@<commit sha> # v2
+        with:
+          swift-version: ${{ steps.swift.outputs.version }}
       - name: Extension-safe modules, feature and Testing directions
         run: bash scripts/engineering/check-swift-modules.sh
 

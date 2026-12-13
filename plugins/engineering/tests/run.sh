@@ -541,6 +541,33 @@ expect "extension linking a product the package lacks" 0 in_dir "$R" "$S"
 expect_out "notes the missing product" "Ext links Mods, which Modules/Package.swift doesn't declare as a product"
 expect_out "notes an include" "project.yml includes other files"
 
+good_modules
+sm_dump "$R/Modules" "$(sm_target Core regular 1 CoreMacros VendorSDK)" "$(sm_target CoreMacros macro 0)" \
+  "$(sm_target VendorSDK binary 0)" "$(sm_target CoreTests test 0 Core)"
+commit_all "$R"
+expect "extension-safe module on a macro and a binary target" 0 in_dir "$R" "$S"
+expect_out "notes the binary target for review" "extension-safe module Core depends on VendorSDK, a binary or system target"
+if grep -q "depends on CoreMacros" "$WORK/out"; then FAILS=$((FAILS + 1)); echo "FAIL: a macro target isn't a module to check"; else PASS=$((PASS + 1)); fi
+
+good_modules
+sm_dump "$R/Modules" "$(sm_target ShareFeature regular 1)" "$(sm_target ShareFeatureTesting regular 1 ShareFeature)" \
+  "$(sm_target ShareFeatureTests test 0 ShareFeature ShareFeatureTesting)"
+commit_all "$R"
+expect "a feature's Testing module on the feature" 0 in_dir "$R" "$S"
+
+good_modules
+printf 'packages:\n  Modules:\n    path: Modules\ntargets:\n  Ext:\n    dependencies:\n    - package: Modules\n      products:\n      - ShareFeature\n      - SettingsFeature\n    type: app-extension\n' >"$R/project.yml"
+commit_all "$R"
+expect "dependencies listed at the key's indent" 1 in_dir "$R" "$S"
+expect_out "reads each product of a compact list" "app extension Ext links SettingsFeature, whose module SettingsFeature isn't"
+expect_out "and the first product" "app extension Ext links ShareFeature, which is extension-safe"
+
+good_modules
+printf 'packages:\n  Modules:\n    path: Modules\ntargets:\n  Ext:\n    type: app-extension\n    dependencies: [{package: Modules, product: SettingsFeature}]\n' >"$R/project.yml"
+commit_all "$R"
+expect "dependencies in flow style" 0 in_dir "$R" "$S"
+expect_out "notes what it can't read" "note: project.yml: Ext lists its dependencies in flow style"
+
 new_repo "$R"
 echo readme >"$R/README.md"
 commit_all "$R"
