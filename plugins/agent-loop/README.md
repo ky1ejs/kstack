@@ -81,13 +81,15 @@ In an interactive session, `/agent-loop:loop-start <goal>` starts or resumes the
 
 ### Checking for answers
 
-While a decision is open, the parent lists the goal's answered decisions every 5 minutes, and while the run waits only on you, every 20 minutes for 8 hours, before it stops with status waiting (`LOOP.md`, "Checking for answers"; both are settings in `GOAL.md`). It needs a way to wait between checks:
+While a decision is open, the parent lists the goal's answered decisions every 10 minutes, and while the run waits only on you, every 20 minutes for 8 hours, before it stops with status waiting (`LOOP.md`, "Checking for answers"; both are settings in `GOAL.md`). It needs a way to wait between checks:
 
-- **Claude Code:** start subagents in the background, so the parent is free while they work. Between checks, run a background command that sleeps for the interval and then exits, such as `sleep 300`: Claude Code tells the parent when a background command ends, which wakes it for the check. Where nothing else is running, a foreground `sleep` of the interval works too, kept under the shell tool's timeout (10 minutes by default). Whether a `claude -p` session keeps running while only a background command is waiting is **unverified**: in print mode, prefer the foreground `sleep`.
-- **Codex and Cursor:** a foreground `sleep` of the interval between checks, one command per wait **(unverified in either)**.
+- **Claude Code:** start subagents in the background, so the parent is free while they work. Between checks, run a background command that sleeps for the interval and then exits, such as `sleep 600`: Claude Code tells the parent when a background command ends, which wakes it for the check. Where nothing else is running, a foreground `sleep` works too. The shell tool's timeout is 2 minutes by default and 10 minutes at most, so pass the interval as the command's timeout, and split a longer wait into sleeps of at most 10 minutes: a 20-minute wait is two commands. Whether a `claude -p` session keeps running while only a background command is waiting is **unverified**: in print mode, prefer the foreground `sleep`.
+- **Codex and Cursor:** a foreground `sleep` between checks, split to fit the shell tool's timeout **(unverified in either)**.
 - **Any harness without a way to wait:** the parent checks before each round and whenever it gets control back, says so in its round comments, and stops with status waiting as soon as nothing but your answers is left.
 
-After the run stops with status waiting, an answer is read only when the loop starts again. To have that happen on its own, schedule the start command (cron, a CI schedule, or your agent's scheduled tasks) to run every so often while the goal item says waiting. A restart is safe: it reconciles from the tracker and stops again after one round if nothing was answered.
+Every wait and every check is a turn. With the defaults, an 8-hour wait takes about 72 turns, and each hour with a decision open while subagents work takes about 12 more. Raise `--max-turns` (and the start condition's turn count) for long runs or shorten the cadences in `GOAL.md`. When fewer than 30 turns remain, the parent checks only at rounds and ends a wait early.
+
+After the run stops with status waiting, an answer is read only when the loop starts again. To have that happen on its own, schedule the start command (cron, a CI schedule, or your agent's scheduled tasks) to run every so often, but only while the goal item says waiting. The parent sets that status only when it stops, so a scheduled start never runs beside a parent that is still checking. A run started that way doesn't begin a new 8-hour wait: if its first round reads no answer, it stops again.
 
 Where your tracker can send a webhook when a decision closes, a small listener that wakes the parent, or starts the loop, is quicker than polling. Keep the slow check as well, since a missed webhook would leave an answer unread.
 

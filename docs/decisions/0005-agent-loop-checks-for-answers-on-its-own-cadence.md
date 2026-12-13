@@ -8,10 +8,11 @@ The loop read answered decisions only in a round's reconcile, and a round starte
 
 ## Choice
 
-- While any of the goal's decisions is open, the parent checks for answers every 5 minutes, whether or not a subagent or CI is running. Finding one starts a round; finding none writes nothing.
+- While any of the goal's decisions is open, the parent checks for answers every 10 minutes, whether or not a subagent or CI is running, sharing a wake with step 5's 10-minute timer round where they fall together. Finding a decision it isn't already applying starts a round; finding none writes nothing.
 - The check is one list call that each tracker guide names: the goal's closed decisions not yet marked read. It reads no tasks, PRs or CI.
-- While the run waits only on the human, the parent keeps checking every 20 minutes for 8 hours before it stops with status waiting. The stop comment says answers are read only once the loop is started again. Both cadences are settings.
-- How to wait between checks is per harness: a tracker webhook, a timer, a background `sleep` that wakes the parent, or a plain `sleep`, in that order. Without any of them the parent checks only when it gets control back, and says so.
+- While the run waits only on the human, the parent keeps checking every 20 minutes for 8 hours before it stops with status waiting. The stop comment says answers are read only once the loop is started again. A run started on a goal that already says waiting stops again after one round if no answer came, instead of starting a new wait, so a scheduled restart never stacks waits. Both cadences are settings.
+- How to wait between checks is per harness: a tracker webhook, a timer, a background `sleep` that wakes the parent, or a plain `sleep` split to fit the shell tool's timeout, in that order. Without any of them the parent checks only when it gets control back, and says so.
+- Once fewer than 30 turns of the limit remain, the parent checks only at rounds and ends a wait early.
 
 ## Reason
 
@@ -22,7 +23,7 @@ The loop read answered decisions only in a round's reconcile, and a round starte
 
 ## Trade-offs
 
-- Each waiting check is a turn: 24 of the default 200 over the 8 hours.
+- Checks cost turns. A check is at least a wait and a list call, and a 20-minute wait is two 10-minute sleeps where the shell tool caps a command at 10 minutes, so an 8-hour wait is about 72 turns, and each hour with a decision open while subagents work about 12 more. Long runs need a higher turn limit than the default 200, or slower cadences.
 - After the wait runs out, an answer still needs someone or something to start the loop again. The README suggests a scheduled start command.
 - Polling is slower than a webhook. Webhooks are preferred where a tracker can send them, with the slow check kept as a fallback.
 - Whether a `claude -p` session stays alive while only a background command waits is unverified, so print mode uses a foreground `sleep`.

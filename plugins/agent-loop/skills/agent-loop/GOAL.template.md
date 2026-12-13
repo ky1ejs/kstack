@@ -71,7 +71,7 @@ When you write `GOAL.md`, follow each value with its source in square brackets: 
 ### Reaching the human
 
 - How to notify when the loop needs them or stops. **default:** the tracker's own notification on items assigned to them
-- How often to check for answers while any decision is open (LOOP.md, "Checking for answers"). **default:** every 5 minutes
+- How often to check for answers while any decision is open (LOOP.md, "Checking for answers"). **default:** every 10 minutes
 - How often, and for how long, to keep checking once the run waits only on the human, before it stops with status waiting. **default:** every 20 minutes, for 8 hours
 
 ## Run (in `GOAL.md` only)
