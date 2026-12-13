@@ -31,7 +31,7 @@ Asana's MCP server is `https://mcp.asana.com/v2/mcp`. Its tools include `get_tas
 A **project** per goal, named for the goal:
 
 - Its description holds the goal statement and the **Done when** checks, and the human edits them there.
-- Its **status updates** are the round log: one per round, with the round comment as its text. The update's status is the run's status: on track while the run works, complete once done, and on hold or off track with the stop reason when it stops.
+- Its **status updates** are the round log: one per round, with the round comment as its text. The update's status is the run's status: on track while the run works, complete once done, and on hold or off track when it stops, with the stop comment (`LOOP.md`, "When to stop") as that update's text.
 - Its sections are the stages (below), plus one called Decisions.
 
 ## Task items
