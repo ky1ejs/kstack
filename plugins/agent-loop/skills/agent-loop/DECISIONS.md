@@ -81,7 +81,7 @@ In an interactive session the parent can ask the human directly. It still raises
 
 ## Reading the answer
 
-A decision is answered when the human has closed it (the tracker's done state). Each round's reconcile reads every closed decision of the goal that lacks the `loop-read` label:
+A decision is answered when the human has closed it (the tracker's done state). The parent doesn't wait for the next round to notice: while any of the goal's decisions is open, it checks for answers every few minutes, and keeps checking at a slower rate while the run waits only on the human (`LOOP.md`, "Checking for answers"; the tracker guide names the call). When that check finds a closed decision without `loop-read`, it starts a round. Each round's reconcile reads every closed decision of the goal that lacks the `loop-read` label:
 
 1. **Find the answer:** the newest comment, or the field the tracker guide names, that the loop didn't write, or the human's words quoted in an `[loop] Answered by the human in this session` comment, whichever came last.
 2. **Map it to an option.** A letter, an option's words or a plain yes or no to an approve decision is an answer. So is an answer in the human's own words that clearly settles the question. Do anything it adds that the loop may do itself, such as registering a task to come back to later.
@@ -123,4 +123,4 @@ Where a tracker keeps a closed item counted as a blocker, its guide says how to 
 
 ## In the STATUS block
 
-The tracker's listing in the STATUS block shows the open decisions, raw. The round comment's Decisions line lists each open one with its ID, kind, what it blocks and the date it was raised, since the raw listing may not show those. A run whose only remaining work is blocked by open decisions stops with status waiting (`LOOP.md`, "When to stop").
+The tracker's listing in the STATUS block shows the open decisions, raw. The round comment's Decisions line lists each open one with its ID, kind, what it blocks and the date it was raised, since the raw listing may not show those. A run whose only remaining work is blocked by open decisions keeps checking for answers at the slower rate, then stops with status waiting (`LOOP.md`, "Checking for answers" and "When to stop"). Answers given after that stop are read only once the loop is started again.

@@ -1,0 +1,32 @@
+# 0005: The agent loop checks for answered decisions on its own cadence
+
+Date: 2026-12-13
+
+## Context
+
+The loop read answered decisions only in a round's reconcile, and a round started when a subagent reported back. An author or a full cold review can take 30 to 45 minutes, so an answer given in the tracker sat unread until then, and the human ended up telling the session "I made decisions" to get them read. A run with nothing in flight stopped with status waiting and never looked again. Issue 44 asked for a separate cadence.
+
+## Choice
+
+- While any of the goal's decisions is open, the parent checks for answers every 5 minutes, whether or not a subagent or CI is running. Finding one starts a round; finding none writes nothing.
+- The check is one list call that each tracker guide names: the goal's closed decisions not yet marked read. It reads no tasks, PRs or CI.
+- While the run waits only on the human, the parent keeps checking every 20 minutes for 8 hours before it stops with status waiting. The stop comment says answers are read only once the loop is started again. Both cadences are settings.
+- How to wait between checks is per harness: a tracker webhook, a timer, a background `sleep` that wakes the parent, or a plain `sleep`, in that order. Without any of them the parent checks only when it gets control back, and says so.
+
+## Reason
+
+- The human answers in the tracker, so the tracker is where the loop has to look, without the human prodding the session.
+- A list call costs a fraction of a round, so checking every few minutes costs little context, and a round runs only when there is something to read.
+- Recording an answer needs no free slot, and a round already leaves alone any task whose subagent is still at work, so starting one mid-flight is safe.
+- Eight hours covers a working day of answers without a run burning its turn limit waiting over a weekend.
+
+## Trade-offs
+
+- Each waiting check is a turn: 24 of the default 200 over the 8 hours.
+- After the wait runs out, an answer still needs someone or something to start the loop again. The README suggests a scheduled start command.
+- Polling is slower than a webhook. Webhooks are preferred where a tracker can send them, with the slow check kept as a fallback.
+- Whether a `claude -p` session stays alive while only a background command waits is unverified, so print mode uses a foreground `sleep`.
+
+## What would reopen it
+
+Runs that still sit on answered decisions for more than a few minutes, a turn limit hit mostly by waiting checks, or a harness that gives the parent a cheaper way to be woken by the tracker.

@@ -39,7 +39,7 @@ agent-loop/
 
 ## Decisions and tracker guides
 
-A **decision** is the loop's one way to get something from you: a choice the goal leaves open, a yes for a risky step, setup only you can do, a check only you can run, a task at a limit. Each is one tracker item assigned to you, holding the question, its options and what each sets off, the loop's recommendation, the work it blocks and what carries on meanwhile. You answer in the item and close it; the loop records the answer, changes the plan to match and unblocks the work. `skills/agent-loop/DECISIONS.md` defines it for any tracker.
+A **decision** is the loop's one way to get something from you: a choice the goal leaves open, a yes for a risky step, setup only you can do, a check only you can run, a task at a limit. Each is one tracker item assigned to you, holding the question, its options and what each sets off, the loop's recommendation, the work it blocks and what carries on meanwhile. You answer in the item and close it; the loop notices within minutes, records the answer, changes the plan to match and unblocks the work. You don't need to tell the session you answered. `skills/agent-loop/DECISIONS.md` defines it for any tracker.
 
 How a tracker holds the loop (goal, tasks, decisions, links, statuses, loop state, comments, assignment) differs a lot between tools. `LOOP.md` keeps the conventions generic, and the parent reads one guide from `skills/agent-loop/trackers/` once the settings name the tool, and passes it to each author for its own task writes, so a run on Orca never loads the Jira guide. Each guide marks what was checked against the tool's API and what wasn't.
 
@@ -70,7 +70,7 @@ Codex runs a plugin's hooks only after you trust them, and Cursor may not load t
 **Claude Code.** Run the parent under `/goal`, so it keeps taking turns until the condition holds:
 
 ```
-claude -p --max-turns 200 "/goal Follow the agent-loop skill's LOOP.md in <repo>. The goal: <a sentence, a doc or a tracker item>. Done when the latest STATUS block, pasted from command output, shows every task for this goal merged or cancelled by a decision (follow-ups included), no task or decision open, nothing in flight, every Done when check on the goal item passing, and main's CI green. Also stop when the STATUS block shows the run waiting on the human."
+claude -p --max-turns 200 "/goal Follow the agent-loop skill's LOOP.md in <repo>. The goal: <a sentence, a doc or a tracker item>. Done when the latest STATUS block, pasted from command output, shows every task for this goal merged or cancelled by a decision (follow-ups included), no task or decision open, nothing in flight, every Done when check on the goal item passing, and main's CI green. Also stop when the run has stopped with status waiting and its stop comment says it no longer checks for answers."
 ```
 
 In an interactive session, `/agent-loop:loop-start <goal>` starts or resumes the run for one sitting.
@@ -78,6 +78,18 @@ In an interactive session, `/agent-loop:loop-start <goal>` starts or resumes the
 **Codex.** Install the plugin manually in the Codex desktop app, then review and trust its hooks: Codex supports plugin hooks only from a manual desktop install, and skips them until you trust them. Then its `/goal` works the same way: give it the condition above.
 
 **Cursor.** No start command yet. Ask the agent to use the `agent-loop` skill on the goal. A `stop` hook that keeps it going is planned (rule 4).
+
+### Checking for answers
+
+While a decision is open, the parent lists the goal's answered decisions every 5 minutes, and while the run waits only on you, every 20 minutes for 8 hours, before it stops with status waiting (`LOOP.md`, "Checking for answers"; both are settings in `GOAL.md`). It needs a way to wait between checks:
+
+- **Claude Code:** start subagents in the background, so the parent is free while they work. Between checks, run a background command that sleeps for the interval and then exits, such as `sleep 300`: Claude Code tells the parent when a background command ends, which wakes it for the check. Where nothing else is running, a foreground `sleep` of the interval works too, kept under the shell tool's timeout (10 minutes by default). Whether a `claude -p` session keeps running while only a background command is waiting is **unverified**: in print mode, prefer the foreground `sleep`.
+- **Codex and Cursor:** a foreground `sleep` of the interval between checks, one command per wait **(unverified in either)**.
+- **Any harness without a way to wait:** the parent checks before each round and whenever it gets control back, says so in its round comments, and stops with status waiting as soon as nothing but your answers is left.
+
+After the run stops with status waiting, an answer is read only when the loop starts again. To have that happen on its own, schedule the start command (cron, a CI schedule, or your agent's scheduled tasks) to run every so often while the goal item says waiting. A restart is safe: it reconciles from the tracker and stops again after one round if nothing was answered.
+
+Where your tracker can send a webhook when a decision closes, a small listener that wakes the parent, or starts the loop, is quicker than polling. Keep the slow check as well, since a missed webhook would leave an answer unread.
 
 ## Making the repo host enforce it too
 
@@ -184,7 +196,7 @@ Any other workflow is the loop's to write. Weakening an existing check needs the
 
 ### 4. Done check, keep going
 
-**Rule.** The parent keeps working until the goal is done or waiting on the human. Done means every task (follow-ups included) merged or cancelled by a decision, no task or decision open, nothing in flight, every **Done when** check passing and main green. Every round ends with a STATUS block of raw command output.
+**Rule.** The parent keeps working until the goal is done, or until it is waiting on the human and its slow check for answers has run out. Done means every task (follow-ups included) merged or cancelled by a decision, no task or decision open, nothing in flight, every **Done when** check passing and main green. Every round ends with a STATUS block of raw command output.
 
 **Script.** `harness/loop-status.sh` queries the tracker and repo host itself and exits 0 for done or waiting, non-zero otherwise.
 
@@ -284,7 +296,7 @@ These are judgment, or need the model's own reading, so no harness enforces them
 
 - Codex: whether `SubagentStart` can deny (rules 6 to 8), whether a custom agent can be read-only or is named in hook input (rule 10), and whether hooks fire inside subagents (rule 13).
 - Cursor: whether `readonly: true` also blocks shell commands such as approving a PR (rule 10), whether `subagentStart` input names the agent (rule 8), and whether hooks fire inside subagents (rule 13).
-- Claude Code: whether the `WorktreeRemove` event can block (rule 12), and whether a plugin can ship permission deny rules (rule 1).
+- Claude Code: whether the `WorktreeRemove` event can block (rule 12), whether a plugin can ship permission deny rules (rule 1), and whether a `claude -p` session stays alive while only a background command is running ("Checking for answers").
 
 - Cursor: whether `.cursor-plugin/plugin.json` ships hooks through its `hooks` field, whether `CURSOR_PLUGIN_ROOT` is set for plugin hooks, and whether `failClosed` applies to every event in `cursor/hooks.json`. Not yet run in Cursor.
 - Codex: the hooks were written to its documented input and exit codes but not yet run in Codex. Codex runs them only once the user trusts the plugin's hooks.
