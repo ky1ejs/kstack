@@ -2,6 +2,8 @@
 
 Date: 2026-12-13
 
+The restart part of this record is superseded by [0006](0006-agent-loop-start-on-a-waiting-run-writes-nothing-without-an-answer.md).
+
 ## Context
 
 The loop read answered decisions only in a round's reconcile, and a round started when a subagent reported back. An author or a full cold review can take 30 to 45 minutes, so an answer given in the tracker sat unread until then, and the human ended up telling the session "I made decisions" to get them read. A run with nothing in flight stopped with status waiting and never looked again. Issue 44 asked for a separate cadence.
