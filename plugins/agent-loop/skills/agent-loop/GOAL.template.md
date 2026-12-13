@@ -15,7 +15,7 @@ Each field says where its answer normally comes from:
 
 On later goals in the same repo, repo fields come from `.loop/settings.md` and aren't asked again, unless the goal changes one.
 
-When you write `GOAL.md`, follow each value with its source in square brackets: given, settings, inferred (with the evidence), default, or answered. For example: `- merge-method: squash [inferred: last 20 merges]`.
+When you write `GOAL.md` or `.loop/settings.md`, follow each value with its source in square brackets: given, settings, inferred (with the evidence), default, or answered. For example: `- merge-method: squash [inferred: last 20 merges]`. When a later goal takes a repo field from `.loop/settings.md`, write its source as `settings` followed by the source the settings file gives, such as `[settings: default]`, so a default stays marked as one. Use `[settings]` alone only where the settings file gives no source.
 
 ## Goal (on the goal item)
 
@@ -72,8 +72,10 @@ When you write `GOAL.md`, follow each value with its source in square brackets: 
 ### Reaching the human
 
 - How to notify when the loop needs them or stops. **default:** the tracker's own notification on items assigned to them
-- How often to check for answers while any decision is open (LOOP.md, "Checking for answers"). **default:** every 10 minutes
-- How often, and for how long, to keep checking once the run waits only on the human, before it stops with status waiting. **default:** every 20 minutes, for 8 hours
+- How often to check for answers while any decision is open (LOOP.md, "Checking for answers"). **default:** every 5 minutes
+- How often, and for how long, to keep checking once the run waits only on the human, before it stops with status waiting. **default:** every 10 minutes, for 8 hours
+
+A cadence written with the source `default` or `settings: default` follows the plugin's current default when the loop reads it, not the number stored (LOOP.md, "Checking for answers"). To keep a number when the default changes, the human gives it.
 
 ## Run (in `GOAL.md` only)
 
@@ -84,7 +86,7 @@ When you write `GOAL.md`, follow each value with its source in square brackets: 
 
 ## Harness settings (in `GOAL.md`)
 
-The harness scripts read these lines, so write them exactly in this form: a list item, the key, a colon, the value, then the source in square brackets. Put patterns in backticks.
+The harness scripts read these lines, so write them exactly in this form: a list item, the key, a colon, the value, then the source in square brackets. Put patterns in backticks. Leave out a line whose value is the default, in `GOAL.md` and in `.loop/settings.md`: the harness uses its own default when the line is missing, so a later default reaches the next goal, where a written one stays (LOOP.md: Keeping settings current).
 
 - `- main-branch: main`. **infer** from git
 - `- branch-prefix: loop/` and `- worktree-prefix: loop-`. **default**, or the repo's prefix
@@ -97,4 +99,4 @@ The harness scripts read these lines, so write them exactly in this form: a list
 - `- ignore-main-check: <check name>`, one line per check or commit status that shows on main's latest commit but says nothing about main's code, for a case the merge gate's own rule misses (LOOP.md: Watching main). Runs that `workflow_run`, `pull_request_target` and other non-push events start are already left out. **given**, or **confirm** when a check holds main red for no reason in main's code
 - `- gate-main-check: <check name>`, one line per check on main that should hold merges when it fails although main's rules don't require it on pull requests and it doesn't run on them, such as a deploy the team wants fixed before anything else merges. Other such checks are report-only (LOOP.md: Watching main). **given**
 - `- reviewer-login: <login>` when the cold reviewer posts as its own account on the repo host. Only that account's reviews then count. **given**
-- `- gate-workflow: .github/workflows/<file>`, one line per workflow that approves, gates or reports on the loop's PRs besides `loop-review.yml`, which is always protected. The hook refuses any write to these, and the merge gate refuses a PR that changes one. **infer** from the workflows that post statuses, approve or merge, then **confirm**
+- `- gate-workflow: .github/workflows/<file>`, one line per workflow that approves, gates or reports on the loop's PRs besides those always protected: `loop-review.yml`, and the `engineering` plugin's review gate (`review-gate.yml`, `pr-events.yml` and `.github/scripts/review-gate.cjs`). The hook refuses any write to these, and the merge gate refuses a PR that changes one. **infer** from the workflows that post statuses, approve or merge, then **confirm**

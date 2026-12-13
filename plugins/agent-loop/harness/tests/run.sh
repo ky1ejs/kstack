@@ -132,6 +132,8 @@ mkdir -p "$REPO/sub/dir"
 hook 2 "the same push from a subfolder" "$(bash_in 'git push -u origin loop/goal/task-1' "$REPO/sub/dir")"
 wf_reset; wf_commit .github/workflows/loop-review.yml "$SAFE_PUSH_WF"
 hook 2 "push a branch that changes loop-review.yml" "$(bash_in 'git push -u origin loop/goal/task-1')"
+wf_reset; wf_commit .github/scripts/review-gate.cjs 'module.exports = () => true'
+hook 2 "push a branch that changes the engineering review gate's script" "$(bash_in 'git push -u origin loop/goal/task-1')"
 wf_reset; wf_commit .gitlab-ci.yml 'test: {script: make}'
 hook 2 "push a branch that changes another CI system" "$(bash_in 'git push -u origin loop/goal/task-1')"
 wf_reset; wf_commit .github/workflows/test.yml "$SAFE_PUSH_WF"; git -C "$REPO" push -q origin HEAD:main 2>/dev/null; git -C "$REPO" fetch -q origin
@@ -240,6 +242,41 @@ hook 0 "read a workflow through the contents API" "$(bash_in 'gh api repos/o/r/c
 hook 2 "a glob over the workflows folder" "$(bash_in 'rm .github/workflows/*.yml')"
 hook 2 "write loop-review.yaml" "$(file_in Write "$REPO/.github/workflows/loop-review.yaml")"
 hook 0 "read loop-review.yml" "$(bash_in 'cat .github/workflows/loop-review.yml')"
+# The engineering plugin's review gate is protected without a gate-workflow line.
+hook 2 "edit the engineering review gate workflow" "$(file_in Edit "$REPO/.github/workflows/review-gate.yml")"
+hook 2 "write the review gate's trigger workflow" "$(wf_write pr-events.yml "$SAFE_WF")"
+hook 2 "edit the review gate's script" "$(file_in Edit "$REPO/.github/scripts/review-gate.cjs")"
+hook 2 "redirect into the review gate's script" "$(bash_in 'echo x > .github/scripts/review-gate.cjs')"
+hook 2 "delete the review gate's script" "$(bash_in 'rm .github/scripts/review-gate.cjs')"
+hook 0 "edit the review gate script's tests" "$(file_in Edit "$REPO/.github/scripts/review-gate.test.cjs")"
+hook 0 "edit another script under .github/scripts" "$(file_in Edit "$REPO/.github/scripts/label.cjs")"
+hook 2 "delete the gate script's folder" "$(bash_in 'rm -rf .github/scripts')"
+hook 2 "move the gate script's folder" "$(bash_in 'mv .github/scripts /tmp/old-scripts')"
+hook 2 "a pattern over the gate script" "$(bash_in 'sed -i s/a/b/ .github/scripts/review-gate.*')"
+hook 0 "read every script in the folder" "$(bash_in 'cat .github/scripts/*')"
+hook 0 "copy a script into the folder" "$(bash_in 'cp label.cjs .github/scripts/')"
+hook 2 "copy a file named like the gate script into its folder" "$(bash_in 'cp /tmp/x/review-gate.cjs .github/scripts/')"
+hook 2 "copy a scripts folder into .github" "$(bash_in 'cp -r /tmp/x/scripts .github/')"
+hook 2 "unpack an archive into the gate script's folder" "$(bash_in 'tar -xf /tmp/x.tar -C .github/scripts')"
+hook 2 "unzip into .github" "$(bash_in 'unzip /tmp/x.zip -d .github')"
+hook 2 "download over the gate script" "$(bash_in 'curl -fsSL -o .github/scripts/review-gate.cjs https://example.com/x')"
+hook 2 "download into the gate script's folder" "$(bash_in 'wget -P .github/scripts https://example.com/review-gate.cjs')"
+hook 2 "copy a file named like a gate workflow into the workflows folder" "$(bash_in 'cp /tmp/x/review-gate.yml .github/workflows/')"
+hook 2 "copy a file named like pr-events into the workflows folder" "$(bash_in 'install -m 644 /tmp/x/pr-events.yml .github/workflows')"
+hook 2 "copy a pattern into the workflows folder" "$(bash_in 'cp /tmp/x/*.yml .github/workflows/')"
+hook 0 "copy a workflows folder out" "$(bash_in 'cp -r .github/workflows /tmp/backup')"
+hook 0 "unpack an archive elsewhere" "$(bash_in 'tar -xf /tmp/x.tar -C /tmp/out')"
+hook 2 "unpack with tar's bare x into .github" "$(bash_in 'tar xzf /tmp/x.tgz -C .github')"
+hook 2 "copy a folder's contents into the gate script's folder" "$(bash_in 'cp -r src/. .github/scripts/')"
+hook 2 "rsync a folder's contents into the workflows folder" "$(bash_in 'rsync -a /tmp/x/ .github/workflows/')"
+hook 2 "curl into the gate script's folder with --output-dir" "$(bash_in 'curl --output-dir .github/scripts -O https://example.com/review-gate.cjs')"
+hook 0 "make an archive from .github" "$(bash_in 'tar -czf /tmp/out.tgz -C .github workflows')"
+hook 0 "make an archive from .github with bare c" "$(bash_in 'tar czf /tmp/out.tgz -C .github workflows')"
+hook 0 "copy a folder into .github by its own name" "$(bash_in 'cp -r /tmp/x/ISSUE_TEMPLATE .github/')"
+hook 0 "download an ordinary file" "$(bash_in 'curl -fsSL -o /tmp/x.json https://example.com/x')"
+hook 0 "read a download beside a gate file" "$(bash_in 'curl -fsSL https://example.com/x | diff - .github/scripts/review-gate.cjs')"
+out=$(printf '%s' "$(bash_in 'rm .github/scripts/review-gate.cjs')" | "$HARNESS/hard-stops.sh" 2>&1)
+if printf '%s' "$out" | grep -q 'The hooks are on because .*loop/active names the run folder' && printf '%s' "$out" | grep -q 'rm ".*loop/active"'; then ok; else bad "a refusal names the marker and how to remove it" "$out"; fi
 hook 2 "edit another CI system's config" "$(file_in Edit "$REPO/.gitlab-ci.yml")"
 hook 2 "write a CircleCI config" "$(bash_in 'echo x > .circleci/config.yml')"
 hook 2 "write a Buildkite pipeline" "$(file_in Write "$REPO/.buildkite/pipeline.yml")"
@@ -402,7 +439,7 @@ hook 0 "author GraphQL reply from files with no marker" "$(bash_in "gh api graph
 # mutation in the same forms still gets the reply checks.
 cp "$WORK/gql-viewer.graphql" "$WORK/gql-reply.graphql" "$WORK/dir name/"
 hook 0 "author GraphQL query piped into sort" "$(bash_in "gh api graphql -F query=@$WORK/gql-viewer.graphql -f o=x | sort" "$REPO" author)"
-hook 0 "author GraphQL query piped into sed" "$(bash_in "gh api graphql -F query=@$WORK/gql-viewer.graphql -f o=x | sed s/a/b/" "$REPO" author)"
+hook 0 "author GraphQL query piped into cut" "$(bash_in "gh api graphql -F query=@$WORK/gql-viewer.graphql -f o=x | cut -c1-80" "$REPO" author)"
 hook 0 "author GraphQL query piped into tr" "$(bash_in "gh api graphql -F query=@$WORK/gql-viewer.graphql -f o=x --jq .data | tr -d ' '" "$REPO" author)"
 # Issue 68: an interpreter after gh could swap the query's folder, so a query
 # file piped into one gets the reply checks, with a reason that names the pipe.
@@ -447,6 +484,21 @@ hook 2 "author pipes gh into an interpreter that could swap the folder" "$(bash_
 hook 2 "author pipes gh into a filter, then into ln" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | sort | ln -sfn $WORK/gql-B $WORK/gql-link" "$REPO" author)"
 hook 0 "author GraphQL query through a linked folder piped into sort" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | sort" "$REPO" author)"
 hook 0 "author GraphQL query through a linked folder piped into jq and grep" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | jq .data | grep login" "$REPO" author)"
+# Issue 104: sed's e command and sort --compress-program run a program, and
+# sort -o or a second uniq file writes one, so none of them is a filter.
+hook 2 "author pipes gh into sed that runs a command" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | sed '1e ln -sfn $WORK/gql-B $WORK/gql-link' /etc/hostname" "$REPO" author)"
+hook 2 "author pipes gh into sort with a compress program" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | sort --compress-program=$WORK/swap.sh /etc/hostname" "$REPO" author)"
+hook 2 "author pipes gh into sort with an abbreviated compress flag" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | sort --compress=$WORK/swap.sh" "$REPO" author)"
+hook 2 "author pipes gh into sort -o" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | sort -ro $WORK/out.txt" "$REPO" author)"
+hook 2 "author pipes gh into uniq with an output file" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | uniq - $WORK/out.txt" "$REPO" author)"
+hook 2 "author pipes gh into sort with a flag from a variable" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | sort \$OPT" "$REPO" author)"
+hook 0 "author GraphQL query piped into sort with keys" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | sort -rn -k 2,2 -t, --unique" "$REPO" author)"
+hook 0 "author GraphQL query piped into uniq -c" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | sort | uniq -c" "$REPO" author)"
+# Issue 104: with no query file, the pipe rule has nothing to guard, so a
+# read-only inline or echoed query may pipe into any command.
+hook 0 "author inline GraphQL query piped into ln" "$(bash_in "gh api graphql -f query='query{viewer{login}}' -F b=@$WORK/relabel-reply.md | ln -sfn $WORK/gql-B $WORK/gql-link" "$REPO" author)"
+hook 0 "author echoed GraphQL query piped into tee" "$(bash_in "echo 'query{viewer{login}}' | gh api graphql -F query=@- -F b=@$WORK/relabel-reply.md | tee $WORK/out.txt" "$REPO" author)"
+hook 2 "author inline GraphQL query piped into a command from a variable" "$(bash_in "gh api graphql -f query='query{viewer{login}}' -F b=@$WORK/relabel-reply.md | \$RUN" "$REPO" author)"
 hook 2 "author redirects into the query file" "$(bash_in "gh api graphql -F query=@$WORK/gql-swap.graphql -F b=@$WORK/relabel-reply.md > $WORK/gql-swap.graphql" "$REPO" author)"
 printf '{"query": "mu\\u0074ation { x }"}\n' >"$WORK/gql-escaped.json"
 hook 2 "author GraphQL --input file that spells mutation with an escape" "$(bash_in "gh api graphql --input $WORK/gql-escaped.json -F b=@$WORK/relabel-reply.md | sort" "$REPO" author)"
@@ -474,6 +526,13 @@ hook 2 "author runs a second gh at the path the cd names" "$(bash_in "cd /usr/bi
 # : @ % + ^ too and :gh, %gh count as a second gh.
 hook 2 "author runs a second gh through xargs -I: env :gh" "$(bash_in "gh api graphql -f query='query{viewer{login}}' --jq '\"/usr/bin/\"' | xargs -I: env :gh api graphql -F query=@$WORK/gql-reply.graphql -F b=@$WORK/relabel-reply.md" "$REPO" author)"
 hook 2 "author runs a second gh through xargs -I% env %gh" "$(bash_in "gh api graphql -f query='query{viewer{login}}' --jq '\"/usr/bin/\"' | xargs -I% env %gh api graphql -F query=@$WORK/gql-reply.graphql -F b=@$WORK/relabel-reply.md" "$REPO" author)"
+# Issue 104: xargs -I takes any placeholder, so after one any word can become
+# gh, and the pipe rule no longer refuses xargs after an inline query.
+for x104 in "-IX env Xgh" "-I_ env _gh" "-I- env -gh" "-I{} {}" "--replace=Z env Zgh" "--rep=Z env Zgh" "--r Z env Zgh"; do
+  hook 2 "author runs a second gh through xargs $x104" "$(bash_in "gh api graphql -f query='query{viewer{login}}' --jq '\"/usr/bin/\"' | xargs $x104 api graphql -F query=@$WORK/gql-reply.graphql -F b=@$WORK/relabel-reply.md" "$REPO" author)"
+done
+hook 2 "author runs a second gh through parallel" "$(bash_in "gh api graphql -f query='query{viewer{login}}' --jq .x | parallel -IX env Xgh api graphql -F query=@$WORK/gql-reply.graphql -F b=@$WORK/relabel-reply.md" "$REPO" author)"
+hook 0 "author inline GraphQL query piped into xargs echo" "$(bash_in "gh api graphql -f query='query{viewer{login}}' -F b=@$WORK/relabel-reply.md | xargs -n1 echo" "$REPO" author)"
 hook 0 "author GraphQL query with a : in its --jq, piped" "$(bash_in "gh api graphql -F query=@$WORK/gql-viewer.graphql -f o=x --jq '\"login:\" + .data.viewer.login' | sort" "$REPO" author)"
 # PR 52 review: text that becomes a marker only when the shell or gh reads it.
 hook 2 "author writes a re-label with printf escapes and posts it" "$(bash_in "printf '\\052\\052now blocking\\052\\052 x' > $WORK/fresh-reply.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
@@ -695,6 +754,7 @@ hook_says() {
 # can tell its hooks run an older copy (LOOP.md: Starting a run).
 plugin_version=$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "$HARNESS/../plugin.json" | head -n 1)
 hook_says "a refusal names the harness version" "agent-loop harness $plugin_version blocked this step." "$(bash_in "git push --dry-run origin HEAD:main" "$REPO")"
+hook_says "author pipe refusal names filters, not sed" "(jq, grep, sort, tr...)" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | sed 1d" "$REPO" author)" "sed, "
 own_reply="gh api repos/o/r/pulls/3/comments/9/replies -f body='Fixed. Not a **now blocking** label.'"
 hook_says "author reply after cd with a marker later says to post it alone" "Post the reply as a command of its own." "$(bash_in "cd $REPO && $own_reply" "$REPO" author)" "Only the cold reviewer re-labels a finding"
 hook_says "author reply after git log with a marker later says to post it alone" "Post the reply as a command of its own." "$(bash_in "git log --oneline -1; $own_reply" "$REPO" author)" "Only the cold reviewer re-labels a finding"
@@ -803,6 +863,20 @@ printf '{"body": "**now blocking** x", "in_reply_to": 9}\n' >"$WORK/irt.json"
 hook_says "author posts a re-label reply file to review comments after -iH and its header" "Only the cold reviewer re-labels a finding" "$(bash_in "gh api -iH X:y repos/o/r/pulls/3/comments --input $WORK/irt.json" "$REPO" author)"
 hook 0 "author reads an issue with -iq" "$(bash_in "gh api -iq .title repos/o/r/issues/12" "$REPO" author)"
 hook 0 "author replies after -it and its template" "$(bash_in "gh api -it '{{.id}}' $r57 -f body='Fixed.'" "$REPO" author)"
+# Issue 104: words() drops quotes, so a header value with a space read as the
+# endpoint, or one that reads as a flag as the method. The quoted read finds
+# the call gh makes.
+hook_says "author posts a re-label reply file after a quoted header with a space" "Only the cold reviewer re-labels a finding" "$(bash_in "gh api -H 'X: y' repos/o/r/pulls/3/comments --input $WORK/irt.json" "$REPO" author)"
+hook_says "author posts a re-label reply file after a header that spells -X GET" "Only the cold reviewer re-labels a finding" "$(bash_in "gh api -H 'Y: -X GET' repos/o/r/pulls/3/comments --input $WORK/irt.json" "$REPO" author)"
+hook_says "author writes a file without a branch after a quoted header" "goes to the default branch" "$(bash_in "gh api -H 'X: y' repos/o/r/contents/a.txt -X PUT -f message=m -f content=YQ==" "$REPO" author)"
+hook 0 "author reads review comments after a quoted header with a space" "$(bash_in "gh api -H 'Accept: application/vnd.github+json' repos/o/r/pulls/3/comments" "$REPO" author)"
+hook 0 "author replies after a quoted header with a space" "$(bash_in "gh api -H 'Accept: application/vnd.github+json' $r57 -f body='Fixed.'" "$REPO" author)"
+hook 0 "author writes a file to a branch after a quoted header" "$(bash_in "gh api -H 'X: y' repos/o/r/contents/a.txt -X PUT -f message=m -f content=YQ== -f branch=feat" "$REPO" author)"
+# PR 108 review: the first read still drops quotes, so the README's way round
+# a refusal that rests on a quoted header is to put the header after the
+# endpoint.
+printf '{"body": "x", "event": "COMMENT"}\n' >"$WORK/comment104.json"
+hook 0 "reviewer posts a review with a quoted header after the endpoint" "$(bash_in "gh api -X POST repos/o/r/pulls/3/reviews -H 'Accept: application/vnd.github+json' --input $WORK/comment104.json" "$REPO" cold-reviewer)"
 # 2. A case pattern's ) doesn't end a $(...) in bash, but the scanner ends it
 # there: a fourth way to end a -f value early.
 r84_case=$(cat <<'CMD84'
@@ -860,6 +934,17 @@ hook 2 "author posts to a backticked reply endpoint beside an unclosed quote" "$
 echo \"unclosed" "$REPO" author)"
 hook 2 "author takes a flag from the environment beside an unclosed quote" "$(bash_in "gh api repos/o/r/pulls/3/comments/9 \$X $WORK/relabel-reply.json
 echo \"unclosed" "$REPO" author)"
+# Issue 104: an honest write refused for a query string or an unclosed quote
+# gets the reason that names its own fix.
+r104_qs="Quote the endpoint, or drop its query string"
+r104_open="is never closed, so the hard stops can't read it"
+hook_says "author closes an issue with an unquoted query string" "$r104_qs" "$(bash_in "gh api -X PATCH repos/o/r/issues/3?x=1 -f state=closed" "$REPO" author)" "$r57_ep"
+hook_says "author replies with an unquoted query string" "$r104_qs" "$(bash_in "gh api $r57?x=1 -f body='Fixed.'" "$REPO" author)" "$r57_ep"
+hook 0 "author closes an issue with a quoted query string" "$(bash_in "gh api -X PATCH 'repos/o/r/issues/3?x=1' -f state=closed" "$REPO" author)"
+hook_says "author closes an issue beside an unclosed quote" "$r104_open" "$(bash_in "gh api -X PATCH repos/o/r/issues/3 -f state=closed
+echo \"unclosed" "$REPO" author)" "Write the endpoint out"
+hook_says "author replies beside an unclosed quote" "$r104_open" "$(bash_in "gh api $r57 -f body='Fixed.'
+echo \"unclosed" "$REPO" author)" "can't read this reply's body"
 # Issue 59: with bash history on, a later line reruns the reply with its text
 # changed, so the body the hook read isn't the one gh posts. A reply or a
 # GraphQL write beside anything that turns history on is refused, with no
@@ -1180,6 +1265,7 @@ case "$*" in
   # main-rules-2.json is the second page.
   *"/rules/branches/"*) [ -f "$FAKE_GH/main-rules.json" ] || { echo '{"message":"Not Found"}'; exit 1; }; cat "$FAKE_GH/main-rules.json"
     case "$*" in *--paginate*) [ ! -f "$FAKE_GH/main-rules-2.json" ] || cat "$FAKE_GH/main-rules-2.json" ;; esac ;;
+  *"/commits/abc1234/pulls"*|*"/commits/def5678/pulls"*) [ ! -f "$FAKE_GH/settings-pulls-fail" ] || exit 1; all="$*"; sha=${all#*/commits/}; sha=${sha%%/*}; cat "$FAKE_GH/settings-pulls-$sha" 2>/dev/null || echo 'null null' ;;
   *"/commits/"*"/pulls"*) [ ! -f "$FAKE_GH/merged-pr" ] || echo prhead ;;
   *"/commits/main "*) echo mainsha ;;
   *"/branches/"*"/protection"*) [ -f "$FAKE_GH/main-prot.json" ] || { echo '{"message":"Branch not protected"}'; exit 1; }; cat "$FAKE_GH/main-prot.json" ;;
@@ -1189,6 +1275,10 @@ case "$*" in
   *"pr list"*statusCheckRollup*) cat "$FAKE_GH/pr-list.json" 2>/dev/null || echo '[]' ;;
   *"pr list"*) : ;;
   *"repo view"*) echo main ;;
+  # loop-settings.md: the repo's .loop/settings.md on main; missing means a 404.
+  *"commits?path=.loop/settings.md"*) if [ -f "$FAKE_GH/settings-commits-fail" ]; then echo 'gh: API rate limit exceeded (HTTP 403)' >&2; exit 1; fi
+    cat "$FAKE_GH/settings-commits" 2>/dev/null || echo 'abc1234 2026-12-13T10:00:00Z loop: drop require-ci' ;;
+  *"/contents/.loop/settings.md"*) [ -f "$FAKE_GH/loop-settings.md" ] || { echo '{"message":"Not Found"}'; exit 1; }; cat "$FAKE_GH/loop-settings.md" ;;
   *"/contents/"*) cat "$FAKE_GH/content" ;;
   *) echo "fake gh: unhandled: $*" >&2; exit 1 ;;
 esac
@@ -1355,6 +1445,52 @@ good_state; echo ci/external > "$FAKE/main-status"; printf -- '- ignore-main-che
 gate 0 "a commit status GOAL.md says to ignore on main"; status_run 0 "loop-status: a commit status GOAL.md says to ignore"
 sed -i.bak '/ignore-main-check/d' "$RUN/GOAL.md"
 
+# loop-status.sh compares the run's locked GOAL.md with .loop/settings.md on
+# main and flags lines that pin a harness default. None of it counts against done.
+settings_out() { out=$(PATH="$FAKE/bin:$PATH" "$HARNESS/loop-status.sh" "$REPO" 2>&1); code=$?; }
+good_state; grep -E '^- [a-z-]+:' "$RUN/GOAL.md" > "$FAKE/loop-settings.md"; settings_out
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q 'GOAL.md is current' && printf '%s' "$out" | grep -q "marker: .*loop/active"; then ok; else bad "loop-status: GOAL.md matching .loop/settings.md is current (exit $code)" "$out"; fi
+printf -- '- require-ci: no [given]\n- deny: `kubectl apply` [given]\n' >> "$FAKE/loop-settings.md"; settings_out
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q 'differs: require-ci: GOAL.md has "yes", .loop/settings.md on main has "no" (looser on main: keep GOAL.md' \
+  && printf '%s' "$out" | grep -q 'differs: deny: only .loop/settings.md on main has "kubectl apply" (stricter on main)' \
+  && printf '%s' "$out" | grep -q 'only when the human edits it'; then ok; else bad "loop-status: a setting changed on main since intake is reported (exit $code)" "$out"; fi
+sed -i.bak '/prisma migrate deploy/d' "$FAKE/loop-settings.md"; settings_out
+if printf '%s' "$out" | grep -q 'differs: deny: only GOAL.md has "prisma migrate deploy" (looser on main'; then ok; else bad "loop-status: a deny line dropped on main is reported as looser" "$out"; fi
+grep -E '^- [a-z-]+:' "$RUN/GOAL.md" > "$FAKE/loop-settings.md"
+printf -- '- branch-prefix: loop/ [default]\n' >> "$RUN/GOAL.md"; printf -- '- branch-prefix: loop/ [default]\n' >> "$FAKE/loop-settings.md"; settings_out
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q 'pins a default: GOAL.md: branch-prefix: loop/' \
+  && printf '%s' "$out" | grep -q 'pins a default: .loop/settings.md on main: branch-prefix: loop/'; then ok; else bad "loop-status: a line that pins a default is reported in both files (exit $code)" "$out"; fi
+sed -i.bak '/branch-prefix/d' "$RUN/GOAL.md" "$FAKE/loop-settings.md"
+printf -- '- require-up-to-date: yes [default]\n' >> "$RUN/GOAL.md"; printf -- '- require-up-to-date: yes [default]\n' >> "$FAKE/loop-settings.md"; settings_out
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q 'stale default: GOAL.md: require-up-to-date: "yes" is marked \[default\], but the harness default is now "no"'; then ok; else bad "loop-status: a default that has since changed is reported (exit $code)" "$out"; fi
+sed -i.bak '/require-up-to-date/d' "$RUN/GOAL.md"
+printf -- '- require-ci: no [given]\n' >> "$FAKE/loop-settings.md"
+printf '%s\n' 'def5678 2026-12-13T11:00:00Z settings: fix a typo' 'abc1234 2026-12-13T10:00:00Z loop: drop require-ci' > "$FAKE/settings-commits"
+echo '41 fix-typo' > "$FAKE/settings-pulls-def5678"; echo '40 loop/abc-12' > "$FAKE/settings-pulls-abc1234"; settings_out
+if printf '%s' "$out" | grep -q '.loop/settings.md commits on main since the run started' \
+  && printf '%s' "$out" | grep -q 'def5678 2026-12-13T11:00:00Z settings: fix a typo (PR #41 from fix-typo)' \
+  && printf '%s' "$out" | grep -q 'abc1234 2026-12-13T10:00:00Z loop: drop require-ci (PR #40 from loop/abc-12, a loop branch)'; then ok; else bad "loop-status: every commit to .loop/settings.md since the run started is named, with loop branches marked" "$out"; fi
+rm -f "$FAKE/settings-pulls-def5678" "$FAKE/settings-pulls-abc1234"; settings_out
+if printf '%s' "$out" | grep -q 'abc1234 2026-12-13T10:00:00Z loop: drop require-ci (no PR found)'; then ok; else bad "loop-status: a settings commit with no PR says so" "$out"; fi
+touch "$FAKE/settings-pulls-fail"; settings_out; rm -f "$FAKE/settings-pulls-fail"
+if printf '%s' "$out" | grep -q "abc1234 2026-12-13T10:00:00Z loop: drop require-ci (couldn't read its PR)"; then ok; else bad "loop-status: a settings commit whose PR can't be read says so, not 'no PR found'" "$out"; fi
+touch "$FAKE/settings-commits-fail"; settings_out; rm -f "$FAKE/settings-commits-fail"
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q "couldn't read .loop/settings.md's commits on main since the run started .*unknown: gh: API rate limit exceeded" \
+  && ! printf '%s' "$out" | grep -q "hasn't changed on main"; then ok; else bad "loop-status: a failed read of the settings commits is said, never as 'hasn't changed' (exit $code)" "$out"; fi
+: > "$FAKE/settings-commits"; settings_out
+if printf '%s' "$out" | grep -q ".loop/settings.md hasn't changed on main since the run started"; then ok; else bad "loop-status: no settings commits since the run started is said" "$out"; fi
+sed -i.bak 's/merging-deploys: no/merging-deploys: yes/' "$RUN/GOAL.md"; printf -- '- reviewer-login: other-bot [given]\n- ignore-main-check: upload [given]\n' >> "$FAKE/loop-settings.md"; settings_out
+if printf '%s' "$out" | grep -q 'differs: merging-deploys: GOAL.md has "yes", .loop/settings.md on main has "no" (looser on main' \
+  && printf '%s' "$out" | grep -q 'differs: reviewer-login: GOAL.md has "(none)", .loop/settings.md on main has "other-bot" (changes a name the hard stops guard' \
+  && printf '%s' "$out" | grep -q 'differs: ignore-main-check: only .loop/settings.md on main has "upload" (looser on main'; then ok; else bad "loop-status: each differing line says whether main's is looser or stricter" "$out"; fi
+sed -i.bak 's/merging-deploys: yes/merging-deploys: no/' "$RUN/GOAL.md"; rm -f "$FAKE/settings-commits"
+grep -E '^- [a-z-]+:' "$RUN/GOAL.md" > "$FAKE/loop-settings.md"
+mv "$RUN/GOAL.md" "$RUN/GOAL.md.away"; settings_out
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q 'has no GOAL.md, but the hooks stay on' && printf '%s' "$out" | grep -q 'marker: '; then ok; else bad "loop-status: a marker naming a folder with no GOAL.md is said (exit $code)" "$out"; fi
+mv "$RUN/GOAL.md.away" "$RUN/GOAL.md"
+rm -f "$FAKE/loop-settings.md"; settings_out
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q "couldn't read .loop/settings.md on main"; then ok; else bad "loop-status: an unreadable .loop/settings.md is said and doesn't fail (exit $code)" "$out"; fi
+
 # Issue 95: a failed check on main holds merges only if a pull request could
 # have caught it: one main's rules require on pull requests, one that also
 # shows on the PR, or one a "- gate-main-check:" line names. Any other, such
@@ -1456,6 +1592,9 @@ good_state; files '[{"filename":".github/workflows/ci.yml","status":"modified","
 good_state; files '[{"filename":".github/workflows/ci.yml","status":"modified","changes":1,"patch":"@@ -9 +9 @@\n-      - run: make\n+      - run: make test"}]'; gate 0 "a PR that changes a workflow's steps"
 good_state; files '[{"filename":".github/workflows/loop-review.yml","status":"modified","changes":1,"patch":"@@ -1 +1 @@\n-a\n+b"}]'; gate 1 "a PR that changes loop-review.yml"
 good_state; files '[{"filename":".github/workflows/x.yml","previous_filename":".github/workflows/auto-approve.yml","status":"renamed","changes":0}]'; gate 1 "a PR that renames a gate workflow"
+good_state; files '[{"filename":".github/workflows/review-gate.yml","status":"modified","changes":1,"patch":"@@ -1 +1 @@\n-a\n+b"}]'; gate 1 "a PR that changes the engineering review gate workflow"
+good_state; files '[{"filename":".github/scripts/review-gate.cjs","status":"modified","changes":1,"patch":"@@ -1 +1 @@\n-a\n+b"}]'; gate 1 "a PR that changes the review gate's script"
+good_state; files '[{"filename":".github/scripts/review-gate.test.cjs","status":"modified","changes":1,"patch":"@@ -1 +1 @@\n-a\n+b"}]'; gate 0 "a PR that changes only the review gate script's tests"
 good_state; files '[{"filename":".github/workflows/old.yml","status":"removed","changes":9}]'; gate 0 "a PR that deletes a workflow"
 good_state; files '[{"filename":".circleci/config.yml","status":"added","changes":1,"patch":"+x"}]'; gate 1 "a PR that changes another CI system"
 good_state; files '[{"filename":".github/workflows/big.yml","status":"modified","changes":4000}]'; gate 1 "a PR whose workflow diff the API won't show"
@@ -1897,19 +2036,29 @@ away 0 "the same: ls" "$(cur 'ls' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
 # whole hook stays under its own timeout. A git that takes a second a call
 # in the first check uses up the time; in a second check it notes its limit.
 mkdir -p "$WORK/slowgit"
-printf '#!/bin/sh\nif [ -n "${AL_RECHECK:-}" ]; then printf "%%s\\n" "${AL_HOOK_TIME_LIMIT:-unset}" >>"$SLOW_LOG"; else sleep 1; fi\nexec %s "$@"\n' "$(command -v git)" >"$WORK/slowgit/git"
+printf '#!/bin/sh\nif [ -n "${AL_RECHECK:-}" ]; then printf "limit %%s %%s\\n" "${AL_HOOK_TIME_LIMIT:-unset}" "$(date +%%s)" >>"$SLOW_LOG"; else sleep 1; echo slept >>"$SLOW_LOG"; fi\nexec %s "$@"\n' "$(command -v git)" >"$WORK/slowgit/git"
 chmod +x "$WORK/slowgit/git"
 : >"$WORK/slow.log"
 away 2 "AGENT_LOOP_RUN_DIR set, outside the repo, the repo as root, the time limit used up: refused" \
   "$(cur 'ls' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN" "AL_HOOK_TIME_LIMIT=2" "PATH=$WORK/slowgit:$PATH" "SLOW_LOG=$WORK/slow.log"
-if [ ! -s "$WORK/slow.log" ]; then ok; else bad "the time limit used up: no second check starts" "$(cat "$WORK/slow.log")"; fi
+if ! grep -q '^limit ' "$WORK/slow.log"; then ok; else bad "the time limit used up: no second check starts" "$(cat "$WORK/slow.log")"; fi
 : >"$WORK/slow.log"
+slow_start=$(date +%s)
 away 0 "AGENT_LOOP_RUN_DIR set, outside the repo, the repo as root, a slow first check: ls" \
   "$(cur 'ls' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN" "PATH=$WORK/slowgit:$PATH" "SLOW_LOG=$WORK/slow.log"
-slow_limit=$(head -n 1 "$WORK/slow.log")
-case "$slow_limit" in
-  ''|*[!0-9]*) bad "a slow first check: the second check gets what is left of the limit (got '$slow_limit')" ;;
-  *) if [ "$slow_limit" -lt 40 ] && [ "$slow_limit" -gt 20 ]; then ok; else bad "a slow first check: the second check gets what is left of the limit (got $slow_limit)"; fi ;;
+# Issue 104: the limit is pinned to the time left, not a wide range. Before
+# the second check, each slept call took at least a second, so at most
+# 40 - slept is left; and no more than the seconds since slow_start (plus one
+# for rounding) have gone, so at least 40 - that is left.
+slow_slept=$(awk '/^limit / { exit } /^slept$/ { n++ } END { print n + 0 }' "$WORK/slow.log")
+read -r _ slow_limit slow_at <<SLOW_EOF
+$(grep -m 1 '^limit ' "$WORK/slow.log")
+SLOW_EOF
+case "$slow_limit:$slow_at" in
+  *[!0-9:]* | :* | *:) bad "a slow first check: the second check gets what is left of the limit (got '$slow_limit' at '$slow_at')" ;;
+  *) slow_low=$((40 - (slow_at - slow_start) - 1)) slow_high=$((40 - slow_slept))
+     if [ "$slow_slept" -ge 2 ] && [ "$slow_limit" -ge "$slow_low" ] && [ "$slow_limit" -le "$slow_high" ]; then ok
+     else bad "a slow first check: the second check gets what is left of the limit (got $slow_limit, want $slow_low to $slow_high after $slow_slept slept calls)"; fi ;;
 esac
 rm -rf "$WORK/slowgit" "$WORK/slow.log"
 # Started inside the loop's own repo, the hook checks only that repo: the main

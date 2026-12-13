@@ -1,6 +1,6 @@
 # engineering
 
-Engineering defaults for starting or extending a project, each with the reason behind it: shipping, the repository, dead code, APIs, CI, dependencies, designing so an agent can verify its own work, security, GitHub repository setup, and iOS and macOS setup. Three of them are required in every repo, not defaults: dead code checks on every app and service, APIs declared in a schema with server and client code generated from it, and CI that tests only the targets a change affects, with a schema change testing every side. `SKILL.md` (Required rules) and [decision record 0011](../../docs/decisions/0011-engineering-required-rules.md) say how they differ.
+Engineering defaults for starting or extending a project, each with the reason behind it: shipping, the repository, dead code, APIs, CI, dependencies, designing so an agent can verify its own work, security, GitHub repository setup, and iOS and macOS setup. Three of them are required in every repo, not defaults: dead code checks on every app and service, APIs declared in a schema with server and client code generated from it, and CI that tests only the targets a change affects, with a schema change testing every side. `SKILL.md` (Required rules) and [decision record 0015](../../docs/decisions/0015-engineering-required-rules.md) say how they differ.
 
 The rules are plain text in one skill. They reach a session in four ways, and none of them needs the agent loop's harness:
 

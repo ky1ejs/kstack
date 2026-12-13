@@ -6,6 +6,8 @@ The restart part of this record is superseded by [0006](0006-agent-loop-start-on
 
 The part that makes the check one list call, and its turn count, is superseded by [0008](0008-agent-loop-answer-check-may-take-a-few-reads.md): a tracker guide may name a few reads instead, made in one turn.
 
+The 10-minute cadence while a decision is open is superseded by [0011](0011-agent-loop-checks-for-answers-every-5-minutes.md): the default is now 5 minutes. The 20-minute check while the run waits only on the human is superseded by [0012](0012-agent-loop-waits-for-answers-checking-every-10-minutes.md): the default is now every 10 minutes for 8 hours.
+
 ## Context
 
 The loop read answered decisions only in a round's reconcile, and a round started when a subagent reported back. An author or a full cold review can take 30 to 45 minutes, so an answer given in the tracker sat unread until then, and the human ended up telling the session "I made decisions" to get them read. A run with nothing in flight stopped with status waiting and never looked again. Issue 44 asked for a separate cadence.
