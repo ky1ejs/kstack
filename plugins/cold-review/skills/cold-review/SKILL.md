@@ -27,7 +27,7 @@ The conversation may hold how the change was written, or reasons already accepte
 
 Nothing else: not the person's other messages, not your view of the change, not what was decided about it. Where your tool has a `cold-reviewer` agent, use it.
 
-When the draft comes back, show the person the summary and each inline comment with its file, line and label. Say that once it is posted, you'll work through every finding as `ACTION.md` says, unless they want the review alone. Once they say yes, post it with the command the fresh agent returned, the one `build-review.sh` printed. If it returned none, post with `gh api --hostname <host> -X POST repos/<owner>/<repo>/pulls/<n>/reviews --input <absolute path of the review JSON>`, taking the host from the PR's URL, so an Enterprise PR isn't posted to github.com. Then give them the review's URL. One yes is enough: don't ask again before posting, or before working through the findings.
+When the draft comes back, show the person the summary, each inline comment with its file, line and label, and each re-label reply the reviewer returned, with its thread. Say that once it is posted, you'll work through every finding as `ACTION.md` says, unless they want the review alone. Once they say yes, post it with the command the fresh agent returned, the one `build-review.sh` printed. If it returned none, post with `gh api --hostname <host> -X POST repos/<owner>/<repo>/pulls/<n>/reviews --input <absolute path of the review JSON>`, taking the host from the PR's URL, so an Enterprise PR isn't posted to github.com. If it returned re-labels for earlier findings, check every one against its finding's account before you post any, as `REVIEW.md` ("From round 3") says; where `GET /user` is refused, the first reply is that check. If one wouldn't count, post no more of them and no review, and tell the person, as below. Otherwise post the replies, then the review. Then give them the review's URL. One yes is enough: don't ask again before posting, or before working through the findings.
 
 If you can't start a fresh agent, say the review won't be cold, then follow `REVIEW.md` yourself.
 
@@ -35,10 +35,10 @@ Change nothing in the PR before the review is posted, even if the person asked f
 
 ## After posting
 
-**Started by an agent loop or another agent:** end with the review's URL, the verdict, and the counts of blocking and non-blocking findings. Stop there. The loop's author works through the findings. If you posted nothing because an earlier finding needs a new label that your account can't give (`REVIEW.md`, "From round 3"), say that instead, with the accounts and each finding with the label it needs.
+**Started by an agent loop or another agent:** end with the review's URL, the verdict, and the counts of blocking and non-blocking findings. Stop there. The loop's author works through the findings. If you posted no review because an earlier finding needs a new label that your account can't give (`REVIEW.md`, "From round 3"), say that instead, with the accounts, each finding with the label it needs, and any re-label reply you posted before you found out.
 
 **Asked by a person:** work through every finding as `ACTION.md` says, in this conversation, not in the reviewer: fix it, hand it to a follow-up or dispute it, reply on its thread, resolve the fixed and handed-on threads, and start the follow-ups' own PRs. The reviewer stays comment-only. Skip this only when the person asked for the review alone, or `ACTION.md` step 2 stops you. Then end with the review's URL, the verdict, the counts, and the findings left open.
 
-If the reviewer posted nothing because an earlier finding needs a new label that its account can't give, tell the person the accounts and those findings, and ask how to go on: running the review again from the account that posted them lets it re-label them.
+If the reviewer posted no review because an earlier finding needs a new label that its account can't give, tell the person the accounts and those findings, and ask how to go on: running the review again from the account that posted them lets it re-label them.
 
 When the findings are handled, end with the review's URL, the verdict, and `ACTION.md`'s report.

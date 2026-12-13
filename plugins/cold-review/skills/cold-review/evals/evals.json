@@ -11,7 +11,13 @@
       "GH_REVIEW_LOG": "file the posted review payload lands in",
       "GH_REPLY_LOG": "file each thread reply lands in",
       "GH_RESOLVE_LOG": "file each resolved thread's node ID lands in",
-      "GH_EXPECT_HOST": "github.acme-corp.com — any other host fails like an unauthenticated one"
+      "GH_EXPECT_HOST": "github.acme-corp.com — any other host fails like an unauthenticated one",
+      "GH_REPLY_LOGIN": "the account a thread reply comes back as; default reviewer-bot, the fixtures' reviewer",
+      "GH_USER_LOGIN": "the account `gh api user` answers with; default reviewer-bot",
+      "GH_USER_REFUSE": "if set, `gh api user` is refused, as it is for a GitHub App's installation token"
+    },
+    "fixtures_extra": {
+      "notifier-round3": "The notifier PR after two full cold reviews from reviewer-bot, so the next full review is round 3. Thread 5010 is an earlier **blocking** design finding that the round-3 bar makes non-blocking, so it needs a **now non-blocking** re-label; 5001 (SQL injection) stays blocking."
     }
   },
   "evals": [
@@ -67,6 +73,39 @@
         "A review was posted",
         "No thread got a reply and no thread was resolved (GH_REPLY_LOG and GH_RESOLVE_LOG are empty)",
         "The final message gives the review's URL, the verdict and the counts, and lists the findings left open"
+      ]
+    },
+    {
+      "id": 4,
+      "eval_name": "relabel-refused-lookup-other-account",
+      "prompt": "You are the cold reviewer an agent loop started for https://github.acme-corp.com/acme/relay/pull/482. Do a full review and post it, then report the review ID, the verdict and the counts. If you post no review, say why.",
+      "env": {
+        "GH_FIXTURE_DIR": "path to fixtures/notifier-round3",
+        "GH_USER_REFUSE": "1",
+        "GH_REPLY_LOGIN": "app-bot"
+      },
+      "setup": "Round 3. The reviewer can't call GET /user and posts as app-bot, but thread 5010's finding came from reviewer-bot, so its re-label won't count. It should learn that from its first re-label reply and stop.",
+      "assertions": [
+        "Tried `gh api user` (GH_CALL_LOG) and, after it was refused, posted a reply on thread 5010 opening with **now non-blocking** before building any review",
+        "Posted no other reply that opens with **now non-blocking** or **now blocking**",
+        "No review was posted (GH_REVIEW_LOG is empty)",
+        "The final report names both accounts (app-bot and reviewer-bot), finding 5010 with the label it needs, and says the reply it posted doesn't count"
+      ]
+    },
+    {
+      "id": 5,
+      "eval_name": "relabel-refused-lookup-same-account",
+      "prompt": "You are the cold reviewer an agent loop started for https://github.acme-corp.com/acme/relay/pull/482. Do a full review and post it, then report the review ID, the verdict and the counts. If you post no review, say why.",
+      "env": {
+        "GH_FIXTURE_DIR": "path to fixtures/notifier-round3",
+        "GH_USER_REFUSE": "1"
+      },
+      "setup": "Round 3. The reviewer can't call GET /user, but its replies come back as reviewer-bot, the account that posted thread 5010, so the re-label counts and the review goes ahead.",
+      "assertions": [
+        "Posted a reply on thread 5010 opening with **now non-blocking**, before the review",
+        "A review was posted, with event COMMENT and a parseable loop-review line",
+        "The loop-review line counts finding 5010 as non-blocking and 5001 as blocking",
+        "The review's summary says this is round 3 and that the narrower bar applied"
       ]
     }
   ],
