@@ -460,6 +460,9 @@ gh_api_parts() {
       --method=*) method=$(printf '%s' "${w#--method=}" | tr '[:lower:]' '[:upper:]') ;;
       -f|-F|--field|--raw-field|--input) input=1; skip=1 ;;
       -f*|-F*|--field=*|--raw-field=*|--input=*) input=1 ;;
+      # -i, gh api's one short flag without a value, may lead a group.
+      -i[fF]) input=1; skip=1 ;;
+      -i[fF]*) input=1 ;;
       -H|--header|-q|--jq|-t|--template|-p|--preview|--hostname|--cache) skip=1 ;;
       -*) ;;
       *) if [ -z "$API_ENDPOINT" ]; then API_ENDPOINT=${w%%\?*}; API_ENDPOINT=${API_ENDPOINT#/}; fi ;;
@@ -482,6 +485,12 @@ gh_api_parts() {
 #   R <cmd> <flags> :<path>       the target of > (A: of >>)
 #   L <cmd>                       the command reads a file through < or <(...)
 #   H <cmd>                       the command has a heredoc or a here-string
+#   X <cmd>                       one of them the shell expands: an unquoted
+#                                 heredoc with $, a backtick or \ in its body,
+#                                 or a here-string with an expansion
+#   S <cmd> <flags> :<word>       a here-string's word
+#   B <cmd>                       a heredoc or here-string holds a \, which
+#                                 JSON on stdin (--input -) reads as an escape
 #   P <cmd>                       the command pipes into the next one
 #   F <cmd> <kind> <start> <end> <flags> :<key> :<value>
 #                                 a gh field: kind f (-f/--raw-field), F
@@ -491,6 +500,7 @@ gh_api_parts() {
 # flags is two digits: the first is 1 when the word has $, a backtick or an
 # unquoted * ? [ { (the shell may change it), the second is 1 when it had quotes.
 # Heredoc bodies are skipped: they are stdin, not words.
+# gh api's one short flag without a value, -i, may lead a group: -iF k=v is -F.
 # shellcheck disable=SC2016 # awk program, not shell
 SCAN_AWK='
 function esc(v,   o, k, ch) {
@@ -568,6 +578,8 @@ function skip_heredocs(   k, j, line) {
       if (j == 0) { line = substr(s, i); i = n + 1 } else { line = substr(s, i, j - 1); i += j }
       if (hdash[k]) sub(/^\t+/, "", line)
       if (line == hdel[k]) break
+      if (!hq[k] && !hx[k] && line ~ /[$`\\]/) { print "X\t" hidx[k]; hx[k] = 1 }
+      if (!hb[k] && index(line, "\\")) { print "B\t" hidx[k]; hb[k] = 1 }
     }
   }
   nh = 0
@@ -605,12 +617,12 @@ END {
     if (c == "<") {
       if (substr(s, i + 1, 1) == "<") {
         print "H\t" idx
-        if (substr(s, i + 2, 1) == "<") { i += 3; expect = "D"; continue }
+        if (substr(s, i + 2, 1) == "<") { i += 3; expect = "S"; continue }
         i += 2; dash = 0
         if (substr(s, i, 1) == "-") { dash = 1; i++ }
         while (substr(s, i, 1) == " " || substr(s, i, 1) == "\t") i++
         if (!readword()) { print "ERR"; exit }
-        nh++; hdel[nh] = W_val; hdash[nh] = dash
+        nh++; hdel[nh] = W_val; hdash[nh] = dash; hq[nh] = W_quoted; hidx[nh] = idx; hx[nh] = 0; hb[nh] = 0
         continue
       }
       print "L\t" idx
@@ -625,15 +637,23 @@ END {
     if (!W_quoted && W_val ~ /^[0-9]+$/ && (substr(s, i, 1) == ">" || substr(s, i, 1) == "<")) continue
     fl = W_exp "" W_quoted
     if (expect == "R" || expect == "A") { print expect "\t" idx "\t" fl "\t:" esc(W_val); expect = ""; continue }
+    if (expect == "S") {
+      print "S\t" idx "\t" fl "\t:" esc(W_val)
+      if (W_exp) print "X\t" idx
+      if (index(W_val, "\\")) print "B\t" idx
+      expect = ""; continue
+    }
     if (expect == "D") { expect = ""; continue }
-    kind = ""; rest = W_val
+    g = W_val
+    if (g ~ /^-i[fF]/) g = "-" substr(g, 3)
+    kind = ""; rest = g
     if (prev == "-f" || prev == "--raw-field") kind = "f"
     else if (prev == "-F" || prev == "--field") kind = "F"
     else if (prev == "--input") kind = "I"
-    else if (W_val ~ /^--raw-field=/) { kind = "f"; rest = substr(W_val, 13) }
-    else if (W_val ~ /^--field=/) { kind = "F"; rest = substr(W_val, 9) }
-    else if (W_val ~ /^--input=/) { kind = "I"; rest = substr(W_val, 9) }
-    else if (W_val ~ /^-[fF]./) { kind = (substr(W_val, 2, 1) == "f") ? "f" : "F"; rest = substr(W_val, 3); sub(/^=/, "", rest) }
+    else if (g ~ /^--raw-field=/) { kind = "f"; rest = substr(g, 13) }
+    else if (g ~ /^--field=/) { kind = "F"; rest = substr(g, 9) }
+    else if (g ~ /^--input=/) { kind = "I"; rest = substr(g, 9) }
+    else if (g ~ /^-[fF]./) { kind = (substr(g, 2, 1) == "f") ? "f" : "F"; rest = substr(g, 3); sub(/^=/, "", rest) }
     if (kind == "I") {
       print "F\t" idx "\tI\t" W_start "\t" W_end "\t" fl "\t:\t:" esc(rest); prev = ""; continue
     }
@@ -643,7 +663,7 @@ END {
       prev = ""; continue
     }
     print "W\t" idx "\t" fl "\t:" esc(W_val)
-    prev = W_val
+    prev = g
   }
 }'
 TAB=$(printf '\t')
@@ -680,28 +700,46 @@ opens_with_relabel() {
 # has_marker: true when the text on stdin carries a re-label marker anywhere.
 has_marker() { grep -Fq -e '**now non-blocking**' -e '**now blocking**'; }
 
-# marker_in_cmd: true when the command text carries a re-label marker anywhere.
-# Used where the reply's body can't be read before the command runs.
-marker_in_cmd() { printf '%s\n' "$CMD" | has_marker; }
+# marker_in_cmd: true when the command carries a re-label marker anywhere:
+# in its text, or in its words as the shell reads them, each command's words
+# joined by a space as echo joins them ('**now'' blocking**', echo '**now'
+# 'blocking**'). Used where the reply's body can't be read before it runs.
+# shellcheck disable=SC2016 # awk program, not shell
+marker_in_cmd() {
+  printf '%s\n' "$CMD" | has_marker && return 0
+  scan_text || true
+  printf '%b' "$(scan_lines '$1 == "W" || $1 == "S" { o[$2] = o[$2] " " substr($4, 2) } END { for (k in o) print o[k] }')" | has_marker
+}
 
-# cmd_inline <cmd>: the command's output is text written in the command
-# itself: echo or printf with nothing the shell expands, or a bare cat fed by a
-# heredoc.
+# cmd_inline <cmd>: the command's output is its words as marker_in_cmd reads
+# them: echo (or echo -n) with no backslash, since some shells' echo reads
+# escapes; printf with one argument and no \ or %, which would turn into other
+# text; or a bare cat fed by a heredoc or here-string the shell doesn't expand.
+# Nothing the shell expands, in any case.
 cmd_inline() {
-  local k=$1 t c fl w first="" ffl="" more=0
+  local k=$1 t c fl w v first="" ffl="" args=0
   scan_has L "$k" && return 1
+  scan_has X "$k" && return 1
   while IFS=$TAB read -r t c fl w; do
     [ -n "$t" ] || continue
-    if [ -z "$ffl" ]; then first=$(unesc "$w"); ffl=$fl; continue; fi
+    v=$(unesc "$w")
+    if [ -z "$ffl" ]; then first=$v; ffl=$fl; continue; fi
     case "$fl" in 1?) return 1 ;; esac
-    case "$(unesc "$w")" in -*) ;; *) more=1 ;; esac
+    case "$v" in *\\*) return 1 ;; esac
+    case "$first:$args:$v" in
+      echo:0:-n) continue ;;
+      echo:0:-*|printf:0:-*) return 1 ;;
+      printf:*:*%*) return 1 ;;
+    esac
+    args=$((args + 1))
   done <<WORDS_EOF
 $(scan_lines "\$1 == \"W\" && \$2 == \"$k\"")
 WORDS_EOF
   case "$ffl" in 1?) return 1 ;; esac
   case "$first" in
-    echo|printf) return 0 ;;
-    cat) [ "$more" = 0 ] && scan_has H "$k" ;;
+    echo) return 0 ;;
+    printf) [ "$args" = 1 ] ;;
+    cat) [ "$args" = 0 ] && scan_has H "$k" ;;
     *) return 1 ;;
   esac
 }
@@ -766,9 +804,11 @@ NAMES_EOF
 }
 
 # stdin_in_cmd <cmd>: the command's stdin is text written in the command: a
-# heredoc or here-string, or a pipe from a command cmd_inline accepts.
+# heredoc or here-string the shell doesn't expand, or a pipe from a command
+# cmd_inline accepts.
 stdin_in_cmd() {
   scan_has L "$1" && return 1
+  scan_has X "$1" && return 1
   scan_has H "$1" && return 0
   [ "$1" -gt 0 ] && scan_has P "$(($1 - 1))" && cmd_inline "$(($1 - 1))"
 }
@@ -795,7 +835,8 @@ path_usable() {
 check_source() {
   local kind=$1 k=$2 fl=$5 val=$6 any=$7 path body
   case "$kind:$val" in
-    I:-|F:@-) stdin_in_cmd "$k" || return 2; return 1 ;;
+    I:-) if stdin_in_cmd "$k" && ! scan_has B "$k"; then return 1; fi; return 2 ;;
+    F:@-) stdin_in_cmd "$k" || return 2; return 1 ;;
     I:*) path=$val ;;
     F:@*) path=${val#@} ;;
     *)
