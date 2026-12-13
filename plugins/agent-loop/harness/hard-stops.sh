@@ -792,8 +792,17 @@ names_file() {
 READ_ONLY_CMDS=" cat head tail wc ls grep jq diff test true echo printf pwd date rm rmdir unlink "
 # shellcheck disable=SC2016 # awk conditions, not shell
 file_rewritten() {
-  local base=${1##*/} t c fl w
   printf '%s\n' "$CMD" | grep -Eq '\$\(|`|[<>]\(' && return 0
+  redirect_names "$1" && return 0
+  others_read_only "$2" || return 0
+  return 1
+}
+
+# redirect_names <path>: a redirect in the command (> or >>) may write the
+# file, by its name or through a link to it.
+# shellcheck disable=SC2016 # awk conditions, not shell
+redirect_names() {
+  local base=${1##*/} t c fl w
   while IFS=$TAB read -r t c fl w; do
     [ -n "$t" ] || continue
     w=$(unesc "$w")
@@ -803,7 +812,6 @@ file_rewritten() {
   done <<NAMES_EOF
 $(scan_lines '$1 == "R" || $1 == "A"')
 NAMES_EOF
-  others_read_only "$2" || return 0
   return 1
 }
 
@@ -1066,6 +1074,219 @@ SRC_EOF
   return 1
 }
 
+# graphql_reads_only: the GraphQL call is a query the hook can read, and no
+# part of it says mutation, so it posts nothing and the reply checks above
+# leave it alone. The query is inline (-f/-F query=), in a file (-F
+# query=@<file>, --input <file>) or on stdin from a heredoc, echo, printf,
+# cat <files> or jq -n with a literal filter. A file is read at its full
+# path, or at a relative path from the folder the hook runs in and from the
+# one absolute folder a single cd names. Beside gh, the command may hold only
+# commands that read (READ_ONLY_CMDS), the cd, and commands that read gh's
+# output and don't name a query file, so nothing changes the query before gh
+# reads it. The command holds gh as a word only once, anywhere, with quotes
+# and backslashes taken out, so no wrapper (env, xargs, time...) runs a second
+# gh call past the checks. When it can't tell, the call gets the reply checks.
+GQL_FILES=""
+CD_DIR=""
+CD_CMD=""
+# shellcheck disable=SC2016 # awk conditions, not shell
+graphql_reads_only() {
+  local k t kind fl key val n=0
+  { scan_text && plain_cmd; } || return 1
+  printf '%s\n' "$CMD" | grep -qi mutation && return 1
+  [ "$(printf '%s\n' "$CMD" | tr -d "'\"\\\\" | tr -c 'A-Za-z0-9_.-' '\n' | grep -cx gh)" = 1 ] || return 1
+  printf '%b\n' "$(scan_lines '$1 == "W" || $1 == "S" || $1 == "F" { print substr($NF, 2) }')" | grep -qi mutation && return 1
+  k=$(scan_lines '$1 == "W" && !($2 in seen) { seen[$2] = 1; if ($4 == ":gh") print $2 }')
+  [ -n "$k" ] && [ "$(printf '%s\n' "$k" | grep -c .)" = 1 ] || return 1
+  if [ "$MOVES" = 1 ]; then cd_target || return 1; fi
+  GQL_FILES=""
+  while IFS=$TAB read -r t _ kind _ _ fl key val; do
+    [ -n "$t" ] || continue
+    key=$(unesc "$key"); val=$(unesc "$val")
+    case "$kind:$key" in
+      I:*) ;;
+      [fF]:query) case "$fl" in 1?) return 1 ;; esac ;;
+      *) printf '%s\n' "$key" | grep -Eq '^[A-Za-z_][A-Za-z0-9_]*$' || return 1; continue ;;
+    esac
+    n=$((n + 1))
+    case "$kind:$val" in
+      I:-|F:@-) gql_stdin_read_only "$k" "$kind" || return 1 ;;
+      I:*) gql_file_read_only "$fl" "$val" I || return 1 ;;
+      F:@*) gql_file_read_only "$fl" "${val#@}" F || return 1 ;;
+    esac
+  done <<SRC_EOF
+$(scan_lines "\$1 == \"F\" && \$2 == \"$k\"")
+SRC_EOF
+  [ "$n" -gt 0 ] && gql_others_safe "$k"
+}
+
+# cd_target: the command has one cd, to one absolute folder (CD_DIR), as its
+# own command (CD_CMD), and no other cd, pushd or popd.
+# shellcheck disable=SC2016 # awk conditions, not shell
+cd_target() {
+  local w
+  [ "$(printf '%s\n' "$TEXT" | grep -oE '(^|[^[:alnum:]_-])(cd|pushd|popd)([[:space:]]|$)' | grep -c .)" = 1 ] || return 1
+  CD_CMD=$(scan_lines '$1 == "W" && !($2 in seen) { seen[$2] = 1; if ($4 == ":cd") print $2 }')
+  [ -n "$CD_CMD" ] && [ "$(printf '%s\n' "$CD_CMD" | grep -c .)" = 1 ] || return 1
+  w=$(scan_lines "\$1 == \"W\" && \$2 == \"$CD_CMD\" { print \$3 \"\\t\" \$4 }")
+  [ "$(printf '%s\n' "$w" | grep -c .)" = 2 ] || return 1
+  w=$(printf '%s\n' "$w" | sed -n 2p)
+  case "$w" in 1?*) return 1 ;; esac
+  CD_DIR=$(unesc "${w#*"$TAB"}")
+  case "$CD_DIR" in /*) ;; *) return 1 ;; esac
+  case "$CD_DIR" in */..|*/../*) return 1 ;; esac
+  return 0
+}
+
+# gql_paths <flags> <path>: the files the path may name, one per line: from
+# the hook's folder and, after a cd, from CD_DIR.
+gql_paths() {
+  case "$1" in 1?) return 1 ;; esac
+  case "$2" in ''|"~"*|..|../*|*/..|*/../*) return 1 ;; esac
+  abs_path "$2"
+  case "$2" in /*) return 0 ;; esac
+  [ "$MOVES" = 1 ] || return 0
+  abs_path "$CD_DIR/$2"
+}
+
+# gql_file_read_only <flags> <path> <kind>: every file the path may name that
+# is there is a plain file holding no mutation, nor (for --input, which gh
+# sends as JSON) a \u escape that could spell one. At least one is there.
+gql_file_read_only() {
+  local p found=0
+  while IFS= read -r p; do
+    [ -n "$p" ] || return 1
+    [ -e "$p" ] || continue
+    { [ -f "$p" ] && [ -r "$p" ] && ! per_process_path "$p"; } || return 1
+    grep -qi mutation "$p" && return 1
+    [ "$3" = I ] && grep -q '\\u' "$p" && return 1
+    GQL_FILES="$GQL_FILES$p$TAB"
+    found=1
+  done <<PATHS_EOF
+$(gql_paths "$1" "$2" || echo)
+PATHS_EOF
+  [ "$found" = 1 ]
+}
+
+# gql_stdin_read_only <cmd> <kind>: gh's stdin is text written in the command
+# (a heredoc, echo or printf, or jq -n with a literal filter) or one file cat
+# reads, and holds no mutation. The hook reads each piece alone, so a query
+# gh reads joined from pieces (several cat files, several jq outputs) could
+# spell mutation across them: that counts as not read-only.
+gql_stdin_read_only() {
+  local k=$1 u t fl w first="" args=0
+  scan_has L "$k" && return 1
+  scan_has X "$k" && return 1
+  if scan_has H "$k"; then
+    [ "$2" = I ] && json_escapes && return 1
+    return 0
+  fi
+  [ "$k" -gt 0 ] && scan_has P "$((k - 1))" || return 1
+  u=$((k - 1))
+  [ "$u" -gt 0 ] && scan_has P "$((u - 1))" && return 1
+  if cmd_inline_words "$u"; then
+    [ "$2" = I ] && json_escapes && return 1
+    return 0
+  fi
+  scan_has L "$u" && return 1
+  scan_has H "$u" && return 1
+  while IFS=$TAB read -r t _ fl w; do
+    [ -n "$t" ] || continue
+    w=$(unesc "$w")
+    if [ -z "$first" ]; then first=$w; continue; fi
+    case "$fl" in 1?) return 1 ;; esac
+    case "$first:$w" in
+      cat:-*) return 1 ;;
+      cat:*) args=$((args + 1)); gql_file_read_only "$fl" "$w" "$2" || return 1 ;;
+      jq:-*) printf '%s\n' "$w" | grep -Eq '^(-[ncrMj]+|--(null-input|compact-output|raw-output|monochrome-output|join-output))$' || return 1 ;;
+      jq:*) args=$((args + 1)); jq_literal "$w" || return 1 ;;
+      *) return 1 ;;
+    esac
+  done <<WORDS_EOF
+$(scan_lines "\$1 == \"W\" && \$2 == \"$u\"")
+WORDS_EOF
+  case "$first" in
+    cat) [ "$args" = 1 ] ;;
+    jq) [ "$args" = 1 ] && scan_lines "\$1 == \"W\" && \$2 == \"$u\" { print \$4 }" | grep -Eq '^:(-[ncrMj]*n[ncrMj]*|--null-input)$' ;;
+    *) return 1 ;;
+  esac
+}
+
+# jq_literal <filter>: a jq filter that only writes out its own text, as one
+# value: objects, arrays, keys, numbers, true, false, null and strings with no
+# backslash. No operator, function, variable or interpolation that could build
+# other text, and no , outside brackets or braces (jq -j joins outputs).
+jq_literal() {
+  printf '%s' "$1" | LC_ALL=C awk '
+    { s = s $0 "\n" }
+    END {
+      n = length(s); i = 1
+      while (i <= n) {
+        c = substr(s, i, 1)
+        if (c == "\"") {
+          i++
+          while (i <= n && substr(s, i, 1) != "\"") { if (substr(s, i, 1) == "\\") exit 1; i++ }
+          if (i > n) exit 1
+          i++; continue
+        }
+        if (c ~ /[A-Za-z_]/) {
+          w = ""
+          while (i <= n && substr(s, i, 1) ~ /[A-Za-z0-9_]/) { w = w substr(s, i, 1); i++ }
+          if (w == "true" || w == "false" || w == "null") continue
+          # Any other name is an object key, never a call.
+          rest = substr(s, i); sub(/^[ \t\n]*/, "", rest)
+          if (substr(rest, 1, 1) != ":") exit 1
+          continue
+        }
+        if (c == "{" || c == "[") d++
+        if (c == "}" || c == "]") d--
+        if (c == "," && d <= 0) exit 1
+        if (c ~ /[0-9{}\[\]:, \t\n-]/) { i++; continue }
+        exit 1
+      }
+    }'
+}
+
+# gql_others_safe <cmd>: nothing beside gh can write a query file or change
+# what echo, cat or jq send gh (a sourced file can redefine them). No redirect
+# names a query file, and every other command reads only, is the cd, or reads
+# gh's output (a pipe from gh) and names no query file.
+# shellcheck disable=SC2016 # awk conditions, not shell
+gql_others_safe() {
+  local k=$1 last=$1 p c fl w first rest
+  while scan_has P "$last"; do last=$((last + 1)); done
+  rest=$GQL_FILES
+  while [ -n "$rest" ]; do
+    p=${rest%%"$TAB"*}; rest=${rest#*"$TAB"}
+    redirect_names "$p" && return 1
+  done
+  while IFS=$TAB read -r c fl w; do
+    [ -n "$c" ] && [ "$c" != "$k" ] && [ "$c" != "$CD_CMD" ] || continue
+    if [ "$c" -gt "$k" ] && [ "$c" -le "$last" ]; then
+      gql_names_file "$c" && return 1
+      continue
+    fi
+    case "$fl" in 1?) return 1 ;; esac
+    first=$(unesc "$w")
+    case "$READ_ONLY_CMDS" in *" $first "*) ;; *) return 1 ;; esac
+  done <<FIRST_EOF
+$(scan_lines '$1 == "W" && !($2 in seen) { seen[$2] = 1; print $2 "\t" $3 "\t" $4 }')
+FIRST_EOF
+}
+
+# gql_names_file <cmd>: one of the command's words holds the name of a query
+# file (GQL_FILES).
+gql_names_file() {
+  local words rest p
+  words=$(printf '%b\n' "$(scan_lines "\$2 == \"$1\" && (\$1 == \"W\" || \$1 == \"F\" || \$1 == \"S\") { print substr(\$NF, 2) }")")
+  rest=$GQL_FILES
+  while [ -n "$rest" ]; do
+    p=${rest%%"$TAB"*}; rest=${rest#*"$TAB"}
+    case "$words" in *"${p##*/}"*) return 0 ;; esac
+  done
+  return 1
+}
+
 # relabel_reason <code>: the reason for a code from reply_relabels.
 relabel_reason() {
   case $1 in
@@ -1142,7 +1363,7 @@ check_gh_api() {
       if [ "$IS_REVIEWER" = 0 ] && [ -n "$AGENT_TYPE" ]; then
         if marker_in_cmd; then
           al_add_reason "Only the cold reviewer re-labels a finding (**now non-blocking** or **now blocking**)."
-        else
+        elif ! graphql_reads_only; then
           graphql_files_relabel
           relabel_reason $?
         fi
