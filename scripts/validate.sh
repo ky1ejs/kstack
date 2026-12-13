@@ -4,7 +4,8 @@
 #   - every JSON file parses
 #   - each plugin has README.md, plugin.json (with $schema and name),
 #     .claude-plugin/plugin.json and skills/<skill>/SKILL.md with name and
-#     description
+#     description, the description at most 1024 characters (the Agent Skills
+#     spec's limit)
 #   - name and version match across a plugin's manifests and its entry in each
 #     catalog, and every plugin is in every catalog
 #   - mcp.json has $schema and mcpServers
@@ -73,7 +74,7 @@ for dir in plugins/*/; do
       [ -n "$ref" ] || continue
       [ -e "$dir/$ref" ] || err "$file points at $ref, which doesn't exist"
     done <<EOF_REFS
-$(jq -r '[.outputStyles, .mcpServers, .commands, .agents, .hooks, .skills] | flatten | map(select(type == "string")) | .[]' "$file")
+$(jq -r '[.outputStyles, .mcpServers, .commands, .agents, .hooks, .skills, .rules] | flatten | map(select(type == "string")) | .[]' "$file")
 EOF_REFS
   done
 
@@ -85,6 +86,8 @@ EOF_REFS
     front=$(awk 'NR == 1 && $0 == "---" { infront = 1; next } infront && $0 == "---" { exit } infront { print }' "$skill")
     printf '%s\n' "$front" | grep -Eq '^name:[[:space:]]*[^[:space:]]' || err "$skill has no name"
     printf '%s\n' "$front" | grep -Eq '^description:[[:space:]]*[^[:space:]]' || err "$skill has no description"
+    desc=$(printf '%s\n' "$front" | sed -nE 's/^description:[[:space:]]*//p' | sed -E 's/^"(.*)"[[:space:]]*$/\1/')
+    [ "${#desc}" -le 1024 ] || err "$skill description is ${#desc} characters; the Agent Skills spec allows 1024"
     skill_name=$(printf '%s\n' "$front" | sed -nE 's/^name:[[:space:]]*"?([^"]*)"?[[:space:]]*$/\1/p')
     expected=$(basename "$(dirname "$skill")")
     [ "$skill_name" = "$expected" ] || err "$skill name '$skill_name' differs from its folder '$expected'"

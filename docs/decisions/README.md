@@ -5,3 +5,4 @@ One file per settled choice: the context, the choice, the reason, the date and w
 - [0001](0001-approvals-through-a-review-gate.md): pull requests are approved through a review gate and an approver app, never with GitHub Actions' own token
 - [0002](0002-admins-bypass-only-through-pull-requests.md): on the default branch, admins bypass rules only through a pull request
 - [0003](0003-minor-dependency-updates-merge-on-their-own.md): Dependabot's minor and patch updates merge on their own once CI passes; majors and GitHub Actions updates wait for a person
+- [0004](0004-engineering-plugin-points-sessions-at-its-rules.md): the engineering plugin points every session at its rules with a short pointer, from a hook or a Cursor rule, and never loads the rules themselves
