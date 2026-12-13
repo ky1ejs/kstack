@@ -1,0 +1,140 @@
+# CI that builds and tests only the targets a pull request affects, and every
+# target on a push to the default branch. See any-tech.md in the engineering
+# rules (CI) and github.md (GitHub Actions).
+#
+# Copy to .github/workflows/ci.yml, then:
+#   - Replace the targets (server, ios, web) and their paths with the repo's own,
+#     in the `changes` job, its outputs and the target jobs.
+#   - Replace each target job's steps with the repo's setup, build and test
+#     scripts. Add each target's dead code job the same way, run when the
+#     target or anything that uses it is affected.
+#   - Replace each <commit sha> with the full commit SHA of the action's release
+#     named in the comment after it.
+#   - Require the `ci` job in the default branch's ruleset in place of the
+#     target jobs. A target job that didn't run counts as passing; `ci` fails
+#     when one failed. Also require any check that runs outside this workflow,
+#     such as the API breaking-change check, or a pull request can merge
+#     before it finishes.
+#
+# If the build tool already knows the dependency graph (Nx, Turborepo, Bazel),
+# use its affected command in place of the path map below.
+
+name: CI
+
+# No paths: or paths-ignore: here. A workflow its path filter skips reports no
+# checks, and a required check from it then waits forever.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      server: ${{ steps.affected.outputs.server }}
+      ios: ${{ steps.affected.outputs.ios }}
+      web: ${{ steps.affected.outputs.web }}
+    steps:
+      - uses: actions/checkout@<commit sha> # v6
+        with:
+          # On a pull request GitHub checks out a merge commit whose first
+          # parent is the base branch; depth 2 brings that parent.
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Find affected targets
+        id: affected
+        run: |
+          server=false; ios=false; web=false
+          all() { server=true; ios=true; web=true; }
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # --no-renames lists a moved file's old path as well as its new one,
+            # so moving a file out of a target still runs that target.
+            files=$(git diff --name-only --no-renames HEAD^1 HEAD) || { echo "can't diff against the base branch"; exit 1; }
+          else
+            # A push to the default branch tests everything, so a dependency
+            # the map below misses shows up on the next merge.
+            files=""
+            all
+          fi
+          while IFS= read -r f; do
+            [ -n "$f" ] || continue
+            case "$f" in
+              # The API schema: every side is generated from it, so a change
+              # tests the server and every client.
+              api/*) all ;;
+              # Shared by every target: CI, build scripts, toolchain pins.
+              .github/*|scripts/*|.tool-versions|.node-version) all ;;
+              server/*) server=true ;;
+              ios/*) ios=true ;;
+              web/*) web=true ;;
+              # Documentation alone runs nothing.
+              *.md|docs/*) ;;
+              # A path the map doesn't name runs everything: a missed
+              # dependency then costs runner time, not a broken merge.
+              *) all ;;
+            esac
+          done <<EOF
+          $files
+          EOF
+          {
+            echo "server=$server"
+            echo "ios=$ios"
+            echo "web=$web"
+          } >>"$GITHUB_OUTPUT"
+          echo "server=$server ios=$ios web=$web"
+
+  server:
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@<commit sha> # v6
+        with:
+          persist-credentials: false
+      # The server's code is generated from the schema in the build, or
+      # committed and checked here by regenerating and failing on a diff.
+      - run: scripts/test-server.sh
+
+  ios:
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
+    # Replace with the macOS runner the repo's build uses.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@<commit sha> # v6
+        with:
+          persist-credentials: false
+      - run: scripts/test-ios.sh
+
+  web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@<commit sha> # v6
+        with:
+          persist-credentials: false
+      - run: scripts/test-web.sh
+
+  # The one required check. It always runs, and passes only when every job it
+  # needs passed or was skipped.
+  ci:
+    if: always()
+    needs: [changes, server, ios, web]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every affected target passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in
+              success|skipped) ;;
+              *) echo "a job ended $r"; exit 1 ;;
+            esac
+          done

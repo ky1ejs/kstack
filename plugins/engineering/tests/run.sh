@@ -249,6 +249,181 @@ if ! grep -q "actions/cache@v4" "$WORK/out" || grep -q "checkout" "$WORK/out"; t
   FAILS=$((FAILS + 1)); echo "FAIL: CRLF pin misread"; cat "$WORK/out"
 fi
 
+# check-dead-code.sh
+D="$CHECKS/check-dead-code.sh"
+dc_repo() { # dc_repo [command]: an empty repo with a workflow that runs a dead code check
+  new_repo "$R"
+  mkdir -p "$R/.github/workflows"
+  printf 'jobs:\n  a:\n    steps:\n      - run: %s\n' "${1:-make dead-code}" >"$R/.github/workflows/ci.yml"
+}
+dc_ts_go() { # dc_ts_go [command]: a TypeScript package and a Go module, both set up
+  dc_repo "$1"
+  mkdir -p "$R/web" "$R/svc"
+  printf '{ "scripts": { "dead-code": "knip" } }\n' >"$R/web/package.json"
+  printf 'module example.com/svc\n\ngo 1.25\n\ntool golang.org/x/tools/cmd/deadcode\n' >"$R/svc/go.mod"
+  commit_all "$R"
+}
+
+dc_repo
+printf '{\n  "scripts": { "dead-code": "knip" }\n}\n' >"$R/package.json"
+commit_all "$R"
+expect "package with a dead-code script" 0 "$D" "$R"
+
+dc_repo
+printf '{ "scripts": { "test": "vitest" } }\n' >"$R/package.json"
+commit_all "$R"
+expect "package with no dead-code script" 1 "$D" "$R"
+
+dc_repo
+mkdir -p "$R/packages/api" "$R/packages/web"
+printf '{ "workspaces": ["packages/*"], "scripts": { "dead-code": "knip" } }\n' >"$R/package.json"
+printf '{ "name": "api" }\n' >"$R/packages/api/package.json"
+printf '{ "name": "web" }\n' >"$R/packages/web/package.json"
+commit_all "$R"
+expect "workspaces covered by the root's script" 0 "$D" "$R"
+
+dc_repo
+mkdir -p "$R/server" "$R/web"
+printf '{ "scripts": { "dead-code": "knip" } }\n' >"$R/server/package.json"
+printf '{ "scripts": { "build": "vite build" } }\n' >"$R/web/package.json"
+commit_all "$R"
+expect "one of two apps has no check" 1 "$D" "$R"
+if ! grep -q "web/package.json" "$WORK/out" || grep -q "server/package.json" "$WORK/out"; then
+  FAILS=$((FAILS + 1)); echo "FAIL: dead code check named the wrong package"; cat "$WORK/out"
+fi
+
+dc_repo
+mkdir -p "$R/fixtures/app"
+printf '{ "scripts": { "dead-code": "knip" } }\n' >"$R/package.json"
+printf '{ "name": "fixture" }\n' >"$R/fixtures/app/package.json"
+commit_all "$R"
+expect "fixture package skipped" 0 "$D" "$R"
+
+dc_repo
+printf 'module example.com/svc\n\ngo 1.25\n\ntool golang.org/x/tools/cmd/deadcode\n' >"$R/go.mod"
+commit_all "$R"
+expect "Go module with deadcode as a tool" 0 "$D" "$R"
+
+dc_repo
+printf 'module example.com/svc\n\ngo 1.25\n' >"$R/go.mod"
+commit_all "$R"
+expect "Go module without deadcode" 1 "$D" "$R"
+
+dc_repo
+mkdir -p "$R/ios"
+printf 'name: App\ntargets:\n  App:\n    type: application\n' >"$R/ios/project.yml"
+printf 'project: App.xcodeproj\n' >"$R/ios/.periphery.yml"
+commit_all "$R"
+expect "XcodeGen app with Periphery" 0 "$D" "$R"
+
+rm "$R/ios/.periphery.yml"
+commit_all "$R"
+expect "XcodeGen app without Periphery" 1 "$D" "$R"
+
+dc_repo
+printf 'name: notes\nitems: []\n' >"$R/project.yml"
+commit_all "$R"
+expect "project.yml that isn't XcodeGen" 0 "$D" "$R"
+
+dc_repo
+mkdir -p "$R/ios/Packages/Core"
+printf 'let package = Package(name: "Core")\n' >"$R/ios/Packages/Core/Package.swift"
+printf 'project: App.xcodeproj\n' >"$R/ios/.periphery.yml"
+commit_all "$R"
+expect "Swift package under a Periphery config" 0 "$D" "$R"
+
+dc_repo
+mkdir -p "$R/App.xcodeproj"
+echo x >"$R/App.xcodeproj/project.pbxproj"
+commit_all "$R"
+expect "committed xcodeproj without Periphery" 1 "$D" "$R"
+
+new_repo "$R"
+mkdir -p "$R/.github/workflows"
+printf '{ "scripts": { "dead-code": "knip" } }\n' >"$R/package.json"
+printf 'jobs:\n  a:\n    steps:\n      # bun run dead-code, later\n      - run: bun test\n' >"$R/.github/workflows/ci.yml"
+commit_all "$R"
+expect "no workflow runs the check" 1 "$D" "$R"
+
+new_repo "$R"
+mkdir -p "$R/.github/workflows"
+printf '{ "scripts": { "dead-code": "knip" } }\n' >"$R/package.json"
+printf 'jobs:\n  dead-code-setup:\n    steps:\n      - name: Every part has a dead code checker\n        run: bash scripts/engineering/check-dead-code.sh\n' >"$R/.github/workflows/engineering-checks.yml"
+commit_all "$R"
+expect "only the setup check runs, no checker" 1 "$D" "$R"
+
+for cmd in "bun run dead-code" "pnpm dead-code" "npm run-script dead-code" "npx nx affected -t dead-code" "nx run-many -t dead-code" "turbo dead-code"; do
+  dc_repo "$cmd"
+  printf '{ "scripts": { "dead-code": "knip" } }\n' >"$R/package.json"
+  commit_all "$R"
+  expect "workflow runs: $cmd" 0 "$D" "$R"
+done
+
+dc_ts_go "npx knip"
+expect "TypeScript and Go, only Knip runs" 1 "$D" "$R"
+if ! grep -q "Go dead code" "$WORK/out" || grep -q "TypeScript" "$WORK/out"; then
+  FAILS=$((FAILS + 1)); echo "FAIL: dead code check named the wrong stack"; cat "$WORK/out"
+fi
+
+dc_ts_go "pnpm dead-code"
+expect "TypeScript and Go, only the package script runs" 1 "$D" "$R"
+
+dc_ts_go "pnpm dead-code && go tool deadcode ./..."
+expect "TypeScript and Go, each checker runs" 0 "$D" "$R"
+
+dc_ts_go "turbo run dead-code"
+expect "TypeScript and Go, a build graph target runs" 0 "$D" "$R"
+
+for cmd in "pnpm exec nx affected -t dead-code" "yarn nx affected -t dead-code" "pnpm turbo run dead-code" "bun x turbo run dead-code"; do
+  dc_ts_go "$cmd"
+  expect "TypeScript and Go, a build graph target through a package manager: $cmd" 0 "$D" "$R"
+done
+
+for cmd in "pnpm -r run dead-code" "pnpm --filter web dead-code" "npm run --workspaces dead-code" "yarn workspaces foreach run dead-code"; do
+  dc_ts_go "$cmd"
+  expect "TypeScript and Go, a package script with flags counts for TypeScript only: $cmd" 1 "$D" "$R"
+done
+
+for cmd in "npm ci && make dead-code" "pnpm install && just dead-code" "pnpm install; make dead-code"; do
+  dc_ts_go "$cmd"
+  expect "TypeScript and Go, an install then a make or just target counts for every stack: $cmd" 0 "$D" "$R"
+done
+
+dc_ts_go "pnpm knip"
+printf 'jobs:\n  ci:\n    needs: # gates\n      - lint\n\n      - "dead-code" # checker\n    steps:\n      - run: echo ok\n  call:\n    uses: ./.github/workflows/dead-code.yml\n' >"$R/.github/workflows/gate.yml"
+commit_all "$R"
+expect "quoted, commented and spaced needs items, and a local workflow call, don't count for Go" 1 "$D" "$R"
+
+dc_ts_go "pnpm knip"
+printf 'jobs:\n  dead-code:\n    steps:\n      - run: echo later\n  ci:\n    needs:\n      - dead-code\n    if: always() && needs.dead-code.result != '"'"'failure'"'"'\n    steps:\n      - run: echo ok\n' >"$R/.github/workflows/gate.yml"
+commit_all "$R"
+expect "a needs list and needs expression naming dead-code don't count for Go" 1 "$D" "$R"
+
+new_repo "$R"
+mkdir -p "$R/.github/workflows"
+printf '{ "scripts": { "dead-code": "knip" } }\n' >"$R/package.json"
+printf 'jobs:\n  dead-code:\n    name: dead-code\n    steps:\n      - run: bun test\n  ci:\n    needs: [dead-code]\n    if: needs.dead-code.result\n    steps:\n      - run: echo ok\n' >"$R/.github/workflows/ci.yml"
+commit_all "$R"
+expect "a job named dead-code that runs no checker" 1 "$D" "$R"
+
+dc_repo
+mkdir -p "$R/café/app"
+printf '{ "name": "app", "scripts": { "build": "x" } }\n' >"$R/café/app/package.json"
+commit_all "$R"
+expect "package in a non-ASCII folder is still checked" 1 "$D" "$R"
+
+new_repo "$R"
+printf '[package]\nname = "svc"\n' >"$R/Cargo.toml"
+commit_all "$R"
+expect "unknown stack is a note" 0 "$D" "$R"
+grep -q "note: Cargo.toml" "$WORK/out" || { FAILS=$((FAILS + 1)); echo "FAIL: no note for Cargo.toml"; cat "$WORK/out"; }
+
+new_repo "$R"
+echo readme >"$R/README.md"
+commit_all "$R"
+expect "repo with no code" 0 "$D" "$R"
+expect "dead code check outside a git checkout" 2 "$D" "$WORK/artifacts"
+
 # check-github-repo.sh, with a stub gh that serves fixture files. A path the
 # fixture has no file for answers 404; a file named <key>.403 answers 403.
 G="$CHECKS/check-github-repo.sh"

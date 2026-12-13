@@ -4,7 +4,11 @@
 #
 # Replace each <commit sha> with the full commit SHA of the action's release
 # named in the comment after it. Make each job a required check in the default
-# branch's ruleset, or auto-merge won't wait for it.
+# branch's ruleset, or auto-merge won't wait for it. In CI that tests only the
+# affected targets (templates/affected-ci.yml), put each job in its target's
+# place instead, in the aggregate job's needs, and gated to run when its
+# package or anything that uses it is affected: removing the last use of an
+# export changes only the code that used it.
 
 name: Dead code
 
