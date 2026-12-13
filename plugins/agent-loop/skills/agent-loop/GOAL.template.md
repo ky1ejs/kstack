@@ -15,7 +15,7 @@ Each field says where its answer normally comes from:
 
 On later goals in the same repo, repo fields come from `.loop/settings.md` and aren't asked again, unless the goal changes one.
 
-When you write `GOAL.md`, follow each value with its source in square brackets: given, settings, inferred (with the evidence), default, or answered. For example: `- merge-method: squash [inferred: last 20 merges]`.
+When you write `GOAL.md` or `.loop/settings.md`, follow each value with its source in square brackets: given, settings, inferred (with the evidence), default, or answered. For example: `- merge-method: squash [inferred: last 20 merges]`. When a later goal takes a repo field from `.loop/settings.md`, write its source as `settings` followed by the source the settings file gives, such as `[settings: default]`, so a default stays marked as one. Use `[settings]` alone only where the settings file gives no source.
 
 ## Goal (on the goal item)
 
@@ -72,8 +72,10 @@ When you write `GOAL.md`, follow each value with its source in square brackets: 
 ### Reaching the human
 
 - How to notify when the loop needs them or stops. **default:** the tracker's own notification on items assigned to them
-- How often to check for answers while any decision is open (LOOP.md, "Checking for answers"). **default:** every 10 minutes
-- How often, and for how long, to keep checking once the run waits only on the human, before it stops with status waiting. **default:** every 20 minutes, for 8 hours
+- How often to check for answers while any decision is open (LOOP.md, "Checking for answers"). **default:** every 5 minutes
+- How often, and for how long, to keep checking once the run waits only on the human, before it stops with status waiting. **default:** every 10 minutes, for 8 hours
+
+A cadence written with the source `default` or `settings: default` follows the plugin's current default when the loop reads it, not the number stored (LOOP.md, "Checking for answers"). To keep a number when the default changes, the human gives it.
 
 ## Run (in `GOAL.md` only)
 
