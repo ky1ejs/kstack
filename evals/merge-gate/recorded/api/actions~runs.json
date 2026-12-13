@@ -1,0 +1,14 @@
+{
+  "total_count": 1,
+  "workflow_runs": [
+    {
+      "id": 49090408527,
+      "name": "Checks",
+      "event": "push",
+      "status": "completed",
+      "conclusion": "success",
+      "head_sha": "64190422518c324255c715755db2950e4d7921a4",
+      "check_suite_id": 132710994186
+    }
+  ]
+}

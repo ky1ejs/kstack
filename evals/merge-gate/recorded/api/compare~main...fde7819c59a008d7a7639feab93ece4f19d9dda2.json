@@ -1,0 +1,111 @@
+{
+  "status": "ahead",
+  "ahead_by": 2,
+  "behind_by": 0,
+  "files": [
+    {
+      "filename": ".agents/plugins/marketplace.json",
+      "status": "modified",
+      "sha": "397b9cfa3f5d6053a9f108fcb7dfde9e7fdbda08",
+      "additions": 1,
+      "deletions": 1,
+      "changes": 2
+    },
+    {
+      "filename": ".claude-plugin/marketplace.json",
+      "status": "modified",
+      "sha": "d68b65ae700f325cd6e5f77728840c1f4cc63bbc",
+      "additions": 1,
+      "deletions": 1,
+      "changes": 2
+    },
+    {
+      "filename": ".cursor-plugin/marketplace.json",
+      "status": "modified",
+      "sha": "8f30e48d802cd354605ee285d960b53b81e81623",
+      "additions": 1,
+      "deletions": 1,
+      "changes": 2
+    },
+    {
+      "filename": "plugins/agent-loop/.claude-plugin/plugin.json",
+      "status": "modified",
+      "sha": "800ba40d46b694e9a8579028756951d47f42303c",
+      "additions": 1,
+      "deletions": 1,
+      "changes": 2
+    },
+    {
+      "filename": "plugins/agent-loop/.cursor-plugin/plugin.json",
+      "status": "modified",
+      "sha": "2e1a65a87d45db43012b14b6f16b65acec09b180",
+      "additions": 1,
+      "deletions": 1,
+      "changes": 2
+    },
+    {
+      "filename": "plugins/agent-loop/README.md",
+      "status": "modified",
+      "sha": "d8ac14dbe976e1e52eddad14315625e672a5cfd0",
+      "additions": 2,
+      "deletions": 0,
+      "changes": 2
+    },
+    {
+      "filename": "plugins/agent-loop/harness/lib.sh",
+      "status": "modified",
+      "sha": "e624ded29b2006de2eb818fc6b07fd1e7c9bc04c",
+      "additions": 87,
+      "deletions": 0,
+      "changes": 87
+    },
+    {
+      "filename": "plugins/agent-loop/harness/loop-status.sh",
+      "status": "modified",
+      "sha": "0abf7482a000bd30b008a59053e9115a4456bb57",
+      "additions": 21,
+      "deletions": 3,
+      "changes": 24
+    },
+    {
+      "filename": "plugins/agent-loop/harness/merge-gate.sh",
+      "status": "modified",
+      "sha": "db45a47625714b50f800b7cdc0e31b8c0e077f1f",
+      "additions": 11,
+      "deletions": 7,
+      "changes": 18
+    },
+    {
+      "filename": "plugins/agent-loop/harness/tests/run.sh",
+      "status": "modified",
+      "sha": "ff8079781bf6493ada81e74261b5f858fd42ea63",
+      "additions": 78,
+      "deletions": 8,
+      "changes": 86
+    },
+    {
+      "filename": "plugins/agent-loop/plugin.json",
+      "status": "modified",
+      "sha": "a2472c0b6a581756ef63397caaa6d7d670c5fa1a",
+      "additions": 1,
+      "deletions": 1,
+      "changes": 2
+    },
+    {
+      "filename": "plugins/agent-loop/skills/agent-loop/GOAL.template.md",
+      "status": "modified",
+      "sha": "23ddc25229befb6bcd896fcfd24159c7cfdccd43",
+      "additions": 1,
+      "deletions": 0,
+      "changes": 1
+    },
+    {
+      "filename": "plugins/agent-loop/skills/agent-loop/LOOP.md",
+      "status": "modified",
+      "sha": "4a258ed73ef849ba7c44048cd43c9ed8ac44c1da",
+      "additions": 2,
+      "deletions": 1,
+      "changes": 3
+    }
+  ]
+}

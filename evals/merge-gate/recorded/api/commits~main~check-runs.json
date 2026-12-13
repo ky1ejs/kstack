@@ -1,0 +1,37 @@
+{
+  "total_count": 2,
+  "check_runs": [
+    {
+      "id": 151005373638,
+      "name": "versions",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-13T09:02:56Z",
+      "completed_at": "2026-12-13T09:03:00Z",
+      "head_sha": "64190422518c324255c715755db2950e4d7921a4",
+      "details_url": "https://github.com/ky1ejs/kstack/actions/runs/49090408527/job/151005373638",
+      "app": {
+        "slug": "github-actions"
+      },
+      "check_suite": {
+        "id": 132710994186
+      }
+    },
+    {
+      "id": 151005373347,
+      "name": "harness",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-13T09:02:55Z",
+      "completed_at": "2026-12-13T09:04:25Z",
+      "head_sha": "64190422518c324255c715755db2950e4d7921a4",
+      "details_url": "https://github.com/ky1ejs/kstack/actions/runs/49090408527/job/151005373347",
+      "app": {
+        "slug": "github-actions"
+      },
+      "check_suite": {
+        "id": 132710994186
+      }
+    }
+  ]
+}

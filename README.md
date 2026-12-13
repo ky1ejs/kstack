@@ -28,6 +28,7 @@ AGENTS.md                              agent-neutral guidance for working in thi
 .agents/plugins/marketplace.json       Codex catalog
 .cursor-plugin/marketplace.json        Cursor catalog
 scripts/validate.sh                    checks every plugin's manifests and catalog entries agree
+evals/                                 runs the hooks and harness on recorded GitHub data and each agent's documented hook input
 plugins/
   <plugin>/
     README.md                          what it does, its files, its harness rules
@@ -75,7 +76,7 @@ codex plugin marketplace add ky1ejs/claude-plugins
 
 **Cursor.** Import the repo as a team marketplace from the dashboard, or clone a plugin folder into `~/.cursor/plugins/local/`.
 
-**VS Code / Copilot and other Agent Plugins clients** read the root `plugin.json` and get the skills and MCP servers. VS Code's docs say it also runs hooks a plugin ships in `com.github.copilot/hooks/hooks.json` (agent hooks are in preview there); only `engineering` ships one, and it is untested.
+**VS Code / Copilot and other Agent Plugins clients** read the root `plugin.json` and get the skills and MCP servers. VS Code's docs say it also runs hooks a plugin ships in `com.github.copilot/hooks/hooks.json` (agent hooks are in preview there); only `engineering` ships one. It hasn't been run in VS Code itself; `evals/hook-inputs/` runs it on the input Copilot's documentation describes.
 
 ## Adding a plugin
 

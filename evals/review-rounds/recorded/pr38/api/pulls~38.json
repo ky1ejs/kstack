@@ -1,0 +1,19 @@
+{
+  "number": 38,
+  "title": "agent-loop: apply the round-3 bar to a delta check after the limit",
+  "body": "",
+  "state": "closed",
+  "draft": false,
+  "merged": true,
+  "html_url": "https://github.com/ky1ejs/kstack/pull/38",
+  "base": {
+    "ref": "main"
+  },
+  "head": {
+    "ref": "claude/followup-35-round3",
+    "sha": "5ae8573f12014d37d7fee1a01c71b0f316b63551"
+  },
+  "changed_files": 8,
+  "additions": 8,
+  "deletions": 8
+}

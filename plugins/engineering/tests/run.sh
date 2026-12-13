@@ -507,7 +507,11 @@ named_skill_exists() {
   [ -f "$p" ]
 }
 pointer_is_short() { [ "$(ctx_text | wc -c)" -lt 1000 ]; }
-pointer_names_no_vendor() { ! ctx_text | grep -Eiq 'claude|codex|cursor|copilot|openai|anthropic'; }
+# The install path is left out: it names whatever folder the agent installed into.
+pointer_names_no_vendor() {
+  ! ctx_text | sed -E 's/ index at .*SKILL\.md and the area / index and the area /' \
+    | grep -Eiq 'claude|codex|cursor|copilot|openai|anthropic'
+}
 odd_path_escaped() { # odd_path_escaped <plugin dir> <format>
   bash "$1/hooks/session-context.sh" --format "$2" |
     jq -e --arg p "$1/skills/engineering/SKILL.md" '(.hookSpecificOutput.additionalContext // .additionalContext) | contains($p)'

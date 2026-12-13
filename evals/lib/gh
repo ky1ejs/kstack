@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# A stand-in for gh that answers from recorded API responses, the way gh
+# itself would: it applies the caller's --jq to each page, prints every page
+# with --paginate, keeps only the fields `gh pr view --json` asks for, and
+# answers a request it has no recording for with a 404 body on stdout and an
+# error on stderr.
+#
+# It answers only the exact request a response was recorded for: host,
+# method, path, every query parameter, the Accept type and every -f/-F field.
+# A caller that asks for the wrong commit, page size, repo or PR gets a 404,
+# as it would from GitHub, not someone else's answer.
+#
+# Recordings live in $GH_REPLAY_DIR:
+#   pr-view.json   what `gh pr view <n> --json ...` reads from (every field).
+#                  The PR number, and --repo when given, must match it.
+#   api/INDEX      one request per line, then a tab, then the file under api/
+#                  that answers it. A request is written
+#                    <host> <METHOD> <path>[?<params, sorted>][ accept=raw|diff][ <field=value>...]
+#                  with fields sorted, and a GraphQL query written as
+#                  query=<checksum> by query_key in query-key.sh:
+#                    github.com GET repos/o/r/actions/runs?head_sha=abc&per_page=100	actions~runs.json
+#                    github.com POST graphql name=r number=7 owner=o query=1234567	graphql.json
+#   api/<file>     the response. With --paginate, <name>.2.json, <name>.3.json
+#                  and so on beside it are the following pages.
+# Every call is appended to $GH_REPLAY_LOG when it is set.
+#
+# Needs jq. Usage: put this folder first on PATH and set GH_REPLAY_DIR.
+
+set -u
+# shellcheck source=evals/lib/query-key.sh
+. "$(dirname "$0")/query-key.sh"
+dir=${GH_REPLAY_DIR:?GH_REPLAY_DIR is not set}
+[ -z "${GH_REPLAY_LOG:-}" ] || printf '%s\n' "$*" >> "$GH_REPLAY_LOG"
+
+not_found() {
+  printf '{"message":"Not Found","documentation_url":"https://docs.github.com/rest","status":"404"}'
+  echo "gh: Not Found (HTTP 404)" >&2
+  [ -z "${GH_REPLAY_LOG:-}" ] || printf 'no recording for: %s\n' "$1" >> "$GH_REPLAY_LOG"
+  exit 1
+}
+
+# Print one page through the caller's --jq, as gh does: strings come out raw,
+# everything else as compact JSON.
+emit() {
+  if [ -n "$jq_expr" ]; then
+    jq -rc "$jq_expr" "$1" || exit 1
+  else
+    cat "$1"
+  fi
+}
+
+jq_expr=""
+case "${1:-}" in
+  pr)
+    [ "${2:-}" = view ] || { echo "gh replay: unhandled: $*" >&2; exit 1; }
+    shift 2
+    fields="" number="" repo=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --json) fields=$2; shift ;;
+        --jq|-q) jq_expr=$2; shift ;;
+        --repo|-R) repo=$2; shift ;;
+        -*) ;;
+        *) number=$1 ;;
+      esac
+      shift
+    done
+    [ -f "$dir/pr-view.json" ] || { echo "no pull requests found" >&2; exit 1; }
+    [ -n "$fields" ] || { echo "gh replay: pr view without --json" >&2; exit 1; }
+    url=$(jq -r '.url' "$dir/pr-view.json")
+    if [ -n "$number" ] && [ "$number" != "$(jq -r '.number' "$dir/pr-view.json")" ]; then
+      echo "GraphQL: Could not resolve to a PullRequest with the number of $number. (repository.pullRequest)" >&2
+      exit 1
+    fi
+    if [ -n "$repo" ]; then
+      case "$url" in
+        */"$repo"/pull/*) ;;
+        *) echo "GraphQL: Could not resolve to a Repository with the name '$repo'. (repository)" >&2; exit 1 ;;
+      esac
+    fi
+    out=$(jq --arg f "$fields" '($f | split(",")) as $want | with_entries(select(.key as $k | $want | index($k)))' "$dir/pr-view.json") || exit 1
+    if [ -n "$jq_expr" ]; then printf '%s' "$out" | jq -rc "$jq_expr"; else printf '%s\n' "$out"; fi
+    ;;
+  api)
+    shift
+    host=github.com method="" paginate=no accept="" path="" fields=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --paginate) paginate=yes ;;
+        --jq|-q) jq_expr=$2; shift ;;
+        --hostname) host=$2; shift ;;
+        -X|--method) method=$2; shift ;;
+        -F|-f|--field|--raw-field)
+          case "$2" in
+            query=*) fields="$fields
+$(query_key "${2#query=}")" ;;
+            *) fields="$fields
+$2" ;;
+          esac
+          [ -n "$method" ] || method=POST
+          shift ;;
+        -H|--header)
+          case "$2" in
+            *vnd.github.raw*) accept=" accept=raw" ;;
+            *.diff) accept=" accept=diff" ;;
+          esac
+          shift ;;
+        -*) ;;
+        *) [ -n "$path" ] || path=$1 ;;
+      esac
+      shift
+    done
+    [ -n "$method" ] || method=GET
+    path=${path#/}
+    case "$path" in
+      *\?*) params=$(printf '%s' "${path#*\?}" | tr '&' '\n' | LC_ALL=C sort | awk 'NF' | paste -sd '&' -)
+            path="${path%%\?*}?$params" ;;
+    esac
+    fields=$(printf '%s' "$fields" | awk 'NF' | LC_ALL=C sort | paste -sd ' ' -)
+    key="$host $method $path$accept${fields:+ $fields}"
+    file=$(awk -F'\t' -v k="$key" '$1 == k { print $2; exit }' "$dir/api/INDEX" 2>/dev/null)
+    [ -n "$file" ] && [ -f "$dir/api/$file" ] || not_found "$key"
+    if [ -n "$accept" ]; then
+      cat "$dir/api/$file"
+      exit 0
+    fi
+    emit "$dir/api/$file"
+    if [ "$paginate" = yes ]; then
+      n=2
+      while [ -f "$dir/api/${file%.json}.$n.json" ]; do
+        emit "$dir/api/${file%.json}.$n.json"
+        n=$((n + 1))
+      done
+    fi
+    ;;
+  *)
+    echo "gh replay: unhandled: $*" >&2
+    exit 1
+    ;;
+esac
