@@ -1388,9 +1388,9 @@ SRC_EOF
 # one absolute folder a single cd names. Beside gh, the command may hold only
 # commands that read (READ_ONLY_CMDS), the cd, and commands that read gh's
 # output and don't name a query file, so nothing changes the query before gh
-# reads it. The command holds gh as a word only once, anywhere, with quotes
-# and backslashes taken out, so no wrapper (env, xargs, time...) runs a second
-# gh call past the checks. When it can't tell, the call gets the reply checks.
+# reads it. The command holds only one word that could run gh (gh_runs), so no
+# wrapper (env, xargs, time...) runs a second gh call past the checks. When it
+# can't tell, the call gets the reply checks.
 GQL_FILES=""
 CD_DIR=""
 CD_CMD=""
@@ -1399,11 +1399,12 @@ graphql_reads_only() {
   local k t kind fl key val n=0
   { scan_text && { plain_cmd || gql_vars_plain; }; } || return 1
   printf '%s\n' "$CMD" | grep -qi mutation && return 1
-  [ "$(printf '%s\n' "$CMD" | tr -d "'\"\\\\" | tr -c 'A-Za-z0-9_.-' '\n' | grep -cx gh)" = 1 ] || return 1
+  CD_DIR=""
+  if [ "$MOVES" = 1 ]; then cd_target || return 1; fi
+  [ "$(gh_runs)" = 1 ] || return 1
   printf '%b\n' "$(scan_lines '$1 == "W" || $1 == "S" || $1 == "F" { print substr($NF, 2) }')" | grep -qi mutation && return 1
   k=$(scan_lines '$1 == "W" && !($2 in seen) { seen[$2] = 1; if ($4 == ":gh") print $2 }')
   [ -n "$k" ] && [ "$(printf '%s\n' "$k" | grep -c .)" = 1 ] || return 1
-  if [ "$MOVES" = 1 ]; then cd_target || return 1; fi
   GQL_FILES=""
   while IFS=$TAB read -r t _ kind _ _ fl key val; do
     [ -n "$t" ] || continue
@@ -1423,6 +1424,21 @@ graphql_reads_only() {
 $(scan_lines "\$1 == \"F\" && \$2 == \"$k\"")
 SRC_EOF
   [ "$n" -gt 0 ] && gql_others_safe "$k"
+}
+
+# gh_runs: how many words of the command could run gh, with quotes and
+# backslashes taken out and the text split at spaces and shell syntax (only
+# letters, digits and _ . / : @ % + ^ - stay inside a word): each word whose
+# last path part is gh, so gh, /usr/bin/'g'h and a gh after env, xargs or
+# time count, and a path through a gh folder or a --jq .data.gh doesn't. The
+# folder of the one cd (CD_DIR, from cd_target) runs nothing, so one word
+# equal to it is left out.
+gh_runs() {
+  printf '%s\n' "$CMD" | tr -d "'\"\\\\" | tr -c 'A-Za-z0-9_./:@%+^-' '\n' |
+    LC_ALL=C awk -v cd="$CD_DIR" '
+      cd != "" && $0 == cd && !skip { skip = 1; next }
+      { n = split($0, p, "/"); if (n > 0 && p[n] == "gh") c++ }
+      END { print c + 0 }'
 }
 
 # gql_vars_plain: the command is plain once each -f/-F word of a gh command
