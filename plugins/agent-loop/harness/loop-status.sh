@@ -51,6 +51,20 @@ else
   echo "  error: couldn't read $main's check runs"
   exit 2
 fi
+# Commit statuses count too, as in the merge gate: a failed or pending one
+# means main isn't done.
+if al_main_statuses "" "{owner}/{repo}" "$main"; then
+  if [ -n "$AL_MAIN_STATUSES" ]; then
+    echo "  statuses:"
+    printf '%s\n' "$AL_MAIN_STATUSES" | sed 's/^/    /'
+    if printf '%s\n' "$AL_MAIN_STATUSES" | awk -F'\t' '$2 != "success" { bad = 1 } END { exit !bad }'; then
+      done=0
+    fi
+  fi
+else
+  echo "  error: couldn't read $main's commit statuses"
+  exit 2
+fi
 
 echo
 echo "\$ open PRs on $prefix branches"

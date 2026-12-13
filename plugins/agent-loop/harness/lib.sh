@@ -164,6 +164,26 @@ al_main_check_runs() {
     | "\(.name)\t\(.status)\t\(.conclusion // "-")"') || return 1
 }
 
+# al_main_statuses <host> <owner/repo> <ref>: the commit statuses on <ref>'s
+# latest commit, in AL_MAIN_STATUSES, one per line as context<TAB>state,
+# leaving out contexts that "- ignore-main-check:" lines in GOAL.md name.
+# Call it directly, not in $(...). Returns 1 if they can't be read.
+AL_MAIN_STATUSES=""
+al_main_statuses() {
+  local host=$1 repo=$2 ref=$3 raw ignore
+  local host_args=()
+  [ -z "$host" ] || host_args=(--hostname "$host")
+  AL_MAIN_STATUSES=""
+  raw=$(gh api ${host_args[@]+"${host_args[@]}"} --paginate "repos/$repo/commits/$ref/status?per_page=100" \
+    --jq '.statuses[] | "\(.context)\t\(.state)"' 2>/dev/null) || return 1
+  ignore=$(al_settings ignore-main-check)
+  # shellcheck disable=SC2034 # read by the scripts that source lib.sh
+  # The names go through the environment: some awks refuse a newline in -v.
+  AL_MAIN_STATUSES=$(printf '%s\n' "$raw" | AL_IGNORE="$ignore" awk -F'\t' '
+    BEGIN { n = split(ENVIRON["AL_IGNORE"], names, "\n"); for (i = 1; i <= n; i++) skip[names[i]] = 1 }
+    NF && !($1 in skip)')
+}
+
 al_add_reason() {
   # The same reason once, though more than one check may find it.
   case "

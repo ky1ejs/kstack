@@ -186,7 +186,8 @@ if al_main_check_runs "$host" "$repo" "$base"; then
 else
   fail "Couldn't read $base's checks."
 fi
-if statuses=$(api --paginate "repos/$repo/commits/$base/status?per_page=100" --jq '.statuses[] | select(.state == "failure" or .state == "error") | .context' 2>/dev/null); then
+if al_main_statuses "$host" "$repo" "$base"; then
+  statuses=$(printf '%s\n' "$AL_MAIN_STATUSES" | awk -F'\t' '$2 == "failure" || $2 == "error" { print $1 }')
   main_bad=$(printf '%s\n%s\n' "$main_bad" "$statuses" | awk 'NF')
 else
   fail "Couldn't read $base's commit statuses."

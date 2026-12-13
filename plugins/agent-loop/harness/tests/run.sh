@@ -695,8 +695,10 @@ case "$*" in
       jq -c "${expr:-.}" "$page" || exit 1
     done ;;
   *"/status"*)
-    cat "$FAKE_GH/main-status"
-    case "$*" in *--paginate*) [ ! -f "$FAKE_GH/main-status-2" ] || cat "$FAKE_GH/main-status-2" ;; esac ;;
+    # A line with no state is a failing context.
+    { cat "$FAKE_GH/main-status"
+      case "$*" in *--paginate*) [ ! -f "$FAKE_GH/main-status-2" ] || cat "$FAKE_GH/main-status-2" ;; esac
+    } | awk -F'\t' 'NF { print (NF > 1 ? $0 : $1 "\tfailure") }' ;;
   *graphql*) cat "$FAKE_GH/threads" ;;
   *"/files"*) cat "$FAKE_GH/files.json" ;;
   *"pr list"*) : ;;
@@ -808,6 +810,13 @@ good_state; mainruns "{\"check_runs\":[{\"name\":\"build\",\"status\":\"in_progr
 wfruns '{"workflow_runs":[{"check_suite_id":1,"event":"push"}]}'; status_run 1 "main's push run still running"
 good_state; mainruns "{\"check_runs\":[{\"name\":\"build\",\"status\":\"completed\",\"conclusion\":\"failure\",\"check_suite\":{\"id\":1},$GA}]}"
 wfruns '{"workflow_runs":[{"check_suite_id":1,"event":"push"}]}'; status_run 1 "main red on a push run"
+
+good_state; echo ci/external > "$FAKE/main-status"; status_run 1 "a failed commit status on main"
+good_state; printf 'ci/external\tpending\n' > "$FAKE/main-status"; status_run 1 "a pending commit status on main"
+good_state; printf 'ci/external\tsuccess\n' > "$FAKE/main-status"; status_run 0 "a passing commit status on main"
+good_state; echo ci/external > "$FAKE/main-status"; printf -- '- ignore-main-check: ci/external [given]\n' >> "$RUN/GOAL.md"
+gate 0 "a commit status GOAL.md says to ignore on main"; status_run 0 "loop-status: a commit status GOAL.md says to ignore"
+sed -i.bak '/ignore-main-check/d' "$RUN/GOAL.md"
 
 # CI files in the PR: the second look after the hook.
 files() { printf '%s' "$1" > "$FAKE/files.json"; }
