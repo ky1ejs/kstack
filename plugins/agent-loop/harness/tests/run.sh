@@ -1114,6 +1114,99 @@ for tool in bash git cat head sed grep dirname mktemp; do
 done
 out=$(printf '{"cwd":"%s","tool_name":"Bash","tool_input":{"command":"ls"}}' "$REPO" | PATH="$NOJQ" "$HARNESS/hard-stops.sh" 2>&1); code=$?
 if [ "$code" = 2 ]; then ok; else bad "no jq: fail closed (exit $code)" "$out"; fi
+out=$(cd "$WORK/plain" && printf '{"cwd":"","workspace_roots":["%s"],"command":"ls"}' "$REPO" | PATH="$NOJQ" "$HARNESS/hard-stops.sh" --cursor 2>&1); code=$?
+if [ "$code" = 2 ]; then ok; else bad "no jq: an empty cwd falls back to the workspace root and fails closed (exit $code)" "$out"; fi
+
+# --- which folder the hook looks in ---------------------------------------------------------
+# Cursor can send an empty cwd with the folder only in workspace_roots, and
+# cursor-agent sends imported Claude Code hooks the same. The hook runs from a
+# folder with no loop, so only the input or the environment can point it at
+# the run.
+
+# away <expected-exit> <description> <json> [VAR=value...]: hard-stops.sh run from a folder with no loop.
+away() {
+  local want=$1 desc=$2 json=$3 out code
+  shift 3
+  out=$(cd "$WORK/plain" && printf '%s' "$json" | env -u CURSOR_PROJECT_DIR -u CLAUDE_PROJECT_DIR "$@" "$HARNESS/hard-stops.sh" --cursor 2>&1)
+  code=$?
+  if [ "$code" = "$want" ]; then ok; else bad "$desc (exit $code, want $want)" "$out"; fi
+}
+cur() { jq -cn --arg c "$1" --arg d "$2" --arg r "$3" '{hook_event_name:"beforeShellExecution", command:$c, cwd:$d} + (if $r != "" then {workspace_roots:[$r]} else {} end)'; }
+away 2 "Cursor: empty cwd, the repo in workspace_roots" "$(cur 'git push origin main' '' "$REPO")"
+away 2 "Cursor: a cwd that doesn't exist, the repo in workspace_roots" "$(cur 'git push origin main' "$WORK/gone" "$REPO")"
+away 2 "cursor-agent: imported Claude Code hook, empty cwd, the repo in workspace_roots" \
+  "$(jq -cn --arg r "$REPO" '{hook_event_name:"PreToolUse", tool_name:"Shell", tool_input:{command:"git push origin main", cwd:""}, cwd:"", workspace_roots:[$r]}')"
+away 2 "empty cwd, no roots, CURSOR_PROJECT_DIR names the repo" "$(cur 'git push origin main' '' '')" "CURSOR_PROJECT_DIR=$REPO"
+away 2 "empty cwd, no roots, CLAUDE_PROJECT_DIR names the repo" "$(cur 'git push origin main' '' '')" "CLAUDE_PROJECT_DIR=$REPO"
+away 0 "empty cwd, no roots, nothing in the environment: no loop found" "$(cur 'git push origin main' '' '')"
+away 0 "a cwd with no loop wins over a workspace root that has one" "$(cur 'git push origin main' "$WORK/plain" "$REPO")"
+away 0 "empty cwd, the repo in workspace_roots: a loop branch push is still allowed" "$(cur 'git push -u origin loop/goal/task-1' '' "$REPO")"
+two() { jq -cn --arg c "$1" --arg a "$2" --arg b "$3" '{hook_event_name:"beforeShellExecution", command:$c, cwd:"", workspace_roots:[$a, $b]}'; }
+away 2 "empty cwd, the repo is the second workspace root" "$(two 'git push origin main' "$WORK/plain" "$REPO")"
+nojq_two=$(cd "$WORK/plain" && two 'ls' "$WORK/plain" "$REPO" | PATH="$NOJQ" "$HARNESS/hard-stops.sh" --cursor 2>&1); code=$?
+if [ "$code" = 2 ]; then ok; else bad "no jq: the repo as the second workspace root still fails closed (exit $code)" "$nojq_two"; fi
+
+# A guess must never lift a refusal the hook's own folder gives: run from
+# inside the repo, a root or a project folder with no loop doesn't win.
+# inside <expected-exit> <description> <json> [VAR=value...]: hard-stops.sh run from the loop repo.
+inside() {
+  local want=$1 desc=$2 json=$3 out code
+  shift 3
+  out=$(cd "$REPO" && printf '%s' "$json" | env -u CURSOR_PROJECT_DIR -u CLAUDE_PROJECT_DIR "$@" "$HARNESS/hard-stops.sh" --cursor 2>&1)
+  code=$?
+  if [ "$code" = "$want" ]; then ok; else bad "$desc (exit $code, want $want)" "$out"; fi
+}
+inside 2 "in the repo, empty cwd, a plain folder as the only root" "$(cur 'git push origin main' '' "$WORK/plain")"
+inside 2 "in the repo, empty cwd, a plain folder as the first root" "$(two 'git push origin main' "$WORK/plain" "$REPO")"
+inside 2 "in the repo, empty cwd, CLAUDE_PROJECT_DIR names a plain folder" "$(cur 'git push origin main' '' '')" "CLAUDE_PROJECT_DIR=$WORK/plain"
+inside 2 "in the repo, empty cwd, CURSOR_PROJECT_DIR names a plain folder" "$(cur 'git push origin main' '' '')" "CURSOR_PROJECT_DIR=$WORK/plain"
+inside 2 "in the repo, empty cwd, a plain root: .env read" \
+  "$(jq -cn --arg p "$REPO/.env" --arg r "$WORK/plain" '{hook_event_name:"beforeReadFile", file_path:$p, cwd:"", workspace_roots:[$r]}')"
+# AGENT_LOOP_RUN_DIR names the run from any folder, so it must not make a
+# plain root win: the pushed-CI check reads the repo the hook works in.
+wf_reset; wf_commit .gitlab-ci.yml 'test: {script: make}'
+inside 2 "AGENT_LOOP_RUN_DIR set, in the repo, empty cwd, a plain root: push a branch that changes another CI system" \
+  "$(cur 'git push -u origin loop/goal/task-1' '' "$WORK/plain")" "AGENT_LOOP_RUN_DIR=$RUN"
+inside 2 "AGENT_LOOP_RUN_DIR set, in the repo, empty cwd, CLAUDE_PROJECT_DIR a plain folder: the same push" \
+  "$(cur 'git push -u origin loop/goal/task-1' '' '')" "AGENT_LOOP_RUN_DIR=$RUN" "CLAUDE_PROJECT_DIR=$WORK/plain"
+wf_reset
+# Started in a loop worktree, the hook keeps checking that worktree, even when
+# the input names the main checkout as a root or project folder.
+git -C "$REPO" worktree add -q -B loop/goal/task-3 "$WORK/wt-task-3" origin/main
+mkdir -p "$WORK/wt-task-3/.github/workflows"
+printf 'on: [pull_request]\npermissions: read-all\njobs:\n  t: {runs-on: ubuntu-latest, steps: [{run: echo ${{ secrets.DEPLOY_KEY }}}]}\n' > "$WORK/wt-task-3/.github/workflows/d.yml"
+git -C "$WORK/wt-task-3" add .github && git -C "$WORK/wt-task-3" -c user.name=t -c user.email=t@example.com commit -q -m "ci: d"
+# in_wt <expected-exit> <description> <json> [VAR=value...]: hard-stops.sh run from the worktree.
+in_wt() {
+  local want=$1 desc=$2 json=$3 out code
+  shift 3
+  out=$(cd "$WORK/wt-task-3" && printf '%s' "$json" | env -u CURSOR_PROJECT_DIR -u CLAUDE_PROJECT_DIR "$@" "$HARNESS/hard-stops.sh" --cursor 2>&1)
+  code=$?
+  if [ "$code" = "$want" ]; then ok; else bad "$desc (exit $code, want $want)" "$out"; fi
+}
+in_wt 2 "in a loop worktree, empty cwd, the main checkout as root: push a workflow that reads a secret" \
+  "$(cur 'git push origin HEAD:loop/goal/task-3' '' "$REPO")"
+in_wt 2 "in a loop worktree, empty cwd, CLAUDE_PROJECT_DIR the main checkout: the same push" \
+  "$(cur 'git push origin HEAD:loop/goal/task-3' '' '')" "CLAUDE_PROJECT_DIR=$REPO"
+git -C "$REPO" worktree remove --force "$WORK/wt-task-3"
+# A run named by AGENT_LOOP_RUN_DIR from a repo with no marker keeps the hook
+# on that repo: a root whose repo has a marker doesn't take its place.
+git clone -q "$REPO" "$WORK/env-run"
+git -C "$WORK/env-run" checkout -q -b loop/goal/task-4 origin/main
+mkdir -p "$WORK/env-run/.github/workflows"
+printf 'on: [pull_request]\npermissions: read-all\njobs:\n  t: {runs-on: ubuntu-latest, steps: [{run: echo ${{ secrets.DEPLOY_KEY }}}]}\n' > "$WORK/env-run/.github/workflows/d.yml"
+git -C "$WORK/env-run" add .github && git -C "$WORK/env-run" -c user.name=t -c user.email=t@example.com commit -q -m "ci: d"
+env_run() {
+  local want=$1 desc=$2 json=$3 out code
+  out=$(cd "$WORK/env-run" && printf '%s' "$json" | env -u CURSOR_PROJECT_DIR -u CLAUDE_PROJECT_DIR AGENT_LOOP_RUN_DIR="$RUN" "$HARNESS/hard-stops.sh" --cursor 2>&1)
+  code=$?
+  if [ "$code" = "$want" ]; then ok; else bad "$desc (exit $code, want $want)" "$out"; fi
+}
+env_run 2 "AGENT_LOOP_RUN_DIR set in a repo with no marker, empty cwd, a root with a loop: push a workflow that reads a secret" \
+  "$(cur 'git push -u origin loop/goal/task-4' '' "$REPO")"
+env_run 2 "the same, with the hook's repo as the first of two roots" \
+  "$(two 'git push -u origin loop/goal/task-4' "$WORK/env-run" "$REPO")"
+rm -rf "$WORK/env-run"
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

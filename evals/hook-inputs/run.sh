@@ -111,15 +111,16 @@ expect "Cursor: preToolUse Shell push to main" "$(cursor_answer "$(run "$REPO" "
 bom=$(printf '\357\273\277%s' "$(payload cursor-shell-push-main)")
 expect "Cursor: a byte-order mark before the JSON" "$(cursor_answer "$(run "$REPO" "$CURSOR_SHELL" "$bom" "$K")")" "refused: Push to main. Merge through a PR."
 
-# Cursor can send an empty cwd and leave the folder only in workspace_roots.
-# hard-stops.sh then looks for the loop in its own working directory, so a
-# hook started outside the repository finds no loop and allows the step.
-known_gap "Cursor: an empty cwd, with the repo only in workspace_roots" \
+# Cursor can send an empty cwd and leave the folder only in workspace_roots,
+# and cursor-agent does the same for Claude Code hooks it imports. The hook is
+# started outside the repository here, so it finds the loop only through
+# workspace_roots.
+expect "Cursor: an empty cwd, with the repo only in workspace_roots" \
   "$(cursor_answer "$(run "$ELSEWHERE" "$CURSOR_SHELL" "$(payload cursor-shell-push-main-empty-cwd)" "$K")")" \
-  "refused: Push to main. Merge through a PR." "hard-stops.sh doesn't read workspace_roots"
-known_gap "cursor-agent: an imported Claude Code hook with an empty cwd" \
+  "refused: Push to main. Merge through a PR."
+expect "cursor-agent: an imported Claude Code hook with an empty cwd" \
   "$(claude_answer "$(run "$ELSEWHERE" "$CLAUDE_PRE" "$(payload cursor-agent-imported-claude-hook-push-main)" "CLAUDE_PLUGIN_ROOT=$LOOP")")" \
-  "refused: Push to main. Merge through a PR." "hard-stops.sh doesn't read workspace_roots"
+  "refused: Push to main. Merge through a PR."
 
 # --- Session start: the engineering pointer --------------------------------------------
 pointer_ok() { # <jq path to the context>: "pointer" when it parses and names the installed index
