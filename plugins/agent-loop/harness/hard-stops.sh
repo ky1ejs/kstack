@@ -716,6 +716,7 @@ END {
       vflag = 0; prev = ""
       print "W\t" idx "\t" fl "\t:" esc(W_val)
       if (W_quoted) print "Q\t" idx "\t" W_start "\t" W_end
+      if (W_exp) print "E\t" idx "\t" W_start "\t" W_end "\t" (substr(W_uq, 1, 1) ~ /[$`]/ || substr(W_val, 1, 1) == "-") "\t" (W_uq ~ GLOB) "\tw\t:" esc(W_val)
       continue
     }
     kind = ""; rest = g
@@ -1953,11 +1954,10 @@ check_gh_api() {
   # A GraphQL call or a thread reply never reads as GET unless an escape or a
   # substitution hides its fields, such as --input, from the text. Another
   # call reads as GET unless bash may pass gh words the hook didn't read
-  # (api_get_hidden), or an expansion may hide its endpoint
-  # (endpoint_hidden); then it gets the write checks too.
+  # (api_get_hidden); then it gets the write checks too.
   case "$ep" in
     graphql|*/graphql|*/replies) ;;
-    *) [ "$API_METHOD" = GET ] && ! api_get_hidden && ! endpoint_hidden && return ;;
+    *) [ "$API_METHOD" = GET ] && ! api_get_hidden && return ;;
   esac
   case "$ep" in
     graphql|*/graphql)
