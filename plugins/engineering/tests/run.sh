@@ -440,8 +440,19 @@ grep -q '^current: .github/scripts/review-gate.cjs' "$WORK/out" && ! grep -q 'ch
   && PASS=$((PASS + 1)) || { FAILS=$((FAILS + 1)); echo "FAIL: check-copies lists copies and skips the repo's own files"; sed 's/^/    /' "$WORK/out"; }
 sed -i.bak 's/^const STATUS_CONTEXT = .*/const STATUS_CONTEXT = "x";/' "$R/.github/scripts/review-gate.cjs"
 expect "a copy that differs from its source fails" 1 env CHECK_COPIES_FETCH="$FETCH" bash "$C" "$R"
-grep -q '^differs: .github/scripts/review-gate.cjs (-1 +1 lines; see them with: curl -fsSL https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/templates/github/scripts/review-gate.cjs | diff - .github/scripts/review-gate.cjs)' "$WORK/out" \
+grep -q '^differs: .github/scripts/review-gate.cjs (-1 +1 lines; see them with: curl -fsSL https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/templates/github/scripts/review-gate.cjs | diff - '"$R"'/.github/scripts/review-gate.cjs)' "$WORK/out" \
   && PASS=$((PASS + 1)) || { FAILS=$((FAILS + 1)); echo "FAIL: check-copies names the differing copy"; sed 's/^/    /' "$WORK/out"; }
+cp "$HERE/../templates/github/scripts/review-gate.cjs" "$R/.github/scripts/"
+# Pinning each action, as the setup docs say, and Dependabot's later moves of
+# the pin and its version comment, aren't differences.
+mkdir -p "$R/.github/workflows"
+sed -E 's/@<commit sha> # v([0-9]+)/@0123456789abcdef0123456789abcdef01234567 # v\1.2.3/' "$HERE/../templates/engineering-checks.yml" >"$R/.github/workflows/engineering-checks.yml"
+grep -q '@0123456789abcdef0123456789abcdef01234567 # v' "$R/.github/workflows/engineering-checks.yml" \
+  && PASS=$((PASS + 1)) || { FAILS=$((FAILS + 1)); echo "FAIL: the pinned-copy fixture pins an action"; }
+expect "a copy with its actions pinned passes" 0 env CHECK_COPIES_FETCH="$FETCH" bash "$C" "$R"
+grep -q '^current: .github/workflows/engineering-checks.yml' "$WORK/out" \
+  && PASS=$((PASS + 1)) || { FAILS=$((FAILS + 1)); echo "FAIL: check-copies ignores action pins"; sed 's/^/    /' "$WORK/out"; }
+rm -rf "$R/.github/workflows"
 sed -i.bak 's#checks/check-actions-pinned.sh#checks/gone.sh#' "$R/scripts/engineering/check-actions-pinned.sh"
 expect "a source that can't be read fails with 2" 2 env CHECK_COPIES_FETCH="$FETCH" bash "$C" "$R"
 expect "a folder outside git fails with 2" 2 bash "$C" "$WORK/bin"
@@ -471,6 +482,12 @@ mkdir -p "$R/app"; cp "$R/AGENTS.md" "$R/app/CLAUDE.md"
 expect "an old Engineering rules line fails" 1 env CHECK_COPIES_FETCH="$FETCH" bash "$C" "$R"
 grep -q '^differs: AGENTS.md (Engineering rules line' "$WORK/out" && grep -q '^differs: app/CLAUDE.md (Engineering rules line' "$WORK/out" \
   && PASS=$((PASS + 1)) || { FAILS=$((FAILS + 1)); echo "FAIL: check-copies names each old Engineering rules line"; sed 's/^/    /' "$WORK/out"; }
+# A README that can't be read is said, not taken as a match.
+grep -E '^- Engineering rules:' "$HERE/../README.md" | head -n 1 >"$R/AGENTS.md"
+printf '#!/usr/bin/env bash\ncase "$1" in *README.md) exit 1 ;; esac\nexec %q "$1"\n' "$FETCH" >"$WORK/fetch-noreadme"; chmod +x "$WORK/fetch-noreadme"
+expect "an unreadable README fails with 2" 2 env CHECK_COPIES_FETCH="$WORK/fetch-noreadme" bash "$C" "$R"
+grep -q "^can't read: the Engineering rules line for AGENTS.md" "$WORK/out" \
+  && PASS=$((PASS + 1)) || { FAILS=$((FAILS + 1)); echo "FAIL: check-copies says when the README can't be read"; sed 's/^/    /' "$WORK/out"; }
 rm -rf "$R/AGENTS.md" "$R/app"
 
 # check-github-repo.sh, with a stub gh that serves fixture files. A path the
