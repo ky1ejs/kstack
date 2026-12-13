@@ -645,19 +645,22 @@ hook 2 "author re-labels through a history substitution" "$(bash_in "$r13_histor
 hook 0 "author reply after an echo with a marker later in its body" "$(bash_in "echo posting; gh api repos/o/r/pulls/3/comments/9/replies -f body='Fixed. Not a **now blocking** label.'" "$REPO" author)"
 # Issue 58: after cd or git the body isn't cut, and the reason says to post
 # the reply as a command of its own, which passes.
-# hook_says <description> <text> <json>: refused, with the text in the reason.
+# hook_says <description> <text> <json> [<absent text>]: refused, with the
+# text in the reason and, when given, the absent text nowhere in it.
 hook_says() {
   local out code
   out=$(printf '%s' "$3" | "$HARNESS/hard-stops.sh" 2>&1)
   code=$?
-  if [ "$code" = 2 ] && printf '%s' "$out" | grep -Fq -- "$2"; then ok; else bad "$1 (exit $code, want 2 and: $2)" "$out"; fi
+  if [ "$code" = 2 ] && printf '%s' "$out" | grep -Fq -- "$2" \
+    && { [ -z "${4:-}" ] || ! printf '%s' "$out" | grep -Fq -- "$4"; }; then ok
+  else bad "$1 (exit $code, want 2 and: $2${4:+, and not: $4})" "$out"; fi
 }
 own_reply="gh api repos/o/r/pulls/3/comments/9/replies -f body='Fixed. Not a **now blocking** label.'"
-hook_says "author reply after cd with a marker later says to post it alone" "Post the reply as a command of its own." "$(bash_in "cd $REPO && $own_reply" "$REPO" author)"
-hook_says "author reply after git log with a marker later says to post it alone" "Post the reply as a command of its own." "$(bash_in "git log --oneline -1; $own_reply" "$REPO" author)"
+hook_says "author reply after cd with a marker later says to post it alone" "Post the reply as a command of its own." "$(bash_in "cd $REPO && $own_reply" "$REPO" author)" "Only the cold reviewer re-labels a finding"
+hook_says "author reply after git log with a marker later says to post it alone" "Post the reply as a command of its own." "$(bash_in "git log --oneline -1; $own_reply" "$REPO" author)" "Only the cold reviewer re-labels a finding"
 hook 0 "author reply with a marker later as a command of its own" "$(bash_in "$own_reply" "$REPO" author)"
-hook_says "author reply after cd beside an echo of a marker gets the re-label reason" "Only the cold reviewer re-labels a finding" "$(bash_in "cd $REPO && $own_reply && echo '**now blocking**'" "$REPO" author)"
-hook_says "author re-labels after cd gets the re-label reason" "Only the cold reviewer re-labels a finding" "$(bash_in "cd $REPO && gh api repos/o/r/pulls/3/comments/9/replies -f body='**now blocking** x'" "$REPO" author)"
+hook_says "author reply after cd beside an echo of a marker gets the re-label reason" "Only the cold reviewer re-labels a finding" "$(bash_in "cd $REPO && $own_reply && echo '**now blocking**'" "$REPO" author)" "Post the reply as a command of its own."
+hook_says "author re-labels after cd gets the re-label reason" "Only the cold reviewer re-labels a finding" "$(bash_in "cd $REPO && gh api repos/o/r/pulls/3/comments/9/replies -f body='**now blocking** x'" "$REPO" author)" "Post the reply as a command of its own."
 # Under a wrapper the body gh gets isn't the word the hook read, so it isn't cut.
 hook 2 "author re-labels through eval with the body re-quoted" "$(bash_in "eval gh api repos/o/r/pulls/3/comments/9/replies -f 'body=\"**now blocking** y\"'" "$REPO" author)"
 hook 2 "author re-labels through bash -c with the body re-quoted" "$(bash_in "bash -c 'gh api repos/o/r/pulls/3/comments/9/replies -f body=\"**now blocking** y\"'" "$REPO" author)"
