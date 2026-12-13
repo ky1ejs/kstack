@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/harness/hard-stops.sh; rc=$?; [ \"$rc\" = 0 ] || [ \"$rc\" = 2 ] || { echo \"agent-loop: the hard-stop hook failed (exit $rc), so this step is refused.\" >&2; rc=2; }; exit \"$rc\"",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/harness/hard-stops.sh; rc=$?; [ \"$rc\" = 0 ] || [ \"$rc\" = 2 ] || { v=$(sed -n 's/^[[:space:]]*\"version\":[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p' \"${CLAUDE_PLUGIN_ROOT}\"/plugin.json 2>/dev/null | head -n 1); echo \"agent-loop harness ${v:-unknown} blocked this step.\" >&2; echo \"The hard-stop hook failed (exit $rc), so this step is refused.\" >&2; rc=2; }; exit \"$rc\"",
             "timeout": 120
           }
         ]

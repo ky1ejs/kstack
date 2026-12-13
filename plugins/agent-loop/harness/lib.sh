@@ -251,9 +251,22 @@ al_allow() {
   exit 0
 }
 
+# al_version: this plugin's version, read from the plugin.json beside the
+# harness folder. A refusal and the status name it, so the loop can tell which
+# copy of the harness its hooks run when an older copy is still installed
+# (LOOP.md: Starting a run).
+al_version() {
+  local dir v
+  dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd) || dir=""
+  v=$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "$dir/plugin.json" 2>/dev/null | head -n 1)
+  printf '%s\n' "${v:-unknown}"
+}
+
 # al_deny <message>: blocks the step. The message goes to the agent.
 al_deny() {
-  local msg="agent-loop harness blocked this step.
+  local msg version
+  version=$(al_version)
+  msg="agent-loop harness $version blocked this step.
 $1
 If the step is needed, stop and ask the human (LOOP.md: When to ask)."
   if [ "$AL_CURSOR" = 1 ] && al_has_jq; then
