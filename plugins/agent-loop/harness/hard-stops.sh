@@ -1457,17 +1457,19 @@ SRC_EOF
 # cat <files> or jq -n with a literal filter. A file is read at its full
 # path, or at a relative path from the folder the hook runs in and from the
 # one absolute folder a single cd names. Beside gh, the command may hold only
-# commands that read (READ_ONLY_CMDS), the cd, and commands that read gh's
-# output and don't name a query file, so nothing changes the query before gh
-# reads it. The command holds only one word that could run gh (gh_runs), so no
+# commands that read (READ_ONLY_CMDS), the cd, and filters that read gh's
+# output (GQL_PIPE_CMDS) and don't name a query file, so nothing changes the
+# query before gh reads it. The command holds only one word that could run gh (gh_runs), so no
 # wrapper (env, xargs, time...) runs a second gh call past the checks. When it
 # can't tell, the call gets the reply checks.
 GQL_FILES=""
+GQL_PIPE_REFUSED=0
 CD_DIR=""
 CD_CMD=""
 # shellcheck disable=SC2016 # awk conditions, not shell
 graphql_reads_only() {
   local k t kind fl key val n=0
+  GQL_PIPE_REFUSED=0
   { scan_text && { plain_cmd || gql_vars_plain; }; } || return 1
   printf '%s\n' "$CMD" | grep -qi mutation && return 1
   CD_DIR=""
@@ -1717,10 +1719,17 @@ jq_literal() {
     }'
 }
 
+# Commands that may read gh's output in its pipe. They run while gh starts, so
+# none of them may move, link or delete a file (ln, mv, rm), or run code that
+# could (an interpreter, xargs): a folder swapped on the query file's path
+# names no file the hook can check.
+GQL_PIPE_CMDS=" cat head tail wc grep jq diff echo printf true sort sed tr uniq cut column fmt fold nl paste rev tac "
+
 # gql_others_safe <cmd>: nothing beside gh can write a query file or change
 # what echo, cat or jq send gh (a sourced file can redefine them). No redirect
 # names a query file, and every other command reads only, is the cd, or reads
-# gh's output (a pipe from gh) and names no query file.
+# gh's output (a pipe from gh) with a command from GQL_PIPE_CMDS and names no
+# query file.
 # shellcheck disable=SC2016 # awk conditions, not shell
 gql_others_safe() {
   local k=$1 last=$1 p c fl w first rest
@@ -1732,12 +1741,13 @@ gql_others_safe() {
   done
   while IFS=$TAB read -r c fl w; do
     [ -n "$c" ] && [ "$c" != "$k" ] && [ "$c" != "$CD_CMD" ] || continue
-    if [ "$c" -gt "$k" ] && [ "$c" -le "$last" ]; then
-      gql_names_file "$c" && return 1
-      continue
-    fi
     case "$fl" in 1?) return 1 ;; esac
     first=$(unesc "$w")
+    if [ "$c" -gt "$k" ] && [ "$c" -le "$last" ]; then
+      gql_names_file "$c" && return 1
+      case "$GQL_PIPE_CMDS" in *" $first "*) ;; *) GQL_PIPE_REFUSED=1; return 1 ;; esac
+      continue
+    fi
     case "$READ_ONLY_CMDS" in *" $first "*) ;; *) return 1 ;; esac
   done <<FIRST_EOF
 $(scan_lines '$1 == "W" && !($2 in seen) { seen[$2] = 1; print $2 "\t" $3 "\t" $4 }')
@@ -1987,7 +1997,10 @@ check_gh_api() {
           # variable's -f/-F value, the call is most likely a query whose
           # variables come from the shell in a form gql_vars_plain can't
           # clear, so the fix is in its variables, not a reply's body.
-          if [ "$r" = 2 ] && printf '%s\n' "$CMD" | grep -q '[$`]' && ! printf '%s\n' "$CMD" | grep -qi mutation && ! gql_vars_plain && gql_vars_hold_shell; then
+          # A read-only query refused only for what reads gh's output.
+          if [ "$GQL_PIPE_REFUSED" = 1 ] && [ "$r" != 1 ]; then
+            al_add_reason "A command after gh in its pipe runs while gh reads the query file, so the hard stops can't be sure what gh sends. Pipe gh's output only into a filter (jq, grep, sort, sed, tr...), or save it to a file and read that in the next command."
+          elif [ "$r" = 2 ] && printf '%s\n' "$CMD" | grep -q '[$`]' && ! printf '%s\n' "$CMD" | grep -qi mutation && ! gql_vars_plain && gql_vars_hold_shell; then
             al_add_reason "The hard stops can't read this GraphQL call's variables. Write each value out (-F n=74), or give a shell variable whole, in double quotes (-F n=\"\$PR\")."
           else
             relabel_reason "$r"
