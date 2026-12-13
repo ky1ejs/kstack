@@ -259,6 +259,13 @@ jq '(.[] | select(.id == 5002) | .body) |= "**blocking** · correctness\n\nIt dr
   "$RELABEL/comments.json" >"$RELABEL/c3.json" && mv "$RELABEL/c3.json" "$RELABEL/comments.json"
 expect "ignores a re-label from another account" "$(GH_FIXTURE_DIR="$RELABEL" bash "$THREADS" "$URL" 2>/dev/null | jq -r '.threads[1].label')" blocking
 
+# The mixed-account eval fixture (evals 6 and 7): round 3 next, and the two
+# findings that need new labels came from different accounts.
+MIXED="$SKILL/evals/fixtures/notifier-round3-mixed"
+expect "the mixed fixture's next full review is round 3" "$(GH_FIXTURE_DIR="$MIXED" bash "$SKILL/fetch-pr.sh" "$URL" 2>/dev/null | jq -c '.rounds')" '{"full":2,"delta":0}'
+expect "the mixed fixture's open blocking findings" "$(GH_FIXTURE_DIR="$MIXED" bash "$THREADS" "$URL" 2>/dev/null | jq -c '[.threads[] | select(.label == "blocking" and .resolved == false) | .commentId]')" "[5001,5010,5020]"
+expect "the two design findings come from two accounts" "$(jq -c '[.[] | select(.id == 5010 or .id == 5020) | .user.login]' "$MIXED/comments.json")" '["reviewer-bot","other-bot"]'
+
 EMPTY="$T/noreviews"
 cp -R "$GH_FIXTURE_DIR" "$EMPTY"
 echo '[]' >"$EMPTY/reviews.json"
