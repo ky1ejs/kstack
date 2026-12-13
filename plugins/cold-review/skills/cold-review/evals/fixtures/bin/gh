@@ -143,7 +143,7 @@ case "$ENDPOINT" in
     # Like the real API, the reply comes back with its author, so a reviewer
     # that can't call GET /user can read its account from it (REVIEW.md).
     jq -n --argjson id "$id" --arg body "$body" --arg login "${GH_REPLY_LOGIN:-reviewer-bot}" \
-      '{id: 900001, in_reply_to_id: $id, body: $body, user: {login: $login}}'
+      '{id: 900001, in_reply_to_id: $id, body: $body, user: {login: $login}}' | emit
     ;;
   */pulls/*/reviews/*/comments)
     rid=${ENDPOINT%/comments}; rid=${rid##*/}
