@@ -155,6 +155,29 @@ if [ -f "$loop_skill/GOAL.template.md" ]; then
     }
     expect_text "$loop_skill/LOOP.md" "check every $decision_every minutes, or as the decision-check setting"
     expect_text "$loop_skill/LOOP.md" "every $wait_every minutes for $wait_hours hours after the wait began"
+    # LOOP.md lists every default the plugin has had, so a stored, unsourced
+    # value equal to one of them follows the current default. The list must hold
+    # the past defaults below and the current ones. When a default changes, add
+    # the outgoing value here (and to LOOP.md's list).
+    past_decision_defaults="10"
+    past_wait_defaults="20"
+    old_list=$(sed -nE 's/.* has had: every ([0-9]+( or [0-9]+)*) minutes for the decision check, every ([0-9]+( or [0-9]+)*) minutes for ([0-9]+) hours for the wait\. .*/\1|\3|\5/p' "$loop_skill/LOOP.md")
+    if [ -z "$old_list" ]; then
+      err "$loop_skill/LOOP.md: can't read the list of defaults the plugin has had (\"has had: every N or N minutes for the decision check, every N or N minutes for N hours for the wait.\")"
+    else
+      old_decision=${old_list%%|*}
+      old_decision=" ${old_decision// or / } "
+      old_rest=${old_list#*|}
+      old_wait=${old_rest%%|*}
+      old_wait=" ${old_wait// or / } "
+      [ "${old_rest#*|}" = "$wait_hours" ] || err "$loop_skill/LOOP.md: the list of past defaults should say $wait_hours hours for the wait"
+      for v in $past_decision_defaults "$decision_every"; do
+        case "$old_decision" in *" $v "*) ;; *) err "$loop_skill/LOOP.md: the list of defaults the plugin has had should include every $v minutes for the decision check" ;; esac
+      done
+      for v in $past_wait_defaults "$wait_every"; do
+        case "$old_wait" in *" $v "*) ;; *) err "$loop_skill/LOOP.md: the list of defaults the plugin has had should include every $v minutes for the wait" ;; esac
+      done
+    fi
     expect_text "$loop_skill/DECISIONS.md" "checks for answers every $decision_every minutes by default"
     expect_text plugins/agent-loop/README.md "answered decisions every $decision_every minutes"
     expect_text plugins/agent-loop/README.md "every $wait_every minutes for $wait_hours hours"
@@ -162,6 +185,10 @@ if [ -f "$loop_skill/GOAL.template.md" ]; then
     # hour with a decision open is two turns (the wait and the reads) per check.
     expect_text plugins/agent-loop/README.md "such as \`sleep $((decision_every * 60))\`"
     expect_text plugins/agent-loop/README.md "with a decision open while subagents work takes about $((120 / decision_every)) more"
+    # The wait's turn cost: each check is its sleeps (at most 10 minutes each)
+    # plus one turn for the reads.
+    wait_sleeps=$(( (wait_every + 9) / 10 ))
+    expect_text plugins/agent-loop/README.md "an $wait_hours-hour wait takes about $(( wait_hours * 60 * (wait_sleeps + 1) / wait_every )) turns"
   fi
 fi
 

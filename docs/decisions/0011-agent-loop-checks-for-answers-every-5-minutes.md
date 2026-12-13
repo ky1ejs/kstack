@@ -4,6 +4,8 @@ Date: 2026-12-13
 
 Supersedes the 10-minute cadence in [0005](0005-agent-loop-checks-for-answers-on-its-own-cadence.md). The rest of 0005 stands, as 0006, 0008 and 0009 left it.
 
+Its unchanged 20-minute waiting check is superseded by [0012](0012-agent-loop-waits-for-answers-checking-every-10-minutes.md): the default is now every 10 minutes for 8 hours.
+
 ## Context
 
 0005 had the parent check for answered decisions every 10 minutes while any of the goal's decisions is open. An answer could then sit unread for up to 10 minutes, and the human said they didn't want the loop to wait that long.

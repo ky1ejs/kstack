@@ -6,7 +6,7 @@ The restart part of this record is superseded by [0006](0006-agent-loop-start-on
 
 The part that makes the check one list call, and its turn count, is superseded by [0008](0008-agent-loop-answer-check-may-take-a-few-reads.md): a tracker guide may name a few reads instead, made in one turn.
 
-The 10-minute cadence while a decision is open is superseded by [0011](0011-agent-loop-checks-for-answers-every-5-minutes.md): the default is now 5 minutes.
+The 10-minute cadence while a decision is open is superseded by [0011](0011-agent-loop-checks-for-answers-every-5-minutes.md): the default is now 5 minutes. The 20-minute check while the run waits only on the human is superseded by [0012](0012-agent-loop-waits-for-answers-checking-every-10-minutes.md): the default is now every 10 minutes for 8 hours.
 
 ## Context
 
