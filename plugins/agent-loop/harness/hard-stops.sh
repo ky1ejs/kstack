@@ -2046,13 +2046,13 @@ check_gh_api() {
           POSTS_REPLY=1
           graphql_files_relabel
           r=$?
+          # A read-only query refused only for what reads gh's output.
+          if [ "$GQL_PIPE_REFUSED" = 1 ] && [ "$r" != 1 ]; then
+            al_add_reason "A command after gh in its pipe runs while gh reads the query file, so the hard stops can't be sure what gh sends. Pipe gh's output only into a filter (jq, grep, sort, sed, tr...), or save it to a file and read that in the next command."
           # With no mutation in its text and every $ or backtick in a
           # variable's -f/-F value, the call is most likely a query whose
           # variables come from the shell in a form gql_vars_plain can't
           # clear, so the fix is in its variables, not a reply's body.
-          # A read-only query refused only for what reads gh's output.
-          if [ "$GQL_PIPE_REFUSED" = 1 ] && [ "$r" != 1 ]; then
-            al_add_reason "A command after gh in its pipe runs while gh reads the query file, so the hard stops can't be sure what gh sends. Pipe gh's output only into a filter (jq, grep, sort, sed, tr...), or save it to a file and read that in the next command."
           elif [ "$r" = 2 ] && printf '%s\n' "$CMD" | grep -q '[$`]' && ! printf '%s\n' "$CMD" | grep -qi mutation && ! gql_vars_plain && gql_vars_hold_shell; then
             al_add_reason "The hard stops can't read this GraphQL call's variables. Write each value out (-F n=74), or give a shell variable whole, in double quotes (-F n=\"\$PR\")."
           else
