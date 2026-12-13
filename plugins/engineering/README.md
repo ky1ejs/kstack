@@ -49,7 +49,7 @@ Installed and enabled, the plugin adds this to the start of every session, with 
 
 > Engineering rules are installed. Before you start a project, write or change code, add or upgrade a dependency, change CI or the repo's settings, the build or a release, add or change a token or secret, add a platform service, or review a pull request, read the `engineering` skill's index at `<plugin>/skills/engineering/SKILL.md` and the area files beside it that your task touches. Where the repo's own agent guidance or decision records differ, the repo wins.
 
-`hooks/session-context.sh` prints it in each agent's hook format; `cursor/rules/engineering.mdc` holds the same text, and the tests keep the two the same. Change both together.
+`hooks/session-context.sh` prints it in each agent's hook format; `cursor/rules/engineering.mdc` holds the same text, and the tests keep the two the same. Change both together. Why a pointer and not the rules, and why a rule for Cursor, is in [decision record 0004](../../docs/decisions/0004-engineering-plugin-points-sessions-at-its-rules.md).
 
 Checked on 2026-12-12. "Live" means run in that agent; "docs" means read from the vendor's current docs and not run.
 
