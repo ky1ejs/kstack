@@ -872,9 +872,11 @@ per_process_path() {
 # <<'X' or <<"X", the first with no $, backtick or backslash in its body).
 # Anything else ($, a backtick, a backslash, #, brackets, braces,
 # globs, ~, !) could start a construct the scanner may end where the shell
-# doesn't, as an arithmetic << or a # inside [[ ]] does.
-plain_cmd() {
-  printf '%s\n' "$CMD" | LC_ALL=C awk '
+# doesn't, as an arithmetic << or a # inside [[ ]] does. plain_text <text>
+# tests other text the same way.
+plain_cmd() { plain_text "$CMD"; }
+plain_text() {
+  printf '%s\n' "$1" | LC_ALL=C awk '
     { s = s $0 "\n" }
     END {
       n = length(s); i = 1; q = 0; nd = 0
@@ -924,10 +926,90 @@ plain_cmd() {
     }'
 }
 
-# may_read_file: with quotes and backslashes taken out, the command names a
-# file for gh (an @ or --input), so a command the hook can't split may still
-# pass gh a body file.
-may_read_file() { printf '%s\n' "$CMD" | tr -d "'\"\\\\" | grep -Eq -- '@|--input'; }
+# may_read_file: a command the hook can't split may still pass gh a body
+# file: with quotes and backslashes taken out it names one (an @ or --input),
+# or it holds a $'...', $(...) or backtick, which can spell an @ or --input
+# that no text check sees, unless no_file_from_expansions clears it.
+may_read_file() {
+  printf '%s\n' "$CMD" | tr -d "'\"\\\\" | grep -Eq -- '@|--input' && return 0
+  printf '%s\n' "$CMD" | grep -Eq "[$]'|[$][(]|\`" || return 1
+  ! no_file_from_expansions
+}
+
+# no_file_from_expansions: every $'...', $(...) and backtick sits in a
+# -f/--raw-field value, which gh never reads as a file. Taken out, those
+# values leave a plain command (gh's {owner}, {repo} and {branch} aside), so
+# its words are bash's, and fvals_cut checks that the scanner ends each value
+# where bash does and that bash can't split it into more words.
+# shellcheck disable=SC2016 # awk condition, not shell
+no_file_from_expansions() {
+  local rest
+  scan_text || return 1
+  rest=$(fvals_cut "$(scan_lines '$1 == "F" && $3 == "f" { print $4, $5 }')") || return 1
+  plain_text "$(printf '%s\n' "$rest" | sed -E 's/[{](owner|repo|branch)[}]/x/g')"
+}
+
+# fvals_cut <spans>: TEXT with each -f value (its start and end, as SCAN_AWK
+# counted them) cut to an x. It fails when a value holds an unquoted glob or
+# brace, an unquoted $name, $(...), ${...} or backtick (bash splits those into
+# words), a $(...), ${...} or backtick holding a quote that isn't closed or any
+# of ( ) { } $ ` \ # < (where the scanner may end it elsewhere), or a $'...'
+# ending in an odd number of backslashes (\' doesn't end it in bash).
+fvals_cut() {
+  printf '%s\n' "$TEXT" | LC_ALL=C awk -v spans="$1" '
+    function inner(b,   k, ch, sq, dq) {
+      if (b ~ /[(){}$`\\#<]/) return 0
+      sq = 0; dq = 0
+      for (k = 1; k <= length(b); k++) {
+        ch = substr(b, k, 1)
+        if (ch == "\047" && !dq) sq = !sq
+        else if (ch == "\"" && !sq) dq = !dq
+      }
+      return !sq && !dq
+    }
+    function fval(v,   n, i, c, q, nx, j) {
+      n = length(v); i = 1; q = 0
+      while (i <= n) {
+        c = substr(v, i, 1)
+        if (q == 1) { if (c == "\047") q = 0; i++; continue }
+        if (c == "\\") { i += 2; continue }
+        if (c == "\"") { q = 2 - q; i++; continue }
+        if (q == 0 && c == "\047") { q = 1; i++; continue }
+        if (q == 0 && c ~ /[*?[{]/) return 0
+        if (c == "`") {
+          j = index(substr(v, i + 1), "`")
+          if (q != 2 || !j || !inner(substr(v, i + 1, j - 1))) return 0
+          i += j + 1; continue
+        }
+        if (c == "$") {
+          nx = substr(v, i + 1, 1)
+          if (nx == "(" || nx == "{") {
+            j = index(substr(v, i + 2), (nx == "(") ? ")" : "}")
+            if (q != 2 || !j || !inner(substr(v, i + 2, j - 1))) return 0
+            i += j + 2; continue
+          }
+          if (q == 0 && nx == "\047") {
+            j = index(substr(v, i + 2), "\047")
+            if (!j) return 0
+            if (match(substr(v, i + 2, j - 1), /\\+$/) && RLENGTH % 2) return 0
+            i += j + 2; continue
+          }
+          if (q == 0 && nx ~ /[A-Za-z0-9_@*#?!$-]/) return 0
+        }
+        i++
+      }
+      return q == 0
+    }
+    { s = s $0 "\n" }
+    END {
+      n = split(spans, p, /[ \n]+/); o = ""; at = 1
+      for (k = 1; k < n; k += 2) {
+        if (!fval(substr(s, p[k], p[k + 1] - p[k] + 1))) exit 1
+        o = o substr(s, at, p[k] - at) "x"; at = p[k + 1] + 1
+      }
+      printf "%s", o substr(s, at)
+    }'
+}
 
 # others_read_only <cmd>: every command but this one starts with a plain
 # word from READ_ONLY_CMDS, so none can write a file or stand in for gh (a
@@ -1348,7 +1430,12 @@ check_gh_api() {
   local seg=$1 ep file
   gh_api_parts "$seg"
   ep=$API_ENDPOINT
-  [ "$API_METHOD" = GET ] && return
+  # A GraphQL call or a thread reply never reads as GET unless an escape or a
+  # substitution hides its fields, such as --input, from the text.
+  case "$ep" in
+    graphql|*/graphql|*/replies) ;;
+    *) [ "$API_METHOD" = GET ] && return ;;
+  esac
   case "$ep" in
     graphql|*/graphql)
       if printf '%s' "$TEXT" | grep -Eq 'mergePullRequest|enablePullRequestAutoMerge'; then

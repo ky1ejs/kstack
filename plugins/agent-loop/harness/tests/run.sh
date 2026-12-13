@@ -661,6 +661,46 @@ hook_says "author reply after git log with a marker later says to post it alone"
 hook 0 "author reply with a marker later as a command of its own" "$(bash_in "$own_reply" "$REPO" author)"
 hook_says "author reply after cd beside an echo of a marker gets the re-label reason" "Only the cold reviewer re-labels a finding" "$(bash_in "cd $REPO && $own_reply && echo '**now blocking**'" "$REPO" author)" "Post the reply as a command of its own."
 hook_says "author re-labels after cd gets the re-label reason" "Only the cold reviewer re-labels a finding" "$(bash_in "cd $REPO && gh api repos/o/r/pulls/3/comments/9/replies -f body='**now blocking** x'" "$REPO" author)" "Post the reply as a command of its own."
+# Issue 57: in a command that isn't plain, a $'...', $(...) or backtick can
+# spell the @ or --input. It's unreadable unless each one sits in a -f value,
+# which gh never reads as a file, in a command plain once those are cut.
+r57=repos/o/r/pulls/3/comments/9/replies
+r57_why="The hard stops can't read this reply's body."
+for r57_src in "-F body=\$'\\x40'$WORK/relabel-reply.md" "-F body=\"\$(printf '\\100')\"$WORK/relabel-reply.md" "-F body=\`printf '\\100'\`$WORK/relabel-reply.md" "\$'--inp\\x75t' $WORK/relabel-reply.json" "-f body=\"\$(echo '(' )\" -F body=\$'\\x40'$WORK/relabel-reply.md -H \"x)\"" "-f {body=x,-F,body=\$'\\x40'$WORK/relabel-reply.md}" "-f body=\$X\$'\\x40'$WORK/relabel-reply.md"; do
+  hook_says "author names a re-label file through $r57_src" "$r57_why" "$(bash_in "X='y -F body='; gh api $r57 $r57_src" "$REPO" author)"
+done
+# Each of these ends a -f value where the scanner doesn't, so that bash reads
+# the -F the scanner took for part of it: a # in $(...), a heredoc in $(...),
+# and \' in $'...'.
+r57_hash=$(cat <<'CMD57'
+gh api R57 -f body="$(echo #)" -f x='
+)" -F body=$'\x40'FILE57 -f y='
+' # '
+CMD57
+)
+r57_heredoc=$(cat <<'CMD57'
+gh api R57 -f body="$(cat <<X
+)" -f x='
+X
+)" -F body=$'\x40'FILE57 -f y='
+' # '
+CMD57
+)
+r57_quote=$(cat <<'CMD57'
+gh api R57 -f x=$'\'' -F body=$'\x40'FILE57 # '
+CMD57
+)
+for r57_cmd in "$r57_hash" "$r57_heredoc" "$r57_quote"; do
+  r57_cmd=${r57_cmd//R57/$r57}
+  hook_says "author ends a -f value early to name a re-label file: $r57_cmd" "$r57_why" "$(bash_in "${r57_cmd//FILE57/$WORK/relabel-reply.md}" "$REPO" author)"
+done
+hook_says "author names a GraphQL variable file through an escaped @" "$r57_why" "$(bash_in "gh api graphql -f query='mutation(\$b: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: \"x\", body: \$b}) { comment { id } } }' -F b=\$'\\x40'$WORK/relabel-reply.md" "$REPO" author)"
+hook_says "author names a GraphQL --input file through a substitution" "$r57_why" "$(bash_in "gh api graphql \$(echo --input) $WORK/gql-relabel.json" "$REPO" author)"
+hook 0 "author reply with a commit from a substitution" "$(bash_in 'gh api '"$r57"' -f body="Fixed in $(git rev-parse --short HEAD)"' "$REPO" author)"
+hook 0 "author reply with a commit from a substitution under {owner}/{repo}" "$(bash_in 'gh api repos/{owner}/{repo}/pulls/3/comments/9/replies -f body="Fixed in $(git rev-parse --short HEAD)."' "$REPO" author)"
+hook 0 "author reply with a commit from backticks" "$(bash_in 'gh api '"$r57"' --raw-field=body="Fixed in `git rev-parse --short HEAD`."' "$REPO" author)"
+hook 0 "author reply over lines from an ANSI-C string" "$(bash_in "gh api $r57 -f body=\$'Fixed.\\nThanks.'" "$REPO" author)"
+hook 0 "author GraphQL reply with a commit from a substitution" "$(bash_in 'gh api graphql -f query='"'"'mutation($b: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: "x", body: $b}) { comment { id } } }'"'"' -f b="Fixed in $(git rev-parse --short HEAD)"' "$REPO" author)"
 # Under a wrapper the body gh gets isn't the word the hook read, so it isn't cut.
 hook 2 "author re-labels through eval with the body re-quoted" "$(bash_in "eval gh api repos/o/r/pulls/3/comments/9/replies -f 'body=\"**now blocking** y\"'" "$REPO" author)"
 hook 2 "author re-labels through bash -c with the body re-quoted" "$(bash_in "bash -c 'gh api repos/o/r/pulls/3/comments/9/replies -f body=\"**now blocking** y\"'" "$REPO" author)"
