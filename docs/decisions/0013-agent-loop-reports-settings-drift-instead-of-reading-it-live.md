@@ -1,4 +1,4 @@
-# 0012: The agent loop reports settings drift instead of reading the repo's settings live
+# 0013: The agent loop reports settings drift instead of reading the repo's settings live
 
 Date: 2026-12-13
 

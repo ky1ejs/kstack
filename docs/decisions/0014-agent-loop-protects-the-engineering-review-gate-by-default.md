@@ -1,4 +1,4 @@
-# 0013: The agent loop protects the engineering plugin's review gate by default
+# 0014: The agent loop protects the engineering plugin's review gate by default
 
 Date: 2026-12-13
 
