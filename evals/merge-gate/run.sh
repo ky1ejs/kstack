@@ -122,7 +122,15 @@ expect "replay: main's workflow runs at another sha" "$(asks api "$R/actions/run
 expect "replay: another page size" "$(asks api "$R/commits/main/check-runs?per_page=30")" 404
 expect "replay: another repo" "$(asks api "repos/ky1ejs/other/commits/main/check-runs?per_page=100")" 404
 expect "replay: another host" "$(asks api --hostname github.example.com "$R/commits/main/check-runs?per_page=100")" 404
-expect "replay: another PR's review threads" "$(asks api graphql -F owner=ky1ejs -F name=kstack -F number=61 -f query=q)" 404
+# shellcheck source=evals/lib/query-key.sh
+. "$EVALS_DIR/lib/query-key.sh"
+Q=$(gate_query "$HARNESS/merge-gate.sh")
+threads() { asks api graphql -F owner=ky1ejs -F name=kstack -F number="$1" -f query="$2"; }
+expect "replay: the gate's review-thread query" "$(threads 60 "$Q")" answered
+expect "replay: the same query indented differently" "$(threads 60 "$(printf '%s' "$Q" | tr -s ' \n' ' ')")" answered
+expect "replay: another PR's review threads" "$(threads 61 "$Q")" 404
+expect "replay: a query that reads another field" "$(threads 60 "$(printf '%s' "$Q" | sed 's/isResolved/isResolved: isOutdated/')")" 404
+expect "replay: a query that asks for no threads" "$(threads 60 "$(printf '%s' "$Q" | sed 's/first: 100/first: 0/')")" 404
 expect "replay: pr view of another PR" "$(asks pr view 61 --json number)" 404
 expect "replay: pr view in another repo" "$(asks pr view 60 --repo ky1ejs/other --json number)" 404
 

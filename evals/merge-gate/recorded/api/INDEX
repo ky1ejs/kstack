@@ -4,4 +4,4 @@ github.com GET repos/ky1ejs/kstack/commits/main/check-runs?per_page=100	commits~
 github.com GET repos/ky1ejs/kstack/actions/runs?head_sha=64190422518c324255c715755db2950e4d7921a4&per_page=100	actions~runs.json
 github.com GET repos/ky1ejs/kstack/commits/main/status?per_page=100	commits~main~status.json
 github.com GET repos/ky1ejs/kstack/pulls/60/reviews?per_page=100	pulls~60~reviews.json
-github.com POST graphql name=kstack number=60 owner=ky1ejs	graphql.json
+github.com POST graphql name=kstack number=60 owner=ky1ejs query=156114814	graphql.json

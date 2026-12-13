@@ -16,9 +16,10 @@
 #   api/INDEX      one request per line, then a tab, then the file under api/
 #                  that answers it. A request is written
 #                    <host> <METHOD> <path>[?<params, sorted>][ accept=raw|diff][ <field=value>...]
-#                  with fields sorted and a GraphQL query's text left out:
+#                  with fields sorted, and a GraphQL query written as
+#                  query=<checksum> by query_key in query-key.sh:
 #                    github.com GET repos/o/r/actions/runs?head_sha=abc&per_page=100	actions~runs.json
-#                    github.com POST graphql name=r number=7 owner=o	graphql.json
+#                    github.com POST graphql name=r number=7 owner=o query=1234567	graphql.json
 #   api/<file>     the response. With --paginate, <name>.2.json, <name>.3.json
 #                  and so on beside it are the following pages.
 # Every call is appended to $GH_REPLAY_LOG when it is set.
@@ -26,6 +27,8 @@
 # Needs jq. Usage: put this folder first on PATH and set GH_REPLAY_DIR.
 
 set -u
+# shellcheck source=evals/lib/query-key.sh
+. "$(dirname "$0")/query-key.sh"
 dir=${GH_REPLAY_DIR:?GH_REPLAY_DIR is not set}
 [ -z "${GH_REPLAY_LOG:-}" ] || printf '%s\n' "$*" >> "$GH_REPLAY_LOG"
 
@@ -88,8 +91,12 @@ case "${1:-}" in
         --hostname) host=$2; shift ;;
         -X|--method) method=$2; shift ;;
         -F|-f|--field|--raw-field)
-          case "$2" in query=*) ;; *) fields="$fields
-$2" ;; esac
+          case "$2" in
+            query=*) fields="$fields
+$(query_key "${2#query=}")" ;;
+            *) fields="$fields
+$2" ;;
+          esac
           [ -n "$method" ] || method=POST
           shift ;;
         -H|--header)

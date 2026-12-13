@@ -28,6 +28,11 @@ pr=${2:?$usage}
 out=${3:?$usage}
 raw=${4:-}
 mkdir -p "$out/api"
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=evals/lib/query-key.sh
+. "$here/lib/query-key.sh"
+query=$(gate_query "$here/../plugins/agent-loop/harness/merge-gate.sh")
+[ -n "$query" ] || { echo "record.sh: can't find the review-threads query in merge-gate.sh" >&2; exit 1; }
 
 # pages <api path> <raw name> <list key>: reads every page of a list that sits
 # under <list key>, 100 at a time, into <raw name>.json, <raw name>.2.json and
@@ -63,11 +68,8 @@ if [ -z "$raw" ]; then
   gh api --paginate "repos/$repo/pulls/$pr/files?per_page=100" | jq -s 'add' > "$raw/files.json"
   gh api --paginate "repos/$repo/pulls/$pr/reviews?per_page=100" | jq -s 'add' > "$raw/reviews.json"
   if gh pr view "$pr" --repo "$repo" --json number,url,isDraft,state,baseRefName,headRefOid,statusCheckRollup,labels > "$raw/pr-view.json" 2>/dev/null; then :; else rm -f "$raw/pr-view.json"; fi
-  # shellcheck disable=SC2016 # GraphQL variables, not shell ones
-  if gh api graphql -F owner="${repo%%/*}" -F name="${repo#*/}" -F number="$pr" -f query='
-    query($owner: String!, $name: String!, $number: Int!) {
-      repository(owner: $owner, name: $name) { pullRequest(number: $number) {
-        reviewThreads(first: 100) { nodes { isResolved } pageInfo { hasNextPage endCursor } } } } }' > "$raw/graphql.json" 2>/dev/null; then :; else rm -f "$raw/graphql.json"; fi
+  # The gate's own query, so the recording answers exactly what it asks.
+  if gh api graphql -F owner="${repo%%/*}" -F name="${repo#*/}" -F number="$pr" -f query="$query" > "$raw/graphql.json" 2>/dev/null; then :; else rm -f "$raw/graphql.json"; fi
   date -u +%Y-%m-%dT%H:%M:%SZ > "$raw/RECORDED_AT"
 fi
 
@@ -144,7 +146,7 @@ fi
   printf 'github.com GET repos/%s/actions/runs?head_sha=%s&per_page=100\t%s\n' "$repo" "$main_sha" "actions~runs.json"
   printf 'github.com GET repos/%s/commits/%s/status?per_page=100\t%s\n' "$repo" "$base" "commits~$base~status.json"
   printf 'github.com GET repos/%s/pulls/%s/reviews?per_page=100\t%s\n' "$repo" "$pr" "pulls~$pr~reviews.json"
-  printf 'github.com POST graphql name=%s number=%s owner=%s\t%s\n' "${repo#*/}" "$pr" "${repo%%/*}" "graphql.json"
+  printf 'github.com POST graphql name=%s number=%s owner=%s %s\t%s\n' "${repo#*/}" "$pr" "${repo%%/*}" "$(query_key "$query")" "graphql.json"
 } > "$out/api/INDEX"
 
 cat > "$out/SOURCE" <<SRC
