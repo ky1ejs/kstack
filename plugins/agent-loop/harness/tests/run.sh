@@ -1482,6 +1482,9 @@ out=$(br --check ci --require-up-to-date no); code=$?
 if [ "$code" = 0 ] && printf '%s' "$out" | grep -q "^ok: status checks must pass (require-up-to-date: no"; then ok; else bad "branch-rules: no up-to-date rule is fine with require-up-to-date: no (exit $code)" "$out"; fi
 out=$(br --check ci); code=$?
 if [ "$code" = 1 ] && printf '%s' "$out" | grep -q "^missing: status checks must pass on a branch up to date"; then ok; else bad "branch-rules: no up-to-date rule is a gap by default (exit $code)" "$out"; fi
+out=$(BR_DIR=$BR PATH="$BR/bin:$PATH" "$HARNESS/branch-rules.sh" --print-ruleset --check ci | jq '[.rules[] | {type: .type, parameters: .parameters, ruleset_id: 5}]' > "$BR/strict.json"; cp "$BR/rules.json" "$BR/loose.json"; cp "$BR/strict.json" "$BR/rules.json"; br --check ci --require-up-to-date no); code=$?
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q "^missing: require-up-to-date is no, but main's rules require an up-to-date branch"; then ok; else bad "branch-rules: require-up-to-date: no against a rule that demands it is a gap (exit $code)" "$out"; fi
+cp "$BR/loose.json" "$BR/rules.json"
 printf -- '- require-up-to-date: no [confirmed]\n' >> "$RUN/GOAL.md"
 out=$(AGENT_LOOP_RUN_DIR=$RUN br --check ci); code=$?
 if [ "$code" = 0 ]; then ok; else bad "branch-rules: reads require-up-to-date: no from GOAL.md (exit $code)" "$out"; fi

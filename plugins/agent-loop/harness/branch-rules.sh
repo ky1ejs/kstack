@@ -21,6 +21,8 @@
 # behind main (the merge gate then takes a PR that merges without conflicts).
 # A required-checks rule that doesn't demand an up-to-date branch is then no
 # gap, and --print-ruleset prints strict_required_status_checks_policy: false.
+# A rule that still demands one is then a gap too: the host would refuse the
+# merges the gate lets through.
 # The flag wins over GOAL.md, so intake can check before GOAL.md is written.
 # Anything but "no" means yes.
 
@@ -134,7 +136,12 @@ if [ -z "$REQUIRED" ]; then
   report missing "status checks must pass before a merge"
 elif printf '%s' "$RULES" | jq -e 'any(.[]; .type == "required_status_checks" and .parameters.strict_required_status_checks_policy == true)' >/dev/null \
   || prot '.required_status_checks.strict == true'; then
-  report ok "status checks must pass on a branch up to date with $BRANCH"
+  if [ "$UP_TO_DATE" = no ]; then
+    # The gate would pass a branch behind main that the host then refuses.
+    report missing "require-up-to-date is no, but $BRANCH's rules require an up-to-date branch, so the host refuses merges the gate allows: turn that rule off, or set require-up-to-date: yes"
+  else
+    report ok "status checks must pass on a branch up to date with $BRANCH"
+  fi
 elif [ "$UP_TO_DATE" = no ]; then
   report ok "status checks must pass (require-up-to-date: no, so the branch needn't be up to date with $BRANCH)"
 else
