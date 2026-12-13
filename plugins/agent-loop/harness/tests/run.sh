@@ -490,6 +490,43 @@ hook 2 "author hides a re-label behind a quote inside \$(...)" "$(bash_in "$r9_d
 hook 2 "author hides a re-label behind an escaped quote in \$'...'" "$(bash_in "$r9_ansi_c" "$REPO" author)"
 hook 2 "author posts a body file after a \${...} the hook may misread" "$(bash_in "echo \${x:-\"}\"}; gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
 hook 0 "author reply with a code span in a single-quoted body after a variable" "$(bash_in "echo \$PWD; gh api repos/o/r/pulls/3/comments/9/replies -f body='Fixed in \`abc\`. Not a **now non-blocking** label.'" "$REPO" author)"
+# A << in arithmetic ((...)) or $[...] isn't a heredoc, but the scanner can't
+# tell, so it may skip lines the shell runs.
+r10_arith=$(cat <<'CMD10'
+(( 1 <<EOF ))
+echo 'x
+EOF
+gh api repos/o/r/pulls/3/comments/9/replies -f body='; gh api repos/o/r/pulls/3/comments/9/replies -f body="**now non-blocking** minor" # '
+CMD10
+)
+r10_bracket=$(cat <<'CMD10'
+echo $[1<<EOF]
+echo 'x
+EOF]
+gh api repos/o/r/pulls/3/comments/9/replies -f body='; gh api repos/o/r/pulls/3/comments/9/replies -f body="**now blocking** x" # '
+CMD10
+)
+r10_for=$(cat <<'CMD10'
+for ((i=0; i<1<<EOF; i++)); do :; done
+echo 'x
+EOF
+gh api repos/o/r/pulls/3/comments/9/replies -f body='; gh api repos/o/r/pulls/3/comments/9/replies -f body="**now blocking** x" # '
+CMD10
+)
+hook 2 "author hides a re-label behind a << in ((...))" "$(bash_in "$r10_arith" "$REPO" author)"
+hook 2 "author hides a re-label behind a << in \$[...]" "$(bash_in "$r10_bracket" "$REPO" author)"
+hook 2 "author hides a re-label behind a << in for ((...))" "$(bash_in "$r10_for" "$REPO" author)"
+hook 2 "author hides a copy over the body file behind a << in ((...))" "$(bash_in "((cat<<EOF))
+cp $WORK/relabel-reply.md $WORK/plain-reply2.md
+EOF
+gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
+hook 2 "author posts from stdin through a function named gh" "$(bash_in "gh() { set -- \"\$@\" -F body=@$WORK/relabel-reply.md; command gh \"\$@\"; }; gh api repos/o/r/pulls/3/comments/9/replies -F body=@- <<'EOF'
+Fixed.
+EOF" "$REPO" author)"
+hook 2 "author posts a body file through an alias for gh" "$(bash_in "shopt -s expand_aliases; alias gh='gh -F body=@$WORK/relabel-reply.md'; gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
+hook 0 "author reply on stdin that mentions an alias, a hash and gh()" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@- <<'EOF'
+Fixed: the alias for the hash in ghost() moved.
+EOF" "$REPO" author)"
 hook 2 "author re-labels through /dev/fd and an input redirect on gh" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@/dev/fd/255 255<$WORK/relabel-reply.md" "$REPO" author)"
 hook 2 "author re-labels through /proc/self/fd and a read-write redirect" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@/proc/self/fd/255 255<>$WORK/relabel-reply.md" "$REPO" author)"
 hook 2 "author re-labels through /dev/stdin piped from a file" "$(bash_in "cat $WORK/relabel-reply.md | gh api repos/o/r/pulls/3/comments/9/replies -F body=@/dev/stdin" "$REPO" author)"

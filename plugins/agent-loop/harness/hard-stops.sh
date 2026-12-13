@@ -867,14 +867,29 @@ per_process_path() {
 # anywhere=1 a marker anywhere in a file counts, and an inline body is left to
 # marker_in_cmd. With anywhere=0 an inline body it read is cut from the text
 # the whole-command check reads (READ_BODY).
+# scan_unsure: the scanner may split the command differently from bash. It
+# ends $(...) and ${...} by brackets and reads $'...' without its escapes (E),
+# doesn't read an unquoted heredoc the shell expands (X), and takes a << in
+# arithmetic ((...)) or $[...] for a heredoc, so it may skip lines the shell
+# runs.
 # shellcheck disable=SC2016 # awk conditions, not shell
+scan_unsure() {
+  case "$CMD" in *'(('*|*'$['*) return 0 ;; esac
+  [ -n "$(scan_lines '$1 == "E" || $1 == "X"')" ]
+}
+
 check_source() {
   local kind=$1 k=$2 fl=$5 val=$6 any=$7 path body
   # A file or stdin source is read by gh only when the command is gh itself,
   # not a wrapper (bash -c, xargs, env...) that may run something first.
   case "$kind:$val" in
     I:*|F:@*)
+      # A function or alias named gh in the command can stand in for it.
+      printf '%s\n' "$CMD" | grep -Eq '(^|[^A-Za-z0-9_.-])gh[[:space:]]*\(|function[[:space:]]+gh([^A-Za-z0-9_.-]|$)|alias[[:space:]]+(-p[[:space:]]+)?gh=|hash[[:space:]]+-p[[:space:]]+[^[:space:]]+[[:space:]]+gh' && return 2
       [ "$(unesc "$(scan_lines "\$1 == \"W\" && \$2 == \"$k\" { print \$4; exit }")")" = gh ] || return 2 ;;
+  esac
+  case "$kind:$val" in
+    I:-|F:@-) scan_unsure && return 2 ;;
   esac
   case "$kind:$val" in
     I:-) stdin_in_cmd "$k" || return 2; json_escapes && return 4; return 1 ;;
@@ -885,21 +900,19 @@ check_source() {
       [ "$any" = 1 ] && return 1
       case "$fl" in 1?) return 1 ;; esac
       printf '%s' "$val" | opens_with_relabel && return 0
-      # The scanner finds the end of $(...) and ${...} by brackets and reads
-      # $'...' without its escapes, so after one of them (E), or an unquoted
-      # heredoc that expands (X), it may split quotes differently from bash.
-      # Then the body isn't cut, and any marker in the command counts, as on
-      # main.
-      [ -n "$(scan_lines '$1 == "E" || $1 == "X"')" ] && return 1
+      # Where the scanner may split the command differently from bash
+      # (scan_unsure), the body isn't cut, and any marker in the command
+      # counts, as on main.
+      scan_unsure && return 1
       READ_BODY="$3 $4"
       return 1 ;;
   esac
   # gh's own input redirect (255<file) can open the file a /dev/fd path names.
   scan_has L "$k" && return 2
   file_rewritten "$path" "$k" && return 3
-  # After a substitution the scanner may end in the wrong place (E), the path
-  # it read may not be the one gh gets.
-  [ -n "$(scan_lines '$1 == "E"')" ] && return 2
+  # Where the scanner may split the command wrong, the path it read, or the
+  # commands it saw beside gh, may not be the shell's.
+  scan_unsure && return 2
   path_usable "$fl" "$path" || return 2
   path=$(abs_path "$path")
   if [ "$kind" = I ]; then
