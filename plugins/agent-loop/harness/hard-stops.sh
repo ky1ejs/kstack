@@ -1433,7 +1433,7 @@ check_gh() {
 }
 
 check_gh_api() {
-  local seg=$1 ep file
+  local seg=$1 ep file r
   gh_api_parts "$seg"
   ep=$API_ENDPOINT
   # A GraphQL call or a thread reply never reads as GET unless an escape or a
@@ -1524,7 +1524,14 @@ check_gh_api() {
         al_add_reason "Only the cold reviewer posts PR reviews. Reply on the review's threads instead." ;;
       */pulls/[0-9]*/comments|*/pulls/[0-9]*/comments/[0-9]*/replies|*/pulls/comments/[0-9]*|*'$'*)
         reply_relabels
-        relabel_reason $? ;;
+        r=$?
+        # A $ in the endpoint makes any write unreadable (an unquoted $N can
+        # split into .../replies --input <file>), and the fix is the same
+        # whatever the endpoint: write its numbers out.
+        case "$r:$ep" in
+          2:*'$'*) al_add_reason "Write the endpoint's numbers out; the hard stops can't read an endpoint built from a variable ($API_METHOD $ep)." ;;
+          *) relabel_reason "$r" ;;
+        esac ;;
     esac
   fi
 }

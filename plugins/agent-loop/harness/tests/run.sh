@@ -711,7 +711,16 @@ hook_says "author names a re-label file through a printf -v @" "$r57_why" "$(bas
 hook_says "author names a re-label file through a printf -v --input" "$r57_why" "$(bash_in "printf -v X -- '--inp\\x75t'; gh api $r57 \$X $WORK/relabel-reply.json" "$REPO" author)"
 hook_says "author names a re-label file through a --input in the environment" "$r57_why" "$(bash_in "gh api $r57 \$X $WORK/relabel-reply.json" "$REPO" author)"
 hook_says "author names a GraphQL variable file through a printf -v @" "$r57_why" "$(bash_in "printf -v X '\\x40'; gh api graphql -f query='mutation(\$b: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: \"x\", body: \$b}) { comment { id } } }' -F b=\${X}$WORK/relabel-reply.md" "$REPO" author)"
-hook_says "author reply with a variable in its endpoint is refused" "$r57_why" "$(bash_in 'gh api repos/o/r/pulls/$PR/comments/9/replies -f body="Fixed."' "$REPO" author)"
+# Any API write with a variable in its endpoint is refused, with a reason that
+# says to write the numbers out rather than one about the reply's body.
+r57_ep="Write the endpoint's numbers out"
+hook_says "author reply with a variable in its endpoint is refused" "$r57_ep" "$(bash_in 'gh api repos/o/r/pulls/$PR/comments/9/replies -f body="Fixed."' "$REPO" author)" "$r57_why"
+hook_says "author issue comment with a variable in its endpoint is refused" "$r57_ep" "$(bash_in 'gh api repos/o/r/issues/$N/comments -f body="Handed on."' "$REPO" author)" "$r57_why"
+hook_says "author sub-issue link with variables is refused" "$r57_ep" "$(bash_in 'gh api repos/o/r/issues/$GOAL/sub_issues -F sub_issue_id=$TASK' "$REPO" author)" "$r57_why"
+hook_says "author issue close with a variable in its endpoint is refused" "$r57_ep" "$(bash_in 'gh api -X PATCH repos/o/r/issues/$N -f state=closed' "$REPO" author)" "$r57_why"
+hook_says "author re-label with a variable in its endpoint gets the re-label reason" "Only the cold reviewer re-labels a finding" "$(bash_in 'gh api repos/o/r/pulls/$PR/comments/9/replies -f body="**now blocking** x"' "$REPO" author)" "$r57_ep"
+hook 0 "author issue comment with its numbers written out" "$(bash_in 'gh api repos/o/r/issues/12/comments -f body="Handed on."' "$REPO" author)"
+hook 0 "author reads an issue with a variable in its endpoint" "$(bash_in 'gh api repos/o/r/issues/$N --jq .id' "$REPO" author)"
 hook 0 "author reply with a variable inside a -f value" "$(bash_in 'gh api '"$r57"' -f body="Fixed on $BRANCH in $(git rev-parse --short HEAD)."' "$REPO" author)"
 # Under a wrapper the body gh gets isn't the word the hook read, so it isn't cut.
 hook 2 "author re-labels through eval with the body re-quoted" "$(bash_in "eval gh api repos/o/r/pulls/3/comments/9/replies -f 'body=\"**now blocking** y\"'" "$REPO" author)"
