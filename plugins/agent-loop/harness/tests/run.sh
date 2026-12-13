@@ -1290,6 +1290,14 @@ for rc in 0 2 1 139; do
   got=$(echo '{}' | CLAUDE_PLUGIN_ROOT=$FAKEROOT sh -c "$hookcmd" >/dev/null 2>&1; echo $?)
   if [ "$got" = "$want" ]; then ok; else bad "hook command maps exit $rc to $want (got $got)" ""; fi
 done
+# A crash's refusal names the version too, from the plugin.json beside the harness.
+cp "$HARNESS/../plugin.json" "$WORK/fakeroot-1/plugin.json"
+crash_out=$(echo '{}' | CLAUDE_PLUGIN_ROOT=$WORK/fakeroot-1 sh -c "$hookcmd" 2>&1 >/dev/null)
+hook_version=$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "$HARNESS/../plugin.json" | head -n 1)
+case "$crash_out" in
+  "agent-loop harness $hook_version blocked this step."*) ok ;;
+  *) bad "a crash's refusal names the harness version" "$crash_out" ;;
+esac
 
 # --- branch-rules.sh, with gh faked ---------------------------------------------------------------
 
