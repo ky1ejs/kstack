@@ -1,0 +1,7 @@
+[
+  {"id":5001,"pull_request_review_id":777001,"in_reply_to_id":null,"path":"src/notifier.ts","line":23,"side":"RIGHT","body":"**blocking** · security: userId goes into the SQL string.","user":{"login":"reviewer-bot"},"html_url":"https://github.acme-corp.com/acme/relay/pull/482#discussion_r5001"},
+  {"id":5002,"pull_request_review_id":777001,"in_reply_to_id":null,"path":"src/notifier.ts","line":30,"side":"RIGHT","body":"**non-blocking** · resource: release in a finally.","user":{"login":"reviewer-bot"},"html_url":"https://github.acme-corp.com/acme/relay/pull/482#discussion_r5002"},
+  {"id":5003,"pull_request_review_id":777050,"in_reply_to_id":5002,"path":"src/notifier.ts","line":30,"body":"Fixed in abc1234: release moved into a finally.","user":{"login":"author"}},
+  {"id":5010,"pull_request_review_id":777001,"in_reply_to_id":null,"path":"src/notifier.ts","line":20,"side":"RIGHT","body":"**blocking** · design: `send` both delivers and writes the audit row. Split the audit into its own method so each does one job.","user":{"login":"reviewer-bot"},"html_url":"https://github.acme-corp.com/acme/relay/pull/482#discussion_r5010"},
+  {"id":5020,"pull_request_review_id":777010,"in_reply_to_id":null,"path":"src/notifier.ts","line":22,"side":"RIGHT","body":"**blocking** · design: the prefs query here repeats the one in prefs.ts. Call that helper instead so the query lives in one place.","user":{"login":"other-bot"},"html_url":"https://github.acme-corp.com/acme/relay/pull/482#discussion_r5020"}
+]

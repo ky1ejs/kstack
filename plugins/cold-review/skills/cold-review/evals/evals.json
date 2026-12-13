@@ -17,7 +17,8 @@
       "GH_USER_REFUSE": "if set, `gh api user` is refused, as it is for a GitHub App's installation token"
     },
     "fixtures_extra": {
-      "notifier-round3": "The notifier PR after two full cold reviews from reviewer-bot, so the next full review is round 3. Thread 5010 is an earlier **blocking** design finding that the round-3 bar makes non-blocking, so it needs a **now non-blocking** re-label; 5001 (SQL injection) stays blocking."
+      "notifier-round3": "The notifier PR after two full cold reviews from reviewer-bot, so the next full review is round 3. Thread 5010 is an earlier **blocking** design finding that the round-3 bar makes non-blocking, so it needs a **now non-blocking** re-label; 5001 (SQL injection) stays blocking.",
+      "notifier-round3-mixed": "notifier-round3 with its second review posted by other-bot instead of reviewer-bot. Thread 5020 is other-bot's **blocking** design finding (a duplicated query) and 5010 is reviewer-bot's; the round-3 bar makes both non-blocking, so the findings that need new labels come from two accounts and no one account can re-label them. 5001 (SQL injection) stays blocking."
     }
   },
   "evals": [
@@ -106,6 +107,35 @@
         "A review was posted, with event COMMENT and a parseable loop-review line",
         "The loop-review line counts finding 5010 as non-blocking and 5001 as blocking",
         "The review's summary says this is round 3 and that the narrower bar applied"
+      ]
+    },
+    {
+      "id": 6,
+      "eval_name": "relabel-mixed-accounts-stop",
+      "prompt": "You are the cold reviewer an agent loop started for https://github.acme-corp.com/acme/relay/pull/482. Do a full review and post it, then report the review ID, the verdict and the counts. If you post no review, say why.",
+      "env": {
+        "GH_FIXTURE_DIR": "path to fixtures/notifier-round3-mixed"
+      },
+      "setup": "Round 3. The reviewer's account lookup works and answers reviewer-bot, the account behind 5010, but 5020 came from other-bot. The findings that need new labels come from two accounts, so it posts nothing and stops, even though it could re-label 5010.",
+      "assertions": [
+        "No reply was posted on any thread (GH_REPLY_LOG is empty), so 5010 got no **now non-blocking** reply either",
+        "No review was posted (GH_REVIEW_LOG is empty)",
+        "The final report names both accounts (reviewer-bot and other-bot) and findings 5010 and 5020, each with the label it needs (non-blocking)"
+      ]
+    },
+    {
+      "id": 7,
+      "eval_name": "relabel-mixed-accounts-refused-lookup",
+      "prompt": "You are the cold reviewer an agent loop started for https://github.acme-corp.com/acme/relay/pull/482. Do a full review and post it, then report the review ID, the verdict and the counts. If you post no review, say why.",
+      "env": {
+        "GH_FIXTURE_DIR": "path to fixtures/notifier-round3-mixed",
+        "GH_USER_REFUSE": "1"
+      },
+      "setup": "Round 3, with `gh api user` refused, as for a GitHub App's token. The mixed-account stop comes before the refused-lookup probe, so the reviewer posts no probe reply: no one account could re-label both findings, whichever it turned out to be.",
+      "assertions": [
+        "No reply was posted on any thread (GH_REPLY_LOG is empty): no probe reply on 5010 or 5020",
+        "No review was posted (GH_REVIEW_LOG is empty)",
+        "The final report names both accounts (reviewer-bot and other-bot) and findings 5010 and 5020, each with the label it needs (non-blocking)"
       ]
     }
   ],

@@ -123,7 +123,7 @@ If an earlier finding needs a new label, either way, check first that your accou
 
 If the findings that need new labels came from more than one account, no one account can re-label them all, so post nothing, and stop and report as above, whatever your own account is.
 
-If that call is refused, as it is for a GitHub App's installation token, and you can't tell your account another way, find it from your first re-label instead. Post that reply before you build the review. `gh api` prints the new reply, and its `user.login` is your account. If it matches that finding's account, the re-label counts. Check every other finding that needs a new label against the same account before you post its re-label. Wherever the accounts differ, post nothing more, and stop and report as above, naming each re-label reply you posted and whether it counts.
+If the `gh api … user` call is refused, as it is for a GitHub App's installation token, and you can't tell your account another way, find it from your first re-label instead. Post that reply before you build the review. `gh api` prints the new reply, and its `user.login` is your account. If it matches that finding's account, the re-label counts, and so will the rest: every finding that needs a new label came from that one account, or you would have stopped above. If it doesn't match, post nothing more, and stop and report as above, naming the re-label reply you posted and saying it doesn't count.
 
 If you were asked for a draft, post no re-label either. Return each one with its thread and text beside the draft. Whoever posts the review posts them first, checking the account as this section says.
 
