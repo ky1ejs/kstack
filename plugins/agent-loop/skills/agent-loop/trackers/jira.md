@@ -49,6 +49,14 @@ A decision is an issue in the same project:
 
 **Reading the answer.** Answered means a status in the Done category with an ordinary resolution (Done, not Won't Do). The answer is the newest comment that doesn't start with `[loop]` (or the human's words in an `[loop] Answered by the human in this session` comment, if that came later). Won't Do, Duplicate or a Done status with no such comment is closed with no answer: transition it back to To Do, as `DECISIONS.md` says.
 
+**Checking for answers.** The cadence check (`LOOP.md`, "Checking for answers") is one `searchJiraIssuesUsingJql` call, returning key, status and resolution:
+
+```
+labels = "needs-human" AND labels = "<goal-slug>" AND labels not in ("loop-read") AND statusCategory = Done
+```
+
+No results means nothing to read. Each result is a decision closed with an answer or with none (Won't Do, Duplicate), to read as above.
+
 Jira notifies the assignee of an assignment and of comments, if the project's notification scheme does **(unverified)**. These tools don't notify people of their own actions, so when the loop writes as the decider's own account (the usual case), the assignment goes out silently: notify as `GOAL.md` says, and at intake ask the human how they want to hear about decisions.
 
 ## Dependencies and the open-blocker check
