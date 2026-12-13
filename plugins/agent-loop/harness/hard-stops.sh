@@ -928,23 +928,29 @@ plain_text() {
 
 # may_read_file: a command the hook can't split may still pass gh a body
 # file: with quotes and backslashes taken out it names one (an @ or --input),
-# or it holds a $'...', $(...) or backtick, which can spell an @ or --input
-# that no text check sees, unless no_file_from_expansions clears it.
+# or it holds a $ or backtick: a $'...', $(...), backtick or variable (one
+# printf -v or the environment set, say) can spell an @ or --input that no
+# text check sees, unless no_file_from_expansions clears it.
 may_read_file() {
   printf '%s\n' "$CMD" | tr -d "'\"\\\\" | grep -Eq -- '@|--input' && return 0
-  printf '%s\n' "$CMD" | grep -Eq "[$]'|[$][(]|\`" || return 1
+  printf '%s\n' "$CMD" | grep -Eq '[$`]' || return 1
   ! no_file_from_expansions
 }
 
-# no_file_from_expansions: every $'...', $(...) and backtick sits in a
-# -f/--raw-field value, which gh never reads as a file. Taken out, those
-# values leave a plain command (gh's {owner}, {repo} and {branch} aside), so
-# its words are bash's, and fvals_cut checks that the scanner ends each value
-# where bash does and that bash can't split it into more words.
+# no_file_from_expansions: every $'...', $(...), backtick and other $
+# expansion sits in a -f/--raw-field value of a command whose first word is
+# gh, which never reads that value as a file (under eval or another wrapper
+# the value is split again). Taken out, those values leave a plain command
+# (gh's {owner}, {repo} and {branch} aside), so its words are bash's, and
+# fvals_cut checks that the scanner ends each value where bash does and that
+# bash can't split it into more words.
 # shellcheck disable=SC2016 # awk condition, not shell
 no_file_from_expansions() {
-  local rest
+  local rest k
   scan_text || return 1
+  for k in $(scan_lines '$1 == "F" && $3 == "f" && !($2 in seen) { seen[$2] = 1; print $2 }'); do
+    [ "$(unesc "$(scan_lines "(\$1 == \"W\" || \$1 == \"F\") && \$2 == \"$k\" { if (\$1 == \"W\") print \$4; exit }")")" = gh ] || return 1
+  done
   rest=$(fvals_cut "$(scan_lines '$1 == "F" && $3 == "f" { print $4, $5 }')") || return 1
   plain_text "$(printf '%s\n' "$rest" | sed -E 's/[{](owner|repo|branch)[}]/x/g')"
 }
