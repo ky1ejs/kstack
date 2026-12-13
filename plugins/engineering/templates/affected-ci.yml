@@ -6,7 +6,8 @@
 #   - Replace the targets (server, ios, web) and their paths with the repo's own,
 #     in the `changes` job, its outputs and the target jobs.
 #   - Replace each target job's steps with the repo's setup, build and test
-#     scripts, and add each target's dead code job the same way.
+#     scripts. Add each target's dead code job the same way, run when the
+#     target or anything that uses it is affected.
 #   - Replace each <commit sha> with the full commit SHA of the action's release
 #     named in the comment after it.
 #   - Require only the `ci` job in the default branch's ruleset. A target job

@@ -341,7 +341,7 @@ expect "no workflow runs the check" 1 "$D" "$R"
 new_repo "$R"
 mkdir -p "$R/.github/workflows"
 printf '{ "scripts": { "dead-code": "knip" } }\n' >"$R/package.json"
-printf 'jobs:\n  a:\n    steps:\n      - run: bash scripts/engineering/check-dead-code.sh\n' >"$R/.github/workflows/engineering-checks.yml"
+printf 'jobs:\n  dead-code-setup:\n    steps:\n      - name: Every part has a dead code checker\n        run: bash scripts/engineering/check-dead-code.sh\n' >"$R/.github/workflows/engineering-checks.yml"
 commit_all "$R"
 expect "only the setup check runs, no checker" 1 "$D" "$R"
 

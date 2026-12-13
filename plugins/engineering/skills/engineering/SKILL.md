@@ -21,7 +21,7 @@ Read only the area your task touches. Each file beside this one is one area:
 Three rules hold in every repo, whether or not the repo adopts them, and each is marked **Required** where it is written in `any-tech.md`:
 
 - **Dead code:** CI fails on dead code in every app, service and package (Dead code).
-- **APIs:** every API you own is declared in a schema, and both the server's and the clients' code are generated from it (APIs).
+- **APIs:** every API you own that goes over the network is declared in a schema, and both the server's and the clients' code are generated from it (APIs).
 - **CI:** a pull request builds and tests only the targets its change affects, and a schema change tests the server and every client (CI).
 
 Their reasons cost more to rediscover than the rules cost to follow, so they don't bend case by case:

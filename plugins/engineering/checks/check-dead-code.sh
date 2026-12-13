@@ -10,8 +10,10 @@
 #   - go.mod: golang.org/x/tools/cmd/deadcode recorded as a tool
 #   - an XcodeGen project.yml, a Tuist Project.swift, a Package.swift or a
 #     committed .xcodeproj: a .periphery.yml in its folder or a folder above it
-# A workflow under .github/workflows must name dead-code, knip, periphery or
-# deadcode, or the setup never runs. A mention of this script doesn't count.
+# A workflow under .github/workflows must run a checker: a dead-code script
+# (run dead-code, yarn dead-code, make dead-code, scripts/dead-code), knip,
+# periphery scan or go tool deadcode. Otherwise the setup never runs. Running
+# this script, or a job named dead-code, doesn't count.
 #
 # Other stacks (Cargo.toml, pyproject.toml, Gradle, Maven) are listed as notes
 # and don't fail: the script doesn't know their checkers, so review covers them.
@@ -105,9 +107,10 @@ if [ "$PARTS" -gt 0 ]; then
   ran=0
   while IFS= read -r w; do
     [ -n "$w" ] || continue
-    # This script's own name contains dead-code, so drop it before matching:
-    # a workflow that only runs this setup check runs no checker.
-    if tr -d '\r' <"$w" | grep -v '^[[:space:]]*#' | sed 's/check-dead-code//g' | grep -Eq 'dead-code|knip|periphery|deadcode'; then
+    # Match a command that runs a checker, not any mention of dead-code: this
+    # script's name and a job key such as dead-code-setup contain it too.
+    if tr -d '\r' <"$w" | grep -v '^[[:space:]]*#' | sed 's/check-dead-code//g' \
+      | grep -Eq '(run|yarn|make)[[:space:]]+dead-code|scripts/dead-code|knip|periphery[[:space:]]+scan|tool[[:space:]]+deadcode|cmd/deadcode'; then
       ran=1
       break
     fi
