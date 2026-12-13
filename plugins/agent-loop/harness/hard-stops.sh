@@ -536,6 +536,14 @@ gh_api_parts() {
 #                                 a gh field: kind f (-f/--raw-field), F
 #                                 (-F/--field) or I (--input <path>, no key);
 #                                 start and end are the word's place in the text
+#   E <cmd> <start> <end> <lead> <glob> <kind> :<word>
+#                                 a W or F word the shell may change (its
+#                                 first flag is 1); kind is w for a W word,
+#                                 else the F kind. lead is 1 when a W word may
+#                                 start with - (it opens with an expansion or
+#                                 a -); glob is 1 when it holds an unquoted *,
+#                                 ? or [...] (or, after a $, text that looks
+#                                 like one)
 #   ERR                           a quote or $( ) is never closed
 # flags is two digits: the first is 1 when the word has $, a backtick or an
 # unquoted * ? [ { (the shell may change it), the second is 1 when it had quotes.
@@ -632,6 +640,8 @@ function skip_heredocs(   k, j, line, b, e) {
 END {
   # A brace expansion; ${x,} changes case and is not one.
   BRACE = "(^|[^$])[{][^{}]*(,|[.][.])[^{}]*[}]"
+  # A pattern bash may expand into file names: * or ?, or a [...] class.
+  GLOB = "[*?]|[[].*[]]"
   n = length(s); i = 1; idx = 0; prev = ""; expect = ""; nh = 0
   while (i <= n) {
     c = substr(s, i, 1)
@@ -705,15 +715,19 @@ END {
     else if (g ~ /^--input=/) { kind = "I"; rest = substr(g, 9) }
     else if (g ~ /^-[fF]./) { kind = (substr(g, 2, 1) == "f") ? "f" : "F"; rest = substr(g, 3); sub(/^=/, "", rest) }
     if (kind == "I") {
-      print "F\t" idx "\tI\t" W_start "\t" W_end "\t" fl "\t:\t:" esc(rest); prev = ""; continue
+      print "F\t" idx "\tI\t" W_start "\t" W_end "\t" fl "\t:\t:" esc(rest); prev = ""
+      if (W_exp) print "E\t" idx "\t" W_start "\t" W_end "\t0\t" (W_uq ~ GLOB) "\tI\t:" esc(W_val)
+      continue
     }
     if (kind != "" && index(rest, "=") > 0) {
       j = index(rest, "=")
       print "F\t" idx "\t" kind "\t" W_start "\t" W_end "\t" fl "\t:" esc(substr(rest, 1, j - 1)) "\t:" esc(substr(rest, j + 1))
+      if (W_exp) print "E\t" idx "\t" W_start "\t" W_end "\t0\t" (W_uq ~ GLOB) "\t" kind "\t:" esc(W_val)
       prev = ""; continue
     }
     print "W\t" idx "\t" fl "\t:" esc(W_val)
     if (W_quoted) print "Q\t" idx "\t" W_start "\t" W_end
+    if (W_exp) print "E\t" idx "\t" W_start "\t" W_end "\t" (substr(W_uq, 1, 1) ~ /[$`]/ || substr(W_val, 1, 1) == "-") "\t" (W_uq ~ GLOB) "\tw\t:" esc(W_val)
     prev = g
   }
 }'
@@ -1101,10 +1115,25 @@ plain_text() {
 # file: with quotes and backslashes taken out it names one (an @ or --input),
 # or it holds a $ or backtick: a $'...', $(...), backtick or variable (one
 # printf -v or the environment set, say) can spell an @ or --input that no
-# text check sees, unless no_file_from_expansions clears it.
+# text check sees, or an unquoted glob outside a -f value: in a folder that
+# holds a file named body=@x.md, -F body=* is -F body=@x.md (issue 83). A
+# glob in a command that only reads files doesn't count while every command
+# is gh or one that only reads files (ls *.md beside the reply). Each counts
+# unless no_file_from_expansions clears it.
+# shellcheck disable=SC2016 # awk condition, not shell
 may_read_file() {
+  local k w
   printf '%s\n' "$CMD" | tr -d "'\"\\\\" | grep -Eq -- '@|--input' && return 0
-  printf '%s\n' "$CMD" | grep -Eq '[$`]' || return 1
+  if ! printf '%s\n' "$CMD" | grep -Eq '[$`]'; then
+    scan_text || return 0
+    for k in $(scan_lines '$1 == "E" && $6 == 1 && $7 != "f" && !($2 in seen) { seen[$2] = 1; print $2 }'); do
+      w=$(unesc "$(scan_lines "(\$1 == \"W\" || \$1 == \"F\") && \$2 == \"$k\" { if (\$1 == \"W\" && \$3 ~ /^0/) print \$4; exit }")")
+      case "$READ_ONLY_CMDS" in *" $w "*) cmds_read_or_gh && continue ;; esac
+      ! no_file_from_expansions
+      return
+    done
+    return 1
+  fi
   ! no_file_from_expansions
 }
 
@@ -1652,7 +1681,7 @@ relabel_reason() {
 }
 
 check_gh() {
-  local seg=$1 sub w prev="" n nums="" repo=""
+  local seg=$1 sub w prev="" n nums="" repo="" before
   sub=$(gh_sub "$seg")
   case "$sub" in
     "pr merge")
@@ -1688,8 +1717,147 @@ check_gh() {
     "repo edit"|"repo rename"|"repo archive"|"repo delete"|"repo sync"|"secret set"|"secret delete"|"variable set"|"variable delete"|"ruleset create"|"ruleset delete")
       al_add_reason "Repo settings, rules and secrets are the human's (gh $sub)."
       ;;
-    api|"api "*) check_gh_api "$seg" ;;
+    api|"api "*)
+      API_HIDDEN=0; before=$AL_REASONS
+      check_gh_api "$seg"
+      if [ "$API_HIDDEN" = 1 ] && [ "$AL_REASONS" != "$before" ]; then
+        al_add_reason "This gh api call counts as a write: an escape, substitution or variable may pass gh a method, field or --input the hard stops can't read. To read, give each flag as plain text and any variable in double quotes after the word's start (\"repos/o/r/pulls/\$PR/reviews\")."
+      fi ;;
   esac
+}
+
+# API_HIDDEN: api_get_hidden found that a call read as a GET may be a write.
+API_HIDDEN=0
+# api_get_hidden: 0 when a gh api call the hook reads as a GET (it sees no
+# -X/--method, field or --input) may still pass gh one, from a word bash
+# changes: $'--inp\x75t', "$OPT" or $(echo -X POST) (issue 78). The GET
+# stands when the command is plain ({owner}, {repo} and {branch} aside), when
+# it holds no $, backtick, glob or brace, or when it is plain once each word
+# bash may change is cut. Each such word must hold no unquoted $(...),
+# backtick or other $ but $'...', and each $(...), ${...} or backtick in it
+# sits in double quotes and holds no ( ) { } $ ` \ # < and no unclosed quote,
+# so the hook ends it where bash does. And it sits either
+#   - in a command whose first word is gh, and doesn't start with an
+#     expansion or a -, so it can't become a flag or more words (unquoted
+#     text that a glob or brace makes into more words keeps that start), or
+#   - in a command that only reads files, while every command is gh or one
+#     that only reads files, so it can't reach gh (grep "$X", say).
+# The endpoint may also hold an unquoted $NAME or ${NAME}, so a read such as
+# gh api repos/o/r/issues/$N passes; a variable that holds a space can still
+# split it.
+# shellcheck disable=SC2016 # awk conditions, not shell
+api_get_hidden() {
+  local t k s e lead kind w first spans="" free="" rest
+  plain_text "$(printf '%s\n' "$CMD" | sed -E 's/[{](owner|repo|branch)[}]/x/g')" && return 1
+  if scan_text; then
+    if ! printf '%s\n' "$CMD" | grep -q '[$`]' && [ -z "$(scan_lines '$1 == "E" || $1 == "U"')" ]; then return 1; fi
+    while IFS=$TAB read -r t k s e lead _ kind w; do
+      [ -n "$t" ] || continue
+      [ "$kind" = w ] || { spans=x; break; }
+      first=$(unesc "$(scan_lines "(\$1 == \"W\" || \$1 == \"F\") && \$2 == \"$k\" { if (\$1 == \"W\") print \$3 \"\t\" \$4; exit }" | sed -n 's/^0.\t//p')")
+      # A command that only reads files can't pass gh a word, while every
+      # command beside it does the same or is gh itself.
+      case "$READ_ONLY_CMDS" in
+        *" $first "*) cmds_read_or_gh || { spans=x; break; }
+          spans="$spans $s $e"; continue ;;
+      esac
+      [ "$first" = gh ] && [ "$lead" = 0 ] || { spans=x; break; }
+      w=$(unesc "$w"); w=${w%%\?*}
+      if [ "${w#/}" = "$API_ENDPOINT" ] && printf '%s\n' "$w" | sed -E 's/[{](owner|repo|branch)[}]/x/g; s/[$]([A-Za-z_][A-Za-z0-9_]*|[{][A-Za-z_][A-Za-z0-9_]*[}])/x/g' | grep -Eq '^[A-Za-z0-9_./:%=,+-]+$'; then
+        free="$free $s $e"
+      else
+        spans="$spans $s $e"
+      fi
+    done <<E_EOF
+$(scan_lines '$1 == "E"')
+E_EOF
+    if [ "$spans" != x ] && rest=$(api_words_cut "$spans" "$free"); then
+      plain_text "$(printf '%s\n' "$rest" | sed -E 's/[{](owner|repo|branch)[}]/x/g')" && return 1
+    fi
+  fi
+  API_HIDDEN=1
+  return 0
+}
+
+# cmds_read_or_gh: the first word of every command is gh or a plain word from
+# READ_ONLY_CMDS.
+# shellcheck disable=SC2016 # awk conditions, not shell
+cmds_read_or_gh() {
+  local c fl w
+  while IFS=$TAB read -r c fl w; do
+    [ -n "$c" ] || continue
+    case "$fl" in 1?) return 1 ;; esac
+    w=$(unesc "$w")
+    case "$READ_ONLY_CMDS gh " in *" $w "*) ;; *) return 1 ;; esac
+  done <<FIRST_EOF
+$(scan_lines '($1 == "W" || $1 == "F") && !($2 in seen) { seen[$2] = 1; print $2 "\t" (($1 == "W") ? $3 "\t" $4 : "10\t:") }')
+FIRST_EOF
+}
+
+# api_words_cut <spans> <free spans>: TEXT with each span cut to an x, for
+# api_get_hidden. A span fails when it holds an unquoted $(...), backtick or
+# $ other than $'...', a $(...), ${...} or backtick holding any of
+# ( ) { } $ ` \ # < or a quote that isn't closed, or a $'...' ending in an
+# odd number of backslashes. A free span is the endpoint word that check
+# found plain but for $NAME and ${NAME}, and is cut as it is.
+api_words_cut() {
+  printf '%s\n' "$TEXT" | LC_ALL=C awk -v spans="$1" -v free="$2" '
+    function inner(b,   k, ch, sq, dq) {
+      if (b ~ /[(){}$`\\#<]/) return 0
+      sq = 0; dq = 0
+      for (k = 1; k <= length(b); k++) {
+        ch = substr(b, k, 1)
+        if (ch == "\047" && !dq) sq = !sq
+        else if (ch == "\"" && !sq) dq = !dq
+      }
+      return !sq && !dq
+    }
+    function word(v,   n, i, c, q, nx, j) {
+      n = length(v); i = 1; q = 0
+      while (i <= n) {
+        c = substr(v, i, 1)
+        if (q == 1) { if (c == "\047") q = 0; i++; continue }
+        if (c == "\\") { i += 2; continue }
+        if (c == "\"") { q = 2 - q; i++; continue }
+        if (q == 0 && c == "\047") { q = 1; i++; continue }
+        if (c == "`") {
+          j = index(substr(v, i + 1), "`")
+          if (q != 2 || !j || !inner(substr(v, i + 1, j - 1))) return 0
+          i += j + 1; continue
+        }
+        if (c == "$") {
+          nx = substr(v, i + 1, 1)
+          if (q == 0 && nx == "\047") {
+            j = index(substr(v, i + 2), "\047")
+            if (!j) return 0
+            if (match(substr(v, i + 2, j - 1), /\\+$/) && RLENGTH % 2) return 0
+            i += j + 2; continue
+          }
+          if (q != 2) return 0
+          if (nx == "(" || nx == "{") {
+            j = index(substr(v, i + 2), (nx == "(") ? ")" : "}")
+            if (!j || !inner(substr(v, i + 2, j - 1))) return 0
+            i += j + 2; continue
+          }
+        }
+        i++
+      }
+      return q == 0
+    }
+    { s = s $0 "\n" }
+    END {
+      n = split(spans, p, / +/); m = split(free, f, / +/)
+      for (k = 2; k < n; k += 2) { st[p[k]] = p[k + 1]; chk[p[k]] = 1 }
+      for (k = 2; k < m; k += 2) st[f[k]] = f[k + 1]
+      o = ""; at = 1
+      for (i = 1; i <= length(s); i++) {
+        if (!(i in st)) continue
+        if (i < at) exit 1
+        if ((i in chk) && !word(substr(s, i, st[i] - i + 1))) exit 1
+        o = o substr(s, at, i - at) "x"; at = st[i] + 1
+      }
+      printf "%s", o substr(s, at)
+    }'
 }
 
 check_gh_api() {
@@ -1697,10 +1865,12 @@ check_gh_api() {
   gh_api_parts "$seg"
   ep=$API_ENDPOINT
   # A GraphQL call or a thread reply never reads as GET unless an escape or a
-  # substitution hides its fields, such as --input, from the text.
+  # substitution hides its fields, such as --input, from the text. Another
+  # call reads as GET unless bash may pass gh words the hook didn't read
+  # (api_get_hidden); then it gets the write checks too.
   case "$ep" in
     graphql|*/graphql|*/replies) ;;
-    *) [ "$API_METHOD" = GET ] && return ;;
+    *) [ "$API_METHOD" = GET ] && ! api_get_hidden && return ;;
   esac
   case "$ep" in
     graphql|*/graphql)
@@ -1778,7 +1948,9 @@ check_gh_api() {
           al_add_reason "The cold reviewer only comments: no approvals or requested changes."
         fi
         file=$(printf '%s\n' "$seg" | sed -nE 's/.*--input[ =]([^ ]+).*/\1/p')
-        if [ "$file" = - ]; then
+        if [ "$API_HIDDEN" = 1 ]; then
+          al_add_reason "Post the review from a file (--input <path>) so the hard stops can read it."
+        elif [ "$file" = - ]; then
           case "$CMD" in *'<<'*) ;; *) al_add_reason "Post the review from a file (--input <path>) so the hard stops can read it." ;; esac
         elif [ -n "$file" ]; then
           file=$(abs_path "$file")
