@@ -108,24 +108,37 @@ $FILES
 EOF_FILES
 
 if [ "$PARTS" -gt 0 ]; then
-  # The workflows' commands: comments, this script's name, key-only lines and
-  # keys that name rather than run (name:, needs:, id:, if:) are
-  # dropped, because a job called dead-code or dead-code-setup isn't a checker.
+  # The workflows' commands: comments, this script's name, key-only lines,
+  # keys that name rather than run (name:, needs:, id:, if:), the items of a
+  # needs: list, needs.<job> expressions and calls to a workflow in this repo
+  # (read in its own right) are dropped, because a job called dead-code or
+  # dead-code-setup isn't a checker. Trailing comments go first.
   WF=$(printf '%s\n' "$FILES" | grep -E '^\.github/workflows/[^/]+\.ya?ml$' | while IFS= read -r w; do
     tr -d '\r' <"$w"
   done | grep -v '^[[:space:]]*#' \
+    | sed -E 's/[[:space:]]+#.*$//' \
+    | awk '/^[[:space:]]*needs:[[:space:]]*$/ { inneeds = 1; next }
+           inneeds && /^[[:space:]]*$/ { next }
+           inneeds && /^[[:space:]]*-[[:space:]]*["'"'"']?[A-Za-z0-9_-]+["'"'"']?[[:space:]]*$/ { next }
+           { inneeds = 0; print }' \
+    | grep -Ev '^[[:space:]]*-?[[:space:]]*uses:[[:space:]]*["'"'"']?\./\.github/workflows/' \
     | grep -Ev '^[[:space:]]*-?[[:space:]]*[A-Za-z0-9_.-]+:[[:space:]]*$' \
     | grep -Ev '^[[:space:]]*-?[[:space:]]*(name|needs|id|if|group|environment):' \
-    | sed 's/check-dead-code//g')
-  # A dead-code target or script, as a whole word: npm, pnpm, yarn and bun run
-  # a package.json script, so they count for TypeScript and JavaScript only;
-  # anything else (make, just, nx, turbo, scripts/dead-code) counts for every
+    | sed -E 's/check-dead-code//g; s/needs\.[A-Za-z0-9_-]+//g')
+  # A dead-code target or script, as a whole word. A package manager running
+  # package.json's script (npm run dead-code, pnpm -r run dead-code, yarn
+  # workspaces foreach run dead-code) counts for TypeScript and JavaScript
+  # only. Any other way (make, just, scripts/dead-code, or a build graph such
+  # as nx or turbo, even started through pnpm exec or npx) counts for every
   # stack, because it can run all of them.
   WORD='(^|[^A-Za-z0-9_-])dead-code([^A-Za-z0-9_-]|$)'
-  JS_RUNNER='(^|[^A-Za-z0-9_-])(npm|pnpm|yarn|bun)[[:space:]]'
+  PM='(^|[^A-Za-z0-9_-])(npm|pnpm|yarn|bun|npx)[[:space:]]'
+  GRAPH='(^|[^A-Za-z0-9_-])(nx|turbo)[[:space:]]'
+  DC=$(printf '%s\n' "$WF" | grep -E "$WORD")
   ANY=0 JS=0
-  if printf '%s\n' "$WF" | grep -E "$WORD" | grep -Evq "$JS_RUNNER"; then ANY=1; fi
-  if printf '%s\n' "$WF" | grep -E "$WORD" | grep -Eq "$JS_RUNNER"; then JS=1; fi
+  if printf '%s\n' "$DC" | grep -E "$PM" | grep -Evq "$GRAPH"; then JS=1; fi
+  if printf '%s\n' "$DC" | grep -Ev "$PM" | grep -q .; then ANY=1; fi
+  if printf '%s\n' "$DC" | grep -E "$PM" | grep -Eq "$GRAPH"; then ANY=1; fi
   ran() { # ran <stack> <checker pattern>
     [ "$ANY" = 1 ] && return 0
     printf '%s\n' "$WF" | grep -Eq "$2" && return 0
