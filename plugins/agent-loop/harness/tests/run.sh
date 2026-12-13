@@ -132,6 +132,8 @@ mkdir -p "$REPO/sub/dir"
 hook 2 "the same push from a subfolder" "$(bash_in 'git push -u origin loop/goal/task-1' "$REPO/sub/dir")"
 wf_reset; wf_commit .github/workflows/loop-review.yml "$SAFE_PUSH_WF"
 hook 2 "push a branch that changes loop-review.yml" "$(bash_in 'git push -u origin loop/goal/task-1')"
+wf_reset; wf_commit .github/scripts/review-gate.cjs 'module.exports = () => true'
+hook 2 "push a branch that changes the engineering review gate's script" "$(bash_in 'git push -u origin loop/goal/task-1')"
 wf_reset; wf_commit .gitlab-ci.yml 'test: {script: make}'
 hook 2 "push a branch that changes another CI system" "$(bash_in 'git push -u origin loop/goal/task-1')"
 wf_reset; wf_commit .github/workflows/test.yml "$SAFE_PUSH_WF"; git -C "$REPO" push -q origin HEAD:main 2>/dev/null; git -C "$REPO" fetch -q origin
@@ -240,6 +242,41 @@ hook 0 "read a workflow through the contents API" "$(bash_in 'gh api repos/o/r/c
 hook 2 "a glob over the workflows folder" "$(bash_in 'rm .github/workflows/*.yml')"
 hook 2 "write loop-review.yaml" "$(file_in Write "$REPO/.github/workflows/loop-review.yaml")"
 hook 0 "read loop-review.yml" "$(bash_in 'cat .github/workflows/loop-review.yml')"
+# The engineering plugin's review gate is protected without a gate-workflow line.
+hook 2 "edit the engineering review gate workflow" "$(file_in Edit "$REPO/.github/workflows/review-gate.yml")"
+hook 2 "write the review gate's trigger workflow" "$(wf_write pr-events.yml "$SAFE_WF")"
+hook 2 "edit the review gate's script" "$(file_in Edit "$REPO/.github/scripts/review-gate.cjs")"
+hook 2 "redirect into the review gate's script" "$(bash_in 'echo x > .github/scripts/review-gate.cjs')"
+hook 2 "delete the review gate's script" "$(bash_in 'rm .github/scripts/review-gate.cjs')"
+hook 0 "edit the review gate script's tests" "$(file_in Edit "$REPO/.github/scripts/review-gate.test.cjs")"
+hook 0 "edit another script under .github/scripts" "$(file_in Edit "$REPO/.github/scripts/label.cjs")"
+hook 2 "delete the gate script's folder" "$(bash_in 'rm -rf .github/scripts')"
+hook 2 "move the gate script's folder" "$(bash_in 'mv .github/scripts /tmp/old-scripts')"
+hook 2 "a pattern over the gate script" "$(bash_in 'sed -i s/a/b/ .github/scripts/review-gate.*')"
+hook 0 "read every script in the folder" "$(bash_in 'cat .github/scripts/*')"
+hook 0 "copy a script into the folder" "$(bash_in 'cp label.cjs .github/scripts/')"
+hook 2 "copy a file named like the gate script into its folder" "$(bash_in 'cp /tmp/x/review-gate.cjs .github/scripts/')"
+hook 2 "copy a scripts folder into .github" "$(bash_in 'cp -r /tmp/x/scripts .github/')"
+hook 2 "unpack an archive into the gate script's folder" "$(bash_in 'tar -xf /tmp/x.tar -C .github/scripts')"
+hook 2 "unzip into .github" "$(bash_in 'unzip /tmp/x.zip -d .github')"
+hook 2 "download over the gate script" "$(bash_in 'curl -fsSL -o .github/scripts/review-gate.cjs https://example.com/x')"
+hook 2 "download into the gate script's folder" "$(bash_in 'wget -P .github/scripts https://example.com/review-gate.cjs')"
+hook 2 "copy a file named like a gate workflow into the workflows folder" "$(bash_in 'cp /tmp/x/review-gate.yml .github/workflows/')"
+hook 2 "copy a file named like pr-events into the workflows folder" "$(bash_in 'install -m 644 /tmp/x/pr-events.yml .github/workflows')"
+hook 2 "copy a pattern into the workflows folder" "$(bash_in 'cp /tmp/x/*.yml .github/workflows/')"
+hook 0 "copy a workflows folder out" "$(bash_in 'cp -r .github/workflows /tmp/backup')"
+hook 0 "unpack an archive elsewhere" "$(bash_in 'tar -xf /tmp/x.tar -C /tmp/out')"
+hook 2 "unpack with tar's bare x into .github" "$(bash_in 'tar xzf /tmp/x.tgz -C .github')"
+hook 2 "copy a folder's contents into the gate script's folder" "$(bash_in 'cp -r src/. .github/scripts/')"
+hook 2 "rsync a folder's contents into the workflows folder" "$(bash_in 'rsync -a /tmp/x/ .github/workflows/')"
+hook 2 "curl into the gate script's folder with --output-dir" "$(bash_in 'curl --output-dir .github/scripts -O https://example.com/review-gate.cjs')"
+hook 0 "make an archive from .github" "$(bash_in 'tar -czf /tmp/out.tgz -C .github workflows')"
+hook 0 "make an archive from .github with bare c" "$(bash_in 'tar czf /tmp/out.tgz -C .github workflows')"
+hook 0 "copy a folder into .github by its own name" "$(bash_in 'cp -r /tmp/x/ISSUE_TEMPLATE .github/')"
+hook 0 "download an ordinary file" "$(bash_in 'curl -fsSL -o /tmp/x.json https://example.com/x')"
+hook 0 "read a download beside a gate file" "$(bash_in 'curl -fsSL https://example.com/x | diff - .github/scripts/review-gate.cjs')"
+out=$(printf '%s' "$(bash_in 'rm .github/scripts/review-gate.cjs')" | "$HARNESS/hard-stops.sh" 2>&1)
+if printf '%s' "$out" | grep -q 'The hooks are on because .*loop/active names the run folder' && printf '%s' "$out" | grep -q 'rm ".*loop/active"'; then ok; else bad "a refusal names the marker and how to remove it" "$out"; fi
 hook 2 "edit another CI system's config" "$(file_in Edit "$REPO/.gitlab-ci.yml")"
 hook 2 "write a CircleCI config" "$(bash_in 'echo x > .circleci/config.yml')"
 hook 2 "write a Buildkite pipeline" "$(file_in Write "$REPO/.buildkite/pipeline.yml")"
@@ -1228,6 +1265,7 @@ case "$*" in
   # main-rules-2.json is the second page.
   *"/rules/branches/"*) [ -f "$FAKE_GH/main-rules.json" ] || { echo '{"message":"Not Found"}'; exit 1; }; cat "$FAKE_GH/main-rules.json"
     case "$*" in *--paginate*) [ ! -f "$FAKE_GH/main-rules-2.json" ] || cat "$FAKE_GH/main-rules-2.json" ;; esac ;;
+  *"/commits/abc1234/pulls"*|*"/commits/def5678/pulls"*) [ ! -f "$FAKE_GH/settings-pulls-fail" ] || exit 1; all="$*"; sha=${all#*/commits/}; sha=${sha%%/*}; cat "$FAKE_GH/settings-pulls-$sha" 2>/dev/null || echo 'null null' ;;
   *"/commits/"*"/pulls"*) [ ! -f "$FAKE_GH/merged-pr" ] || echo prhead ;;
   *"/commits/main "*) echo mainsha ;;
   *"/branches/"*"/protection"*) [ -f "$FAKE_GH/main-prot.json" ] || { echo '{"message":"Branch not protected"}'; exit 1; }; cat "$FAKE_GH/main-prot.json" ;;
@@ -1237,6 +1275,10 @@ case "$*" in
   *"pr list"*statusCheckRollup*) cat "$FAKE_GH/pr-list.json" 2>/dev/null || echo '[]' ;;
   *"pr list"*) : ;;
   *"repo view"*) echo main ;;
+  # loop-settings.md: the repo's .loop/settings.md on main; missing means a 404.
+  *"commits?path=.loop/settings.md"*) if [ -f "$FAKE_GH/settings-commits-fail" ]; then echo 'gh: API rate limit exceeded (HTTP 403)' >&2; exit 1; fi
+    cat "$FAKE_GH/settings-commits" 2>/dev/null || echo 'abc1234 2026-12-13T10:00:00Z loop: drop require-ci' ;;
+  *"/contents/.loop/settings.md"*) [ -f "$FAKE_GH/loop-settings.md" ] || { echo '{"message":"Not Found"}'; exit 1; }; cat "$FAKE_GH/loop-settings.md" ;;
   *"/contents/"*) cat "$FAKE_GH/content" ;;
   *) echo "fake gh: unhandled: $*" >&2; exit 1 ;;
 esac
@@ -1403,6 +1445,52 @@ good_state; echo ci/external > "$FAKE/main-status"; printf -- '- ignore-main-che
 gate 0 "a commit status GOAL.md says to ignore on main"; status_run 0 "loop-status: a commit status GOAL.md says to ignore"
 sed -i.bak '/ignore-main-check/d' "$RUN/GOAL.md"
 
+# loop-status.sh compares the run's locked GOAL.md with .loop/settings.md on
+# main and flags lines that pin a harness default. None of it counts against done.
+settings_out() { out=$(PATH="$FAKE/bin:$PATH" "$HARNESS/loop-status.sh" "$REPO" 2>&1); code=$?; }
+good_state; grep -E '^- [a-z-]+:' "$RUN/GOAL.md" > "$FAKE/loop-settings.md"; settings_out
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q 'GOAL.md is current' && printf '%s' "$out" | grep -q "marker: .*loop/active"; then ok; else bad "loop-status: GOAL.md matching .loop/settings.md is current (exit $code)" "$out"; fi
+printf -- '- require-ci: no [given]\n- deny: `kubectl apply` [given]\n' >> "$FAKE/loop-settings.md"; settings_out
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q 'differs: require-ci: GOAL.md has "yes", .loop/settings.md on main has "no" (looser on main: keep GOAL.md' \
+  && printf '%s' "$out" | grep -q 'differs: deny: only .loop/settings.md on main has "kubectl apply" (stricter on main)' \
+  && printf '%s' "$out" | grep -q 'only when the human edits it'; then ok; else bad "loop-status: a setting changed on main since intake is reported (exit $code)" "$out"; fi
+sed -i.bak '/prisma migrate deploy/d' "$FAKE/loop-settings.md"; settings_out
+if printf '%s' "$out" | grep -q 'differs: deny: only GOAL.md has "prisma migrate deploy" (looser on main'; then ok; else bad "loop-status: a deny line dropped on main is reported as looser" "$out"; fi
+grep -E '^- [a-z-]+:' "$RUN/GOAL.md" > "$FAKE/loop-settings.md"
+printf -- '- branch-prefix: loop/ [default]\n' >> "$RUN/GOAL.md"; printf -- '- branch-prefix: loop/ [default]\n' >> "$FAKE/loop-settings.md"; settings_out
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q 'pins a default: GOAL.md: branch-prefix: loop/' \
+  && printf '%s' "$out" | grep -q 'pins a default: .loop/settings.md on main: branch-prefix: loop/'; then ok; else bad "loop-status: a line that pins a default is reported in both files (exit $code)" "$out"; fi
+sed -i.bak '/branch-prefix/d' "$RUN/GOAL.md" "$FAKE/loop-settings.md"
+printf -- '- require-up-to-date: yes [default]\n' >> "$RUN/GOAL.md"; printf -- '- require-up-to-date: yes [default]\n' >> "$FAKE/loop-settings.md"; settings_out
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q 'stale default: GOAL.md: require-up-to-date: "yes" is marked \[default\], but the harness default is now "no"'; then ok; else bad "loop-status: a default that has since changed is reported (exit $code)" "$out"; fi
+sed -i.bak '/require-up-to-date/d' "$RUN/GOAL.md"
+printf -- '- require-ci: no [given]\n' >> "$FAKE/loop-settings.md"
+printf '%s\n' 'def5678 2026-12-13T11:00:00Z settings: fix a typo' 'abc1234 2026-12-13T10:00:00Z loop: drop require-ci' > "$FAKE/settings-commits"
+echo '41 fix-typo' > "$FAKE/settings-pulls-def5678"; echo '40 loop/abc-12' > "$FAKE/settings-pulls-abc1234"; settings_out
+if printf '%s' "$out" | grep -q '.loop/settings.md commits on main since the run started' \
+  && printf '%s' "$out" | grep -q 'def5678 2026-12-13T11:00:00Z settings: fix a typo (PR #41 from fix-typo)' \
+  && printf '%s' "$out" | grep -q 'abc1234 2026-12-13T10:00:00Z loop: drop require-ci (PR #40 from loop/abc-12, a loop branch)'; then ok; else bad "loop-status: every commit to .loop/settings.md since the run started is named, with loop branches marked" "$out"; fi
+rm -f "$FAKE/settings-pulls-def5678" "$FAKE/settings-pulls-abc1234"; settings_out
+if printf '%s' "$out" | grep -q 'abc1234 2026-12-13T10:00:00Z loop: drop require-ci (no PR found)'; then ok; else bad "loop-status: a settings commit with no PR says so" "$out"; fi
+touch "$FAKE/settings-pulls-fail"; settings_out; rm -f "$FAKE/settings-pulls-fail"
+if printf '%s' "$out" | grep -q "abc1234 2026-12-13T10:00:00Z loop: drop require-ci (couldn't read its PR)"; then ok; else bad "loop-status: a settings commit whose PR can't be read says so, not 'no PR found'" "$out"; fi
+touch "$FAKE/settings-commits-fail"; settings_out; rm -f "$FAKE/settings-commits-fail"
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q "couldn't read .loop/settings.md's commits on main since the run started .*unknown: gh: API rate limit exceeded" \
+  && ! printf '%s' "$out" | grep -q "hasn't changed on main"; then ok; else bad "loop-status: a failed read of the settings commits is said, never as 'hasn't changed' (exit $code)" "$out"; fi
+: > "$FAKE/settings-commits"; settings_out
+if printf '%s' "$out" | grep -q ".loop/settings.md hasn't changed on main since the run started"; then ok; else bad "loop-status: no settings commits since the run started is said" "$out"; fi
+sed -i.bak 's/merging-deploys: no/merging-deploys: yes/' "$RUN/GOAL.md"; printf -- '- reviewer-login: other-bot [given]\n- ignore-main-check: upload [given]\n' >> "$FAKE/loop-settings.md"; settings_out
+if printf '%s' "$out" | grep -q 'differs: merging-deploys: GOAL.md has "yes", .loop/settings.md on main has "no" (looser on main' \
+  && printf '%s' "$out" | grep -q 'differs: reviewer-login: GOAL.md has "(none)", .loop/settings.md on main has "other-bot" (changes a name the hard stops guard' \
+  && printf '%s' "$out" | grep -q 'differs: ignore-main-check: only .loop/settings.md on main has "upload" (looser on main'; then ok; else bad "loop-status: each differing line says whether main's is looser or stricter" "$out"; fi
+sed -i.bak 's/merging-deploys: yes/merging-deploys: no/' "$RUN/GOAL.md"; rm -f "$FAKE/settings-commits"
+grep -E '^- [a-z-]+:' "$RUN/GOAL.md" > "$FAKE/loop-settings.md"
+mv "$RUN/GOAL.md" "$RUN/GOAL.md.away"; settings_out
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q 'has no GOAL.md, but the hooks stay on' && printf '%s' "$out" | grep -q 'marker: '; then ok; else bad "loop-status: a marker naming a folder with no GOAL.md is said (exit $code)" "$out"; fi
+mv "$RUN/GOAL.md.away" "$RUN/GOAL.md"
+rm -f "$FAKE/loop-settings.md"; settings_out
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q "couldn't read .loop/settings.md on main"; then ok; else bad "loop-status: an unreadable .loop/settings.md is said and doesn't fail (exit $code)" "$out"; fi
+
 # Issue 95: a failed check on main holds merges only if a pull request could
 # have caught it: one main's rules require on pull requests, one that also
 # shows on the PR, or one a "- gate-main-check:" line names. Any other, such
@@ -1504,6 +1592,9 @@ good_state; files '[{"filename":".github/workflows/ci.yml","status":"modified","
 good_state; files '[{"filename":".github/workflows/ci.yml","status":"modified","changes":1,"patch":"@@ -9 +9 @@\n-      - run: make\n+      - run: make test"}]'; gate 0 "a PR that changes a workflow's steps"
 good_state; files '[{"filename":".github/workflows/loop-review.yml","status":"modified","changes":1,"patch":"@@ -1 +1 @@\n-a\n+b"}]'; gate 1 "a PR that changes loop-review.yml"
 good_state; files '[{"filename":".github/workflows/x.yml","previous_filename":".github/workflows/auto-approve.yml","status":"renamed","changes":0}]'; gate 1 "a PR that renames a gate workflow"
+good_state; files '[{"filename":".github/workflows/review-gate.yml","status":"modified","changes":1,"patch":"@@ -1 +1 @@\n-a\n+b"}]'; gate 1 "a PR that changes the engineering review gate workflow"
+good_state; files '[{"filename":".github/scripts/review-gate.cjs","status":"modified","changes":1,"patch":"@@ -1 +1 @@\n-a\n+b"}]'; gate 1 "a PR that changes the review gate's script"
+good_state; files '[{"filename":".github/scripts/review-gate.test.cjs","status":"modified","changes":1,"patch":"@@ -1 +1 @@\n-a\n+b"}]'; gate 0 "a PR that changes only the review gate script's tests"
 good_state; files '[{"filename":".github/workflows/old.yml","status":"removed","changes":9}]'; gate 0 "a PR that deletes a workflow"
 good_state; files '[{"filename":".circleci/config.yml","status":"added","changes":1,"patch":"+x"}]'; gate 1 "a PR that changes another CI system"
 good_state; files '[{"filename":".github/workflows/big.yml","status":"modified","changes":4000}]'; gate 1 "a PR whose workflow diff the API won't show"

@@ -2305,6 +2305,99 @@ REDIR_EOF
   return 0
 }
 
+# is_gate_folder <path>: .github, .github/workflows or .github/scripts.
+is_gate_folder() {
+  case "$(al_norm_path "$(abs_path "$1")")" in
+    */.github|*/.github/|*/.github/workflows|*/.github/workflows/|*/.github/scripts|*/.github/scripts/) return 0 ;;
+  esac
+  return 1
+}
+
+# is_gate_name <name>: a file name a gate file has, a pattern that may match
+# one, or a whole folder of them.
+is_gate_name() {
+  local g
+  case "$1" in
+    *'*'*|*'?'*|*'['*|*'{'*|workflows|scripts|review-gate.cjs|review-gate.js) return 0 ;;
+  esac
+  while IFS= read -r g; do
+    [ -n "$g" ] && [ "$1" = "$g" ] && return 0
+  done <<GATE_NAMES_EOF
+$(al_gate_workflows)
+GATE_NAMES_EOF
+  return 1
+}
+
+# into_gate_folder <words>: the command copies or unpacks into a folder that
+# holds gate files in a way that can write one there: an archive unpacked
+# into it (its contents can't be read here), or a source whose name is a gate
+# file's, a pattern, a whole workflows or scripts folder, or a folder's
+# contents (src/. or src/). Copying an
+# ordinary file in, or anything out, passes.
+into_gate_folder() {
+  local w prev="" dest="" target="" last="" srcs="" unpack=""
+  if has_word 'tar|gtar|bsdtar|unzip' "$1"; then
+    # Only unpacking writes into -C's folder: making an archive from it reads.
+    has_word unzip "$1" && unpack=1
+    for w in $1; do
+      case "$w" in
+        --directory=*) target=${w#*=} ;;
+        --extract|--get) unpack=1 ;;
+        --*) ;;
+        -*x*) unpack=1 ;;
+        *) case "$prev" in
+             -C|--directory|-d) target=$w ;;
+             tar|gtar|bsdtar|*/tar|*/gtar|*/bsdtar) case "$w" in *x*) unpack=1 ;; esac ;;
+           esac ;;
+      esac
+      prev=$w
+    done
+    [ -n "$unpack" ] && [ -n "$target" ] && is_gate_folder "$target" && return 0
+    return 1
+  fi
+  if has_word 'cpio|pax|7z|7za' "$1"; then
+    for w in $1; do is_gate_folder "${w#-o}" && return 0; done
+    return 1
+  fi
+  has_word 'cp|install|rsync|ln|scp|ditto' "$1" || return 1
+  for w in $1; do
+    case "$w" in
+      --target-directory=*) dest=${w#*=} ;;
+      -*) ;;
+      *) if [ "$prev" = -t ]; then dest=$w; else srcs="$srcs $last"; last=$w; fi ;;
+    esac
+    prev=$w
+  done
+  if [ -z "$dest" ]; then dest=$last; else srcs="$srcs $last"; fi
+  is_gate_folder "$dest" || return 1
+  for w in $srcs; do
+    case "$w" in
+      cp|install|rsync|ln|scp|ditto|sudo|command) continue ;;
+      # A folder's contents (src/. for cp, src/ for rsync) can hold gate files.
+      .|*/.|*/) return 0 ;;
+    esac
+    w=${w%/}
+    is_gate_name "${w##*/}" && return 0
+  done
+  return 1
+}
+
+# download_to_gate <words>: curl or wget saves to a gate file or gate folder.
+download_to_gate() {
+  local w prev="" t
+  has_word 'curl|wget' "$1" || return 1
+  for w in $1; do
+    t=""
+    case "$w" in
+      --output=*|--output-document=*|--directory-prefix=*|--output-dir=*) t=${w#*=} ;;
+      *) case "$prev" in --output|--output-document|--directory-prefix|--output-dir|-[oOP]|-[A-Za-z]*[oOP]) t=$w ;; esac ;;
+    esac
+    if [ -n "$t" ] && { is_gate_folder "$t" || al_is_gate_path "$(abs_path "$t")"; }; then return 0; fi
+    prev=$w
+  done
+  return 1
+}
+
 check_segment() {
   local seg=$1 ws w a sub="" skip=0 after=0 protected=0 holds=0
   check_time
@@ -2329,11 +2422,18 @@ CRED_EOF
       # or moving one takes the gate files with it.
       */.github|*/.github/workflows)
         if has_word 'rm|rmdir|mv|unlink|rsync|checkout|restore|-delete|-exec|-execdir|-ok' "$ws"; then protected=1; else WORKFLOW_MENTION=1; fi ;;
+      # The folder that holds the review gate's script: removing or moving it
+      # takes the script with it; anything else in it is an ordinary file.
+      */.github/scripts)
+        if has_word 'rm|rmdir|mv|unlink|rsync|checkout|restore|-delete|-exec|-execdir|-ok' "$ws"; then protected=1; fi ;;
       *) if al_is_gate_path "$a"; then protected=1
          elif al_is_workflow_path "$w"; then WORKFLOW_MENTION=1
          fi ;;
     esac
   done
+  if into_gate_folder "$ws" || download_to_gate "$ws"; then
+    al_add_reason "Copying, unpacking or downloading into a folder that holds gate files can overwrite one (the gate workflows, .github/scripts/review-gate.cjs). Copy an ordinary file in by its own name."
+  fi
   if has_word 'rm|rmdir|mv|unlink|find' "$ws"; then
     for w in $ws; do
       case "$w" in -*|*=*) ;; *) holds_run_state "$w" && holds=1 ;; esac

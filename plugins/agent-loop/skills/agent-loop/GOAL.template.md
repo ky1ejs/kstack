@@ -86,7 +86,7 @@ A cadence written with the source `default` or `settings: default` follows the p
 
 ## Harness settings (in `GOAL.md`)
 
-The harness scripts read these lines, so write them exactly in this form: a list item, the key, a colon, the value, then the source in square brackets. Put patterns in backticks.
+The harness scripts read these lines, so write them exactly in this form: a list item, the key, a colon, the value, then the source in square brackets. Put patterns in backticks. Leave out a line whose value is the default, in `GOAL.md` and in `.loop/settings.md`: the harness uses its own default when the line is missing, so a later default reaches the next goal, where a written one stays (LOOP.md: Keeping settings current).
 
 - `- main-branch: main`. **infer** from git
 - `- branch-prefix: loop/` and `- worktree-prefix: loop-`. **default**, or the repo's prefix
@@ -99,4 +99,4 @@ The harness scripts read these lines, so write them exactly in this form: a list
 - `- ignore-main-check: <check name>`, one line per check or commit status that shows on main's latest commit but says nothing about main's code, for a case the merge gate's own rule misses (LOOP.md: Watching main). Runs that `workflow_run`, `pull_request_target` and other non-push events start are already left out. **given**, or **confirm** when a check holds main red for no reason in main's code
 - `- gate-main-check: <check name>`, one line per check on main that should hold merges when it fails although main's rules don't require it on pull requests and it doesn't run on them, such as a deploy the team wants fixed before anything else merges. Other such checks are report-only (LOOP.md: Watching main). **given**
 - `- reviewer-login: <login>` when the cold reviewer posts as its own account on the repo host. Only that account's reviews then count. **given**
-- `- gate-workflow: .github/workflows/<file>`, one line per workflow that approves, gates or reports on the loop's PRs besides `loop-review.yml`, which is always protected. The hook refuses any write to these, and the merge gate refuses a PR that changes one. **infer** from the workflows that post statuses, approve or merge, then **confirm**
+- `- gate-workflow: .github/workflows/<file>`, one line per workflow that approves, gates or reports on the loop's PRs besides those always protected: `loop-review.yml`, and the `engineering` plugin's review gate (`review-gate.yml`, `pr-events.yml` and `.github/scripts/review-gate.cjs`). The hook refuses any write to these, and the merge gate refuses a PR that changes one. **infer** from the workflows that post statuses, approve or merge, then **confirm**

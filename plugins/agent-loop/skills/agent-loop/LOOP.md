@@ -76,7 +76,7 @@ On top of that, a pre-tool hook (`harness/hard-stops.sh`, wired in `hooks/` and 
 - write to main through the host's API, write a file through the API without naming the branch, or change a branch through the API
 - change the repo's settings, rules, branch protection, secrets, keys or collaborators on the host
 - read or write credential files: `.env*`, keys and certificates, `~/.ssh`, cloud and package-registry credentials
-- write a gate workflow by any route, renaming or deleting it included: `.github/workflows/loop-review.yml` (or `.yaml`) and each `- gate-workflow:` file in `GOAL.md`. The same goes for another CI system's config (`.gitlab-ci.yml`, `.circleci/`, `.buildkite/`), whose gate jobs share a file or folder with the rest
+- write a gate workflow by any route, renaming or deleting it included: `.github/workflows/loop-review.yml` (or `.yaml`), the `engineering` plugin's review gate (`review-gate.yml`, `pr-events.yml` and `.github/scripts/review-gate.cjs`), and each `- gate-workflow:` file in `GOAL.md`. The same goes for another CI system's config (`.gitlab-ci.yml`, `.circleci/`, `.buildkite/`), whose gate jobs share a file or folder with the rest
 - write a workflow that runs on `pull_request_target` or `workflow_run`, grants a write permission or sets no top-level `permissions:`, names the `loop-review` check, posts or reads commit statuses or check runs, reads a secret other than `GITHUB_TOKEN`, or reviews, approves or merges a PR. The hook checks what a file write adds, and before a push it checks every workflow the pushed commits add or change; the merge gate checks the PR's again
 - write the hook and harness settings, `GOAL.md` or the run marker, or delete the run folder
 - remove a worktree without the loop's prefix
@@ -109,8 +109,8 @@ The human starts the loop with a prompt or a resource: a sentence, a doc, a note
    - Otherwise, create the goal item with your draft and one approve decision, "Confirm goal setup" (`DECISIONS.md`), assigned to the human. Notify as the settings say, then wait for the answer, checking as "Checking for answers" says, with its default cadences, since `GOAL.md` isn't written yet. Nothing is authored until it is answered.
 5. **Write it down** once answered:
    - the goal statement and **Done when** checks on the goal item
-   - this run's settings to `<run-dir>/GOAL.md`, with the goal item's ID and the harness settings `GOAL.template.md` lists
-   - then the run folder's absolute path to `<git-common-dir>/loop/active`, which turns the hard stops on. From here `GOAL.md` and the marker are locked, so settle the settings first. Changing them later needs the human.
+   - this run's settings to `<run-dir>/GOAL.md`, with the goal item's ID and the harness settings `GOAL.template.md` lists. Leave out a harness line whose value is the harness default, here and in `.loop/settings.md`: a written default stays when a later plugin version changes it ("Keeping settings current")
+   - then the run folder's absolute path to `<git-common-dir>/loop/active`, which turns the hard stops on. From here `GOAL.md` and the marker are locked, so settle the settings first. Changing them later needs the human ("Keeping settings current").
    - then check the hard stops are live: run `git push --dry-run origin HEAD:<main>`. The harness must refuse it, and its refusal names the version the hooks run: write it in the round comment ("Starting a run"). If it runs, the hooks aren't active here (Codex runs a plugin's hooks only once the human trusts them). Tell the human, and follow every hard stop yourself until they fix it.
    - then, on GitHub, check the repo host's rules on main: `harness/branch-rules.sh --repo <owner/repo> --branch <main> --check <job>` with one `--check` per required CI job, plus `--check loop-review` if the repo uses `templates/ci/loop-review.yml`, plus `--require-up-to-date yes` if `GOAL.md` says so. If it reports anything missing, raise one decision (`DECISIONS.md`) listing the gaps, with the ruleset that `--print-ruleset` prints and the command to apply it. Applying it is the human's. Work carries on meanwhile, and merges still go through the merge gate, with the hook as the only guard until they answer.
    - then, if the goal needs CI changes, check the order and the token. The human adds `loop-review.yml` and every gate workflow to main first and makes `loop-review` a required check; the loop owns the rest of CI after that. The token that pushes needs permission to write workflows, or the host refuses any push that changes one: a classic token's `workflow` scope, a fine-grained token's "Workflows: Read and write", or a GitHub App's `workflows` permission. A classic token's scopes show in `gh api -i user` under `X-OAuth-Scopes`; a fine-grained token's or an App's can't be read that way, so say in the intake batch that the first workflow push will tell. If either is missing, put it in the intake batch with the exact setting to change.
@@ -325,6 +325,20 @@ Merging task PRs that meet the merge rules in step 9, commenting on and resolvin
 
 To ask, raise a decision as `DECISIONS.md` says: one decision, its options and what each sets off, your recommendation, and what it blocks. Then carry on with everything that doesn't depend on the answer.
 
+## Keeping settings current
+
+`GOAL.md` is copied from `.loop/settings.md` at intake and then locked, so the run keeps its settings while the repo's change: a `deny` line added to `.loop/settings.md` on main, a gate workflow renamed, or a new harness default in a newer plugin version never reaches a running goal on its own. The harness doesn't read `.loop/settings.md` live, since a loop PR that changes it would then loosen the hook for the run that wrote it.
+
+- `harness/loop-status.sh` prints a `run settings` section in every STATUS block: the run folder, the marker, each harness line where `GOAL.md` and `.loop/settings.md` on main differ, each line marked `[default]` in either file (`pins a default` when it holds today's default, `stale default` when the default has changed since it was written), and every commit to `.loop/settings.md` on main since the run started, each with the PR it came from and `a loop branch` where that PR's branch has the loop's prefix. None of it counts against done.
+- A `differs` line is either this goal's own override, written at intake, or a change made on main since. Each one says which way main's line goes, read the way the merge gate and hook read it. When STATUS says `.loop/settings.md` hasn't changed since the run started, a looser or name line is most likely an override, so leave it. Still raise a stricter line: the run's copy may have come from a checkout older than main, and copying a stricter line is safe either way. When STATUS couldn't read the commits, go by the direction alone:
+  - `(stricter on main)`: main adds a `deny`, `gate-workflow` or `gate-main-check` line, drops an `ignore-main-check` line, or turns on `require-ci`, `require-up-to-date` or `merging-deploys`, or turns off `may-merge-deploys`. Raise it in a decision (`DECISIONS.md`) with the edit to `GOAL.md` that copies it, and recommend the edit.
+  - `(looser on main ...)` is the reverse of each of those. `(changes a name the hard stops guard ...)` is a changed main branch, branch or worktree prefix, media branch or reviewer account. Raise these in the same decision, recommend keeping `GOAL.md`'s line, and list the commits STATUS names, saying first whether any came from a loop branch. The hook doesn't guard `.loop/settings.md`, so a loop PR can have merged the change, and only the human can tell whether they meant it.
+  - `(same effect)`: different words for the same rule. Leave it.
+
+  Editing `GOAL.md` is the human's, since the hook refuses yours. Raise the decision once per set of lines, not every round.
+- A `pins a default` line is harmless until the default changes: raise it in the same decision when there is one, and leave it otherwise. A `stale default` line holds a value the harness no longer defaults to, so raise it, with the line to delete.
+- A setting the goal needs changed mid-run goes the same way: `.loop/settings.md` through the normal PR flow for later goals, and the same edit to `GOAL.md` by the human for this one.
+
 ## When to stop
 
 Stop and set the goal item's status when:
@@ -335,7 +349,11 @@ Stop and set the goal item's status when:
 - **blocked:** something outside your reach is missing. This includes main staying red after the human answered a decision about it (a `main-fix` PR held by main, or "Watching main" item 5) with nothing the loop can do: no other PR can merge until main is green, so stop rather than spin. The same goes when every task left is held by the gate after the human answered, only for reasons no author or reviewer can fix ("Held by the gate for another reason")
 - **over budget:** a round, time or turn limit is reached
 
-The `loop/active` marker stays when you stop, so the hard stops keep holding until the human removes it. Say so in your stop comment.
+The `loop/active` marker stays when you stop, so the hard stops keep holding until the human removes it. Say so in your stop comment. On a done stop, also give the command that removes it, since a done run's marker only holds the clone to its old settings and makes the next goal's start take this run up instead of starting intake:
+
+```
+rm "$(git rev-parse --path-format=absolute --git-common-dir)/loop/active"
+```
 
 **Save work in flight first.** Before any stop you choose or the human asks for, tell each running author to commit its work and push its branch from inside its own worktree (`--force-with-lease` after a rebase), and wait for it to report, so its work is on the remote when the session ends. For an author that is gone, push its worktree yourself, as Worktrees item 6 says: name the branch, since the hard stops refuse a push that names `HEAD` from another folder. Let a reviewer that has posted nothing yet finish if it can; one you stop has to start over. The stop comment lists any worktree that still holds unpushed work and any review you stopped.
 
