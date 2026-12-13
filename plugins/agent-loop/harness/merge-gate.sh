@@ -10,7 +10,12 @@
 #     speak for its own code (lib.sh: al_main_check_runs), unless the PR is
 #     the fix for a red main: it carries the main-fix label and every check
 #     failing on main has passed on the PR's head, matched by check name
-#     (LOOP.md: Watching main)
+#     (LOOP.md: Watching main). Only checks a pull request could have caught
+#     count here: those main's rules require on pull requests, those that
+#     also show on this PR, and those a "- gate-main-check:" line names. Other
+#     failed checks on main, such as a release job, are printed as
+#     report-only and don't refuse (lib.sh: al_main_split). Where the
+#     required checks can't be read, every failed check counts.
 #   - the latest review's loop-review line says "ok to merge" with 0 blocking,
 #     and covers the PR's current changes (review-verdict.sh)
 #   - no review thread is unresolved
@@ -193,17 +198,39 @@ else
   fail "Couldn't read $base's commit statuses."
 fi
 join_lines() { awk 'NF { printf "%s%s", (n++ ? ", " : ""), $0 }'; }
+# Only a check a pull request could have caught holds merges (issue 95): one
+# main's rules require on pull requests, one that also shows on this PR, or one
+# a "- gate-main-check:" line names. Any other failed check on main, such as a
+# release, deploy or upload job that runs only after a merge, is reported and
+# doesn't hold merges; LOOP.md ("Watching main") raises a decision for it.
+# Where the required checks can't be read, every failed check holds merges,
+# as before, and the refusal says so.
+rules_note=""
+report_only=""
+if [ -n "$main_bad" ]; then
+  on_pr=$(printf '%s' "$checks" | awk -F'\t' 'NF { print $1 }')
+  al_main_required "$host" "$repo" "$base" \
+    || rules_note=" Couldn't read the checks $base's rules require on pull requests, or they require none, so every failed check on $base holds merges."
+  al_main_split "$main_bad" "$on_pr"
+  main_bad=$AL_MAIN_GATING
+  report_only=$AL_MAIN_REPORT
+fi
 if [ -n "$main_bad" ]; then
   if [ "$main_fix" = true ]; then
     not_fixed=$(printf '%s\n' "$main_bad" | while IFS= read -r bad_check; do
       printf '%s\n' "$passed_on_pr" | grep -qxF -- "$bad_check" || printf '%s\n' "$bad_check"
     done | join_lines)
-    [ -z "$not_fixed" ] || fail "$base is red, and this main-fix PR hasn't passed: $not_fixed."
+    [ -z "$not_fixed" ] || fail "$base is red, and this main-fix PR hasn't passed: $not_fixed.$rules_note"
   else
     unread=""
     [ "$AL_MAIN_EVENTS_READ" = yes ] || unread=" Couldn't read $base's workflow runs, so checks that other events started on $base, such as workflow_run, counted too."
-    fail "$base is red: $(printf '%s\n' "$main_bad" | join_lines). Fix main first (LOOP.md: Watching main).$unread"
+    fail "$base is red: $(printf '%s\n' "$main_bad" | join_lines). Fix main first (LOOP.md: Watching main).$unread$rules_note"
   fi
+fi
+# Report-only checks print on stdout whether the gate passes or refuses, so a
+# caller sees them without reading them as a red main.
+if [ -n "$report_only" ]; then
+  echo "$base: report-only check failing: $(printf '%s\n' "$report_only" | join_lines) (not required on PRs; LOOP.md: Watching main)"
 fi
 
 # The cold review's verdict.

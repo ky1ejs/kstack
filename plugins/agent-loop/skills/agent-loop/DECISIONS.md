@@ -61,7 +61,7 @@ Write it as Markdown in every tracker, so it reads the same rendered or raw. Eac
 - **Intake** (`LOOP.md` step 1): outside an interactive session, the setup draft goes out as one approve decision, "Confirm goal setup".
 - **The early scan** (step 3): one decision per thing a task will need from the human, all raised in the same round.
 - **An author is stuck** (step 6, item 4), on something it can't do or a step from "When to ask".
-- **Reconcile** (step 5) and "Watching main": a PR closed without merging, a task at a limit, the merge gate refusing for a reason no author or reviewer can fix, a `main-fix` PR held by main, main still red after a fix.
+- **Reconcile** (step 5) and "Watching main": a PR closed without merging, a task at a limit, the merge gate refusing for a reason no author or reviewer can fix, a `main-fix` PR held by main, main still red after a fix, a report-only check failing on main.
 - **Before done:** a **Done when** check only the human can run becomes a check decision blocking that check.
 
 Don't raise one for what the repo, the settings, a default or a rule in `LOOP.md` already settles, or for a step the loop may take itself.
