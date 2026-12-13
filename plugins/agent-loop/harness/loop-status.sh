@@ -107,18 +107,25 @@ echo "\$ run settings"
 # .loop/settings.md, or a new harness default, doesn't reach this run. The
 # differences are printed for the loop to raise with the human, who edits
 # GOAL.md (LOOP.md: Keeping settings current). They don't count against done.
-if [ -z "$AL_RUN_DIR" ] || [ ! -f "$AL_RUN_DIR/GOAL.md" ]; then
-  echo "  (no run: no GOAL.md found for this clone)"
-else
-  echo "  run folder: $AL_RUN_DIR"
+marker_line() {
   if [ -n "${AGENT_LOOP_RUN_DIR:-}" ]; then
     echo "  named by AGENT_LOOP_RUN_DIR"
   elif common=$(al_common_dir "$DIR") && [ -n "$common" ]; then
     echo "  marker: $common/loop/active (stays after the run stops; the human removes it)"
   fi
-  repo_settings=""
+}
+if [ -z "$AL_RUN_DIR" ]; then
+  echo "  (no run: no loop/active marker in this clone)"
+elif [ ! -f "$AL_RUN_DIR/GOAL.md" ]; then
+  echo "  run folder: $AL_RUN_DIR has no GOAL.md, but the hooks stay on while it is named"
+  marker_line
+else
+  echo "  run folder: $AL_RUN_DIR"
+  marker_line
+  repo_settings=""; settings_seen=""
   if settings=$(gh api -H "Accept: application/vnd.github.raw" "repos/{owner}/{repo}/contents/.loop/settings.md?ref=$main" 2>&1); then
     repo_settings=$(mktemp) || exit 2
+    settings_seen=1
     printf '%s\n' "$settings" > "$repo_settings"
   else
     echo "  couldn't read .loop/settings.md on $main, so only defaults are compared: $(printf '%s' "$settings" | head -n 1)"
@@ -129,6 +136,13 @@ else
     echo "  GOAL.md is current"
   else
     printf '%s\n' "$report" | sed 's/^/  /'
+    # Who last changed the repo's settings, so a change a loop PR made is
+    # seen as one before the human copies it into GOAL.md.
+    if [ -n "$settings_seen" ]; then
+      last=$(gh api "repos/{owner}/{repo}/commits?path=.loop/settings.md&sha=$main&per_page=1" \
+        --jq '.[0] | "\(.sha[0:7]) \(.commit.author.date) \(.commit.message | split("\n")[0])"' 2>/dev/null)
+      [ -z "$last" ] || echo "  .loop/settings.md last changed on $main: $last"
+    fi
     echo "  GOAL.md is locked: these reach the run only when the human edits it"
   fi
 fi

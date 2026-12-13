@@ -2197,6 +2197,10 @@ CRED_EOF
       # or moving one takes the gate files with it.
       */.github|*/.github/workflows)
         if has_word 'rm|rmdir|mv|unlink|rsync|checkout|restore|-delete|-exec|-execdir|-ok' "$ws"; then protected=1; else WORKFLOW_MENTION=1; fi ;;
+      # The folder that holds the review gate's script: removing or moving it
+      # takes the script with it; anything else in it is an ordinary file.
+      */.github/scripts)
+        if has_word 'rm|rmdir|mv|unlink|rsync|checkout|restore|-delete|-exec|-execdir|-ok' "$ws"; then protected=1; fi ;;
       *) if al_is_gate_path "$a"; then protected=1
          elif al_is_workflow_path "$w"; then WORKFLOW_MENTION=1
          fi ;;

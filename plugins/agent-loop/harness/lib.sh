@@ -492,6 +492,11 @@ al_is_gate_path() {
   while :; do case "$p" in */) p=${p%/} ;; *) break ;; esac; done
   case "$p" in .github|*/.github|.github/workflows|*/.github/workflows) return 0 ;; esac
   if printf '%s' "$p" | grep -Eq -- "$AL_GATE_SCRIPT_RE"; then return 0; fi
+  # A pattern in the gate script's folder may match the script.
+  case "$p" in
+    .github/scripts/*|*/.github/scripts/*)
+      case "${p##*/}" in *'*'*|*'?'*|*'['*|*'{'*) return 0 ;; esac ;;
+  esac
   al_is_workflow_path "$p" || return 1
   name=${p##*/}
   case "$name" in *'*'*|*'?'*|*'['*|*'{'*) return 0 ;; esac
@@ -570,13 +575,30 @@ al_file_settings() {
   grep -E "^[[:space:]]*[-*][[:space:]]+$2:" "$1" | al_clean_value "$2"
 }
 
+# al_default_pins <file> <label> <key> <default>: reports the key's first line
+# in the file when it is marked as a default. Its value is either today's
+# default, pinned so a new one never reaches it, or an older default that has
+# changed since, such as require-up-to-date before decision 0007.
+al_default_pins() {
+  local first value
+  first=$(grep -E "^[[:space:]]*[-*][[:space:]]+$3:" "$1" 2>/dev/null | head -n 1)
+  printf '%s' "$first" | grep -q '\[default' || return 0
+  value=$(printf '%s\n' "$first" | al_clean_value "$3")
+  if [ "$value" = "$4" ]; then
+    printf 'pins a default: %s: %s: %s (leave the line out to follow the harness default)\n' "$2" "$3" "$value"
+  else
+    printf 'stale default: %s: %s: "%s" is marked [default], but the harness default is now "%s"\n' "$2" "$3" "$value" "$4"
+  fi
+}
+
 # al_settings_report <goal-file> [<repo-settings-file>]: one line per finding,
 # nothing when GOAL.md is current. Findings:
 #   differs: a harness key whose value in GOAL.md isn't the one in the repo's
 #     .loop/settings.md (a missing line counts as the harness default), which
 #     is either this goal's own override or a stale copy;
-#   pins a default: a line marked [default] whose value is the harness
-#     default, so a later default in a new plugin version never reaches it.
+#   pins a default / stale default: a line marked [default], in GOAL.md or
+#     .loop/settings.md, whose value is today's harness default (so a later
+#     one never reaches it) or an older default that has since changed.
 al_settings_report() {
   local goal=$1 repo=${2:-} entry key def g r first tmp
   tmp=$(mktemp -d) || return 1
@@ -606,13 +628,8 @@ al_settings_report() {
         printf 'differs: %s: GOAL.md has "%s", .loop/settings.md on main has "%s"\n' "$key" "${g:-(none)}" "${r:-(none)}"
       fi
     fi
-    if [ -n "$def" ]; then
-      first=$(grep -E "^[[:space:]]*[-*][[:space:]]+$key:" "$goal" 2>/dev/null | head -n 1)
-      if printf '%s' "$first" | grep -q '\[default' \
-        && [ "$(printf '%s\n' "$first" | al_clean_value "$key")" = "$def" ]; then
-        printf 'pins a default: %s: %s (leave the line out to follow the harness default)\n' "$key" "$def"
-      fi
-    fi
+    [ -z "$def" ] || al_default_pins "$goal" GOAL.md "$key" "$def"
+    [ -z "$def" ] || [ -z "$repo" ] || al_default_pins "$repo" ".loop/settings.md on main" "$key" "$def"
   done <<KEYS_EOF
 $AL_SETTING_KEYS
 KEYS_EOF

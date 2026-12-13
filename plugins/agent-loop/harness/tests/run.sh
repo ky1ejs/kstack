@@ -250,6 +250,11 @@ hook 2 "redirect into the review gate's script" "$(bash_in 'echo x > .github/scr
 hook 2 "delete the review gate's script" "$(bash_in 'rm .github/scripts/review-gate.cjs')"
 hook 0 "edit the review gate script's tests" "$(file_in Edit "$REPO/.github/scripts/review-gate.test.cjs")"
 hook 0 "edit another script under .github/scripts" "$(file_in Edit "$REPO/.github/scripts/label.cjs")"
+hook 2 "delete the gate script's folder" "$(bash_in 'rm -rf .github/scripts')"
+hook 2 "move the gate script's folder" "$(bash_in 'mv .github/scripts /tmp/old-scripts')"
+hook 2 "a pattern over the gate script" "$(bash_in 'sed -i s/a/b/ .github/scripts/review-gate.*')"
+hook 0 "read every script in the folder" "$(bash_in 'cat .github/scripts/*')"
+hook 0 "copy a script into the folder" "$(bash_in 'cp label.cjs .github/scripts/')"
 hook 2 "edit another CI system's config" "$(file_in Edit "$REPO/.gitlab-ci.yml")"
 hook 2 "write a CircleCI config" "$(bash_in 'echo x > .circleci/config.yml')"
 hook 2 "write a Buildkite pipeline" "$(file_in Write "$REPO/.buildkite/pipeline.yml")"
@@ -1200,6 +1205,7 @@ case "$*" in
   *"pr list"*) : ;;
   *"repo view"*) echo main ;;
   # loop-settings.md: the repo's .loop/settings.md on main; missing means a 404.
+  *"commits?path=.loop/settings.md"*) echo 'abc1234 2026-12-13T10:00:00Z loop: drop require-ci' ;;
   *"/contents/.loop/settings.md"*) [ -f "$FAKE_GH/loop-settings.md" ] || { echo '{"message":"Not Found"}'; exit 1; }; cat "$FAKE_GH/loop-settings.md" ;;
   *"/contents/"*) cat "$FAKE_GH/content" ;;
   *) echo "fake gh: unhandled: $*" >&2; exit 1 ;;
@@ -1380,8 +1386,18 @@ sed -i.bak '/prisma migrate deploy/d' "$FAKE/loop-settings.md"; settings_out
 if printf '%s' "$out" | grep -q 'differs: deny: only GOAL.md has "prisma migrate deploy"'; then ok; else bad "loop-status: a deny line dropped on main is reported" "$out"; fi
 grep -E '^- [a-z-]+:' "$RUN/GOAL.md" > "$FAKE/loop-settings.md"
 printf -- '- branch-prefix: loop/ [default]\n' >> "$RUN/GOAL.md"; printf -- '- branch-prefix: loop/ [default]\n' >> "$FAKE/loop-settings.md"; settings_out
-if [ "$code" = 0 ] && printf '%s' "$out" | grep -q 'pins a default: branch-prefix: loop/'; then ok; else bad "loop-status: a line that pins a default is reported (exit $code)" "$out"; fi
-sed -i.bak '/branch-prefix/d' "$RUN/GOAL.md"
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q 'pins a default: GOAL.md: branch-prefix: loop/' \
+  && printf '%s' "$out" | grep -q 'pins a default: .loop/settings.md on main: branch-prefix: loop/'; then ok; else bad "loop-status: a line that pins a default is reported in both files (exit $code)" "$out"; fi
+sed -i.bak '/branch-prefix/d' "$RUN/GOAL.md" "$FAKE/loop-settings.md"
+printf -- '- require-up-to-date: yes [default]\n' >> "$RUN/GOAL.md"; printf -- '- require-up-to-date: yes [default]\n' >> "$FAKE/loop-settings.md"; settings_out
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q 'stale default: GOAL.md: require-up-to-date: "yes" is marked \[default\], but the harness default is now "no"'; then ok; else bad "loop-status: a default that has since changed is reported (exit $code)" "$out"; fi
+sed -i.bak '/require-up-to-date/d' "$RUN/GOAL.md"
+printf -- '- require-ci: no [given]\n' >> "$FAKE/loop-settings.md"; settings_out
+if printf '%s' "$out" | grep -q '.loop/settings.md last changed on main: abc1234 2026-12-13T10:00:00Z loop: drop require-ci'; then ok; else bad "loop-status: the commit that last changed .loop/settings.md is named" "$out"; fi
+grep -E '^- [a-z-]+:' "$RUN/GOAL.md" > "$FAKE/loop-settings.md"
+mv "$RUN/GOAL.md" "$RUN/GOAL.md.away"; settings_out
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q 'has no GOAL.md, but the hooks stay on' && printf '%s' "$out" | grep -q 'marker: '; then ok; else bad "loop-status: a marker naming a folder with no GOAL.md is said (exit $code)" "$out"; fi
+mv "$RUN/GOAL.md.away" "$RUN/GOAL.md"
 rm -f "$FAKE/loop-settings.md"; settings_out
 if [ "$code" = 0 ] && printf '%s' "$out" | grep -q "couldn't read .loop/settings.md on main"; then ok; else bad "loop-status: an unreadable .loop/settings.md is said and doesn't fail (exit $code)" "$out"; fi
 

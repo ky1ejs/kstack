@@ -15,8 +15,8 @@ The human asked for an audit so that consuming repos don't keep stale or orphane
 ## Choice
 
 - The harness keeps reading only the locked `GOAL.md`.
-- `loop-status.sh` prints a `run settings` section in every STATUS block: the run folder, the marker, each harness key where `GOAL.md` and `.loop/settings.md` on main differ (a missing line counts as the default), and each `[default]` line that pins the harness default. None of it counts against done.
-- The loop raises one decision for drift that isn't this goal's own override, with the edit to `GOAL.md`. The human makes the edit.
+- `loop-status.sh` prints a `run settings` section in every STATUS block: the run folder, the marker, each harness key where `GOAL.md` and `.loop/settings.md` on main differ (a missing line counts as the default), each `[default]` line in either file, whether it pins today's default or holds one that has since changed, and the commit that last changed `.loop/settings.md` on main. None of it counts against done.
+- The loop raises one decision for drift that isn't this goal's own override, with the edit to `GOAL.md`. The human makes the edit. Where a loop PR changed `.loop/settings.md` to loosen a rule, the decision says so and recommends nothing.
 - Intake leaves out harness lines whose value is the default, in `GOAL.md` and `.loop/settings.md`.
 - The done stop comment gives the command that removes the marker, and the agent-loop skill tells a new goal's start to ask for a done run's marker to be removed before intake.
 
@@ -31,6 +31,7 @@ The human asked for an audit so that consuming repos don't keep stale or orphane
 
 - A settings fix still needs the human to edit `GOAL.md` for the running goal. The decision says exactly what to change.
 - An intended per-goal override shows as `differs` in every STATUS block. The loop raises it only once.
+- Nothing guards `.loop/settings.md` itself, so a loop PR can still change it. The report names the commit, and the decision flags a loosening, but the human's judgement is the guard.
 - Removing the marker stays a manual step, since the run can't be allowed to turn its own hard stops off.
 
 ## What would reopen it
