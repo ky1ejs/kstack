@@ -1,6 +1,6 @@
 # engineering
 
-Engineering defaults for starting or extending a project, each with the reason behind it: shipping, the repository, dependencies, designing so an agent can verify its own work, security, GitHub repository setup, and iOS and macOS setup.
+Engineering defaults for starting or extending a project, each with the reason behind it: shipping, the repository, dead code, APIs, CI, dependencies, designing so an agent can verify its own work, security, GitHub repository setup, and iOS and macOS setup. Three of them are required in every repo, not defaults: dead code checks on every app and service, APIs declared in a schema with server and client code generated from it, and CI that tests only the targets a change affects, with a schema change testing every side. `SKILL.md` (Required rules) and [decision record 0011](../../docs/decisions/0011-engineering-required-rules.md) say how they differ.
 
 The rules are plain text in one skill. They reach a session in four ways, and none of them needs the agent loop's harness:
 
@@ -23,7 +23,7 @@ engineering/
   cursor/hooks.json                 empty, so Cursor runs none of the other agents' hooks
   skills/engineering/
     SKILL.md                        the index: which area to read, how to apply and review the rules
-    any-tech.md                     shipping, repository, dependencies, design for verification, security
+    any-tech.md                     shipping, repository, dead code, APIs, CI, dependencies, design for verification, security
     dependency-updates.md           procedure for majors and other updates that wait for a person
     github.md                       GitHub: settings, rulesets, review gate and approver app, pull request labels, Actions, environments, Dependabot
     github-setup.md                 the commands that apply github.md to a repo, in order
@@ -33,7 +33,9 @@ engineering/
     check-apple-project.sh          no committed .xcodeproj, explicit deployment target, Xcode version pinned in CI
     check-actions-pinned.sh         every GitHub Actions reference pinned to a commit SHA
     check-github-repo.sh            a GitHub repo's settings against github.md; read-only, prints fixes with --plan
+    check-dead-code.sh              every TypeScript, JavaScript, Swift and Go part has a dead code checker, and a workflow runs one
   templates/engineering-checks.yml  GitHub Actions workflow that runs the repo checks
+  templates/affected-ci.yml         CI that tests only affected targets, a schema change testing every side, with one aggregate required job
   templates/github/                 rulesets, Dependabot config, release notes config, review gate and labeler workflows and script, labeler config
   templates/dead-code/              Knip and Periphery configs, and a CI job per stack that fails on dead code
   tests/run.sh                      tests for the checks, with stub Apple tools and a stub gh, and for the pointer
@@ -124,8 +126,9 @@ The repo keeps its own copy, so the checks change only when someone copies them 
 | Set the deployment target explicitly | `check-apple-project.sh`: `deploymentTarget(s)` or an `*_DEPLOYMENT_TARGET` setting in the spec, a YAML file it includes, or a Tuist helper |
 | Pin the Xcode version in CI | `check-apple-project.sh`: every job on a macOS runner, including a matrix that lists one, selects a versioned Xcode (not bare `Xcode.app` or `latest-stable`) |
 | Pin each dependency to an exact version or revision | `check-actions-pinned.sh` for GitHub Actions (commit SHA) and `docker://` images (`@sha256:` digest); package managers' own lockfile checks for the rest |
+| Required: CI fails on dead code in every app, service and package | `check-dead-code.sh`: each `package.json`, `go.mod`, XcodeGen, Tuist or Swift package project and committed `.xcodeproj` has its checker set up, and a workflow runs one. Other stacks are printed as notes, not failures. The checkers themselves run in `templates/dead-code/dead-code.yml` |
 
-These scripts don't cover the other rules yet, though some could be scripted later, such as strict concurrency and pinning the project generator and toolchain versions. Until then the cold reviewer checks them on every pull request. Two Security rules sit in the repo host's settings rather than in CI: restricting the signing environment to the default branch, and withholding pull request credentials from forks. On GitHub, `check-github-repo.sh` checks both.
+No script checks the other two required rules. Whether an API's code is generated from its schema, and whether CI's map of targets misses a dependency, depend on each repo's layout, which a generic script can't read; the cold reviewer checks both, and `templates/affected-ci.yml` gives CI the safe layout. These scripts don't cover the other rules yet either, though some could be scripted later, such as strict concurrency and pinning the project generator and toolchain versions. Until then the cold reviewer checks them on every pull request. Two Security rules sit in the repo host's settings rather than in CI: restricting the signing environment to the default branch, and withholding pull request credentials from forks. On GitHub, `check-github-repo.sh` checks both.
 
 ## Checking a GitHub repo's settings
 
