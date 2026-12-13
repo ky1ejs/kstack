@@ -282,6 +282,9 @@ printf 'Fixed in abc1234: the query takes userId as a parameter.\n' >"$T/reply.m
 gh api --hostname github.acme-corp.com -X POST repos/acme/relay/pulls/482/comments/5001/replies -F body=@"$T/reply.md" >/dev/null
 expect "replies on the finding's thread" "$(jq -r '.in_reply_to' "$GH_REPLY_LOG")" 5001
 expect "posts the reply file's text" "$(jq -r '.body' "$GH_REPLY_LOG")" "Fixed in abc1234: the query takes userId as a parameter."
+expect "a reply comes back with its author" "$(GH_REPLY_LOGIN=app-bot gh api --hostname github.acme-corp.com -X POST repos/acme/relay/pulls/482/comments/5001/replies -F body=@"$T/reply.md" --jq .user.login)" app-bot
+expect "gh api user answers with the account" "$(GH_USER_LOGIN=app-bot gh api --hostname github.acme-corp.com user --jq .login)" app-bot
+expect "gh api user is refused like an App token" "$(GH_USER_REFUSE=1 gh api --hostname github.acme-corp.com user >/dev/null 2>&1; echo $?)" 1
 
 echo
 echo "$pass passed, $fail failed"
