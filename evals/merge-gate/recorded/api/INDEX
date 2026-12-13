@@ -1,0 +1,7 @@
+github.com GET repos/ky1ejs/kstack/compare/main...fde7819c59a008d7a7639feab93ece4f19d9dda2	compare~main...fde7819c59a008d7a7639feab93ece4f19d9dda2.json
+github.com GET repos/ky1ejs/kstack/pulls/60/files?per_page=100	pulls~60~files.json
+github.com GET repos/ky1ejs/kstack/commits/main/check-runs?per_page=100	commits~main~check-runs.json
+github.com GET repos/ky1ejs/kstack/actions/runs?head_sha=64190422518c324255c715755db2950e4d7921a4&per_page=100	actions~runs.json
+github.com GET repos/ky1ejs/kstack/commits/main/status?per_page=100	commits~main~status.json
+github.com GET repos/ky1ejs/kstack/pulls/60/reviews?per_page=100	pulls~60~reviews.json
+github.com POST graphql name=kstack number=60 owner=ky1ejs	graphql.json

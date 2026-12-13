@@ -18,6 +18,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../lib/common.sh"
 REC="$HERE/recorded"
 PR=60
+MAIN_SHA=64190422518c324255c715755db2950e4d7921a4
+HEAD_SHA=fde7819c59a008d7a7639feab93ece4f19d9dda2
 
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
@@ -59,6 +61,9 @@ edit() {
   jq "$@" "$f" > "$f.new" && mv "$f.new" "$f"
 }
 setting() { printf -- '- %s: %s\n' "$1" "$2" >> "$T/case/run/GOAL.md"; }
+# route <request> <file>: records <file> as GitHub's answer to <request>
+# (evals/lib/gh: api/INDEX).
+route() { printf 'github.com %s\t%s\n' "$1" "$2" >> "$T/case/api/INDEX"; }
 # gate: runs the merge gate on the case; prints its exit code, keeps stderr.
 gate() {
   GH_REPLAY_DIR="$T/case" AGENT_LOOP_RUN_DIR="$T/case/run" \
@@ -106,6 +111,20 @@ add_pr_status() {
     .statusCheckRollup += [{__typename: "StatusContext", context: $n, state: $s,
       startedAt: "2026-12-13T09:12:38Z", targetUrl: "https://ci.example.com/probe"}]'
 }
+
+# --- The replay answers only what was recorded -------------------------------
+
+fresh
+asks() { GH_REPLAY_DIR="$T/case" gh "$@" >/dev/null 2>&1 && echo answered || echo 404; }
+R=repos/ky1ejs/kstack
+expect "replay: main's workflow runs at main's sha" "$(asks api "$R/actions/runs?per_page=100&head_sha=$MAIN_SHA")" answered
+expect "replay: main's workflow runs at another sha" "$(asks api "$R/actions/runs?head_sha=0000000000000000000000000000000000000000&per_page=100")" 404
+expect "replay: another page size" "$(asks api "$R/commits/main/check-runs?per_page=30")" 404
+expect "replay: another repo" "$(asks api "repos/ky1ejs/other/commits/main/check-runs?per_page=100")" 404
+expect "replay: another host" "$(asks api --hostname github.example.com "$R/commits/main/check-runs?per_page=100")" 404
+expect "replay: another PR's review threads" "$(asks api graphql -F owner=ky1ejs -F name=kstack -F number=61 -f query=q)" 404
+expect "replay: pr view of another PR" "$(asks pr view 61 --json number)" 404
+expect "replay: pr view in another repo" "$(asks pr view 60 --repo ky1ejs/other --json number)" 404
 
 # --- The recording itself -----------------------------------------------------
 
@@ -260,7 +279,7 @@ expect "PR: unless GOAL.md says require-ci: no" "$(verdict)" merge
 # --- The rest of the gate, on the recording ----------------------------------------
 
 fresh
-edit "compare~main...fde7819c59a008d7a7639feab93ece4f19d9dda2.json" '.behind_by = 2'
+edit "compare~main...$HEAD_SHA.json" '.behind_by = 2'
 expect "a branch behind main" "$(says "$(verdict)" "2 commits behind main")" "refused: 2 commits behind main"
 
 fresh
@@ -279,15 +298,18 @@ fresh
 edit "pulls~60~reviews.json" '(.[] | select(.id == 6319015460) | .body) |= sub("\"ok to merge\", \"blocking\": 0"; "\"changes needed\", \"blocking\": 1")'
 expect "a latest review that wants changes" "$(says "$(verdict)" "says \"changes needed\" with 1 blocking")" "refused: says \"changes needed\" with 1 blocking"
 
+NEW_HEAD=1111111111111111111111111111111111111111
 fresh
-edit pr-view.json '.headRefOid = "1111111111111111111111111111111111111111"'
-cp "$T/case/api/compare~main...fde7819c59a008d7a7639feab93ece4f19d9dda2.json" "$T/case/api/compare~main...1111111111111111111111111111111111111111.json"
-edit "compare~main...1111111111111111111111111111111111111111.json" '.files += [{filename: "README.md", status: "modified", sha: "2222222222222222222222222222222222222222", additions: 1, deletions: 0, changes: 1}]'
+edit pr-view.json --arg h "$NEW_HEAD" '.headRefOid = $h'
+cp "$T/case/api/compare~main...$HEAD_SHA.json" "$T/case/api/compare~main...$NEW_HEAD.json"
+route "GET repos/ky1ejs/kstack/compare/main...$NEW_HEAD" "compare~main...$NEW_HEAD.json"
+edit "compare~main...$NEW_HEAD.json" '.files += [{filename: "README.md", status: "modified", sha: "2222222222222222222222222222222222222222", additions: 1, deletions: 0, changes: 1}]'
 expect "a push after the review" "$(says "$(verdict)" "Run the cold review again.")" "refused: Run the cold review again."
 
 fresh
-edit pr-view.json '.headRefOid = "1111111111111111111111111111111111111111"'
-cp "$T/case/api/compare~main...fde7819c59a008d7a7639feab93ece4f19d9dda2.json" "$T/case/api/compare~main...1111111111111111111111111111111111111111.json"
+edit pr-view.json --arg h "$NEW_HEAD" '.headRefOid = $h'
+cp "$T/case/api/compare~main...$HEAD_SHA.json" "$T/case/api/compare~main...$NEW_HEAD.json"
+route "GET repos/ky1ejs/kstack/compare/main...$NEW_HEAD" "compare~main...$NEW_HEAD.json"
 expect "a rebase after the review that changed nothing" "$(verdict)" merge
 
 summary

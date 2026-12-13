@@ -36,7 +36,14 @@ the fix turns it into a plain `expect`.
 `lib/gh` stands in for the GitHub CLI and answers from a recording: it applies
 the caller's `--jq` to each page, prints every page with `--paginate`, keeps
 only the fields `gh pr view --json` asks for, and answers a missing response
-with a 404, as gh does. Its header lists how recordings are laid out.
+with a 404, as gh does.
+
+It answers only the exact requests listed in a recording's `api/INDEX`: host,
+method, path, every query parameter, the Accept type and every `-f`/`-F`
+field. So a script that asks for the wrong commit, page size, repo or PR gets
+a 404 and the eval fails, rather than being handed the right answer to the
+wrong question. `merge-gate/run.sh` opens with cases that check this. The
+header of `lib/gh` lists how recordings are laid out.
 
 To record a pull request again:
 

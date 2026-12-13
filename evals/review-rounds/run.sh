@@ -39,6 +39,14 @@ case_dir() {
   echo '[]' > "$d/api/pulls~$n~files.json"
   : > "$d/api/pulls~$n.diff"
   jq '{number, url: .html_url, headRefOid: .head.sha, baseRefName: .base.ref}' "$d/api/pulls~$n.json" > "$d/pr-view.json"
+  # The requests fetch-pr.sh and review-verdict.sh make (evals/lib/gh: api/INDEX).
+  {
+    printf 'github.com GET repos/ky1ejs/kstack/pulls/%s\tpulls~%s.json\n' "$n" "$n"
+    printf 'github.com GET repos/ky1ejs/kstack/pulls/%s accept=diff\tpulls~%s.diff\n' "$n" "$n"
+    printf 'github.com GET repos/ky1ejs/kstack/pulls/%s/files\tpulls~%s~files.json\n' "$n" "$n"
+    printf 'github.com GET repos/ky1ejs/kstack/pulls/%s/reviews?page=1&per_page=100\tpulls~%s~reviews.json\n' "$n" "$n"
+    printf 'github.com GET repos/ky1ejs/kstack/pulls/%s/reviews?per_page=100\tpulls~%s~reviews.json\n' "$n" "$n"
+  } > "$d/api/INDEX"
   mkdir -p "$d/run"
   printf '# Goal\n' > "$d/run/GOAL.md"
   printf '%s' "$d"
