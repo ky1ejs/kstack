@@ -831,9 +831,10 @@ path_usable() {
   local p
   case "$1" in 1?) return 1 ;; esac
   case "$2" in ''|*[[:space:]]*) return 1 ;; esac
-  # A quoted ~ stays a ~: gh reads a folder named ~, abs_path reads $HOME.
-  case "$1:$2" in ?1:"~"*) return 1 ;; esac
-  case "$2" in /*|"~"*) ;; *) [ "$MOVES" = 1 ] && return 1 ;; esac
+  # gh opens the path as written. abs_path expands ~, which the shell may not
+  # have, and folds .. as text, where the system follows a link first.
+  case "$2" in "~"*|..|../*|*/..|*/../*) return 1 ;; esac
+  case "$2" in /*) ;; *) [ "$MOVES" = 1 ] && return 1 ;; esac
   p=$(abs_path "$2")
   [ -f "$p" ] && [ -r "$p" ] && ! per_process_path "$p"
 }
