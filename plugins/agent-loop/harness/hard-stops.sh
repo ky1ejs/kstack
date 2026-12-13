@@ -835,7 +835,24 @@ path_usable() {
   case "$1:$2" in ?1:"~"*) return 1 ;; esac
   case "$2" in /*|"~"*) ;; *) [ "$MOVES" = 1 ] && return 1 ;; esac
   p=$(abs_path "$2")
-  [ -f "$p" ] && [ -r "$p" ]
+  [ -f "$p" ] && [ -r "$p" ] && ! per_process_path "$p"
+}
+
+# per_process_path <abs path>: the path, or a link on the way to the file it
+# names, is under /dev or /proc, where a name such as /dev/fd/3 or
+# /proc/self/fd/0 opens a different file in gh's process than in the hook's.
+per_process_path() {
+  local p=$1 d t n=0
+  while :; do
+    case "$p" in /dev/*|/proc/*) return 0 ;; esac
+    d=$(cd -P "$(dirname "$p")" 2>/dev/null && pwd -P) || return 0
+    p="$d/$(basename "$p")"
+    case "$p" in /dev/*|/proc/*) return 0 ;; esac
+    [ -L "$p" ] || return 1
+    n=$((n + 1)); [ "$n" -le 16 ] || return 0
+    t=$(readlink "$p") || return 0
+    case "$t" in /*) p=$t ;; *) p="$d/$t" ;; esac
+  done
 }
 
 # check_source <kind> <cmd> <start> <end> <flags> <value> <anywhere>: checks
@@ -863,6 +880,8 @@ check_source() {
       READ_BODY="$3 $4"
       return 1 ;;
   esac
+  # gh's own input redirect (255<file) can open the file a /dev/fd path names.
+  scan_has L "$k" && return 2
   file_rewritten "$path" "$k" && return 3
   path_usable "$fl" "$path" || return 2
   path=$(abs_path "$path")
