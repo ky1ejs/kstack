@@ -114,27 +114,33 @@ EOF
 # git repo is named here, wherever the run folder is, and hard-stops.sh refuses
 # if the check from any of them refuses. A check from an extra folder can only
 # add a refusal.
-# Prints nothing when the hook's own repo is the loop's: it has a marker, or
-# its git common dir holds the run folder, as for a loop worktree. That repo
+# Prints nothing when the hook's own repo is the loop's: its marker names this
+# run, or its git common dir holds the run folder, as for a loop worktree. That repo
 # is already checked from the more specific folder. Otherwise it skips a
 # candidate in the hook's own repo, for the same reason. A hook started in
 # another repo can't tell which repo the step runs in, so it checks both.
 # Prints nothing when the cwd is given, or in the second check itself
 # (AL_RECHECK), so the hook never calls itself more than once a folder.
 al_cwd_others() {
-  local cwd dir own common run seen="
+  local cwd dir own common run marked seen="
 "
   [ -n "${AGENT_LOOP_RUN_DIR:-}" ] || return 0
   [ -z "${AL_RECHECK:-}" ] || return 0
   cwd=$(al_cwd_given)
   if [ -n "$cwd" ] && [ -d "$cwd" ]; then return 0; fi
-  al_has_loop_marker "$PWD" && return 0
   own=$(al_common_dir "$PWD")
   if [ -n "$own" ]; then
     own=$(cd "$own" && pwd -P) || own=
     run=$(cd "$AGENT_LOOP_RUN_DIR" 2>/dev/null && pwd -P) || run=
     if [ -n "$own" ] && [ -n "$run" ]; then
       case "$run/" in "$own"/*) return 0 ;; esac
+      # A marker counts only when it names this run: a marker for another
+      # run in the hook's own repo says nothing about where this run's repo is.
+      if [ -f "$own/loop/active" ]; then
+        marked=$(head -n 1 "$own/loop/active")
+        marked=$(cd "$marked" 2>/dev/null && pwd -P) || marked=
+        [ "$marked" = "$run" ] && return 0
+      fi
     fi
   fi
   while IFS= read -r dir; do

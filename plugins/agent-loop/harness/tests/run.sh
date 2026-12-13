@@ -1640,6 +1640,20 @@ away 2 "AGENT_LOOP_RUN_DIR set, outside the repo, empty cwd, the repo as root: p
   "$(cur 'git push -u origin loop/goal/task-1' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
 away 2 "the same, with the repo as the second of two roots" \
   "$(two 'git push -u origin loop/goal/task-1' "$WORK/plain" "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
+# A marker in the hook's own repo for another run doesn't make that repo the
+# loop's: the hook still checks the step from the root that holds this run.
+git init -q -b main "$WORK/other-loop"
+mkdir -p "$WORK/other-loop/.git/loop" "$WORK/other-run"
+printf '%s\n' "$WORK/other-run" > "$WORK/other-loop/.git/loop/active"
+other_loop() {
+  local want=$1 desc=$2 json=$3 out code
+  out=$(cd "$WORK/other-loop" && printf '%s' "$json" | env -u CURSOR_PROJECT_DIR -u CLAUDE_PROJECT_DIR AGENT_LOOP_RUN_DIR="$RUN" "$HARNESS/hard-stops.sh" --cursor 2>&1)
+  code=$?
+  if [ "$code" = "$want" ]; then ok; else bad "$desc (exit $code, want $want)" "$out"; fi
+}
+other_loop 2 "AGENT_LOOP_RUN_DIR set, in a repo whose marker names another run, empty cwd, the repo as root: push a branch that changes another CI system" \
+  "$(cur 'git push -u origin loop/goal/task-1' '' "$REPO")"
+rm -rf "$WORK/other-loop" "$WORK/other-run"
 away 2 "the same, with no roots and CLAUDE_PROJECT_DIR naming the repo" \
   "$(cur 'git push -u origin loop/goal/task-1' '' '')" "AGENT_LOOP_RUN_DIR=$RUN" "CLAUDE_PROJECT_DIR=$REPO"
 away 2 "the same through cursor-agent's imported Claude Code hook" \
