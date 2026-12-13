@@ -798,7 +798,7 @@ names_file() {
 READ_ONLY_CMDS=" cat head tail wc ls grep jq diff test true echo printf pwd date rm rmdir unlink "
 # shellcheck disable=SC2016 # awk conditions, not shell
 file_rewritten() {
-  local base=${1##*/} t c fl w first
+  local base=${1##*/} t c fl w
   printf '%s\n' "$CMD" | grep -Eq '\$\(|`|[<>]\(' && return 0
   while IFS=$TAB read -r t c fl w; do
     [ -n "$t" ] || continue
@@ -809,14 +809,7 @@ file_rewritten() {
   done <<NAMES_EOF
 $(scan_lines '$1 == "R" || $1 == "A"')
 NAMES_EOF
-  while IFS=$TAB read -r c fl w; do
-    [ -n "$c" ] && [ "$c" != "$2" ] || continue
-    case "$fl" in 1?) return 0 ;; esac
-    first=$(unesc "$w")
-    case "$READ_ONLY_CMDS" in *" $first "*) ;; *) return 0 ;; esac
-  done <<FIRST_EOF
-$(scan_lines '$1 == "W" && !($2 in seen) { seen[$2] = 1; print $2 "\t" $3 "\t" $4 }')
-FIRST_EOF
+  others_read_only "$2" || return 0
   return 1
 }
 
@@ -867,15 +860,76 @@ per_process_path() {
 # anywhere=1 a marker anywhere in a file counts, and an inline body is left to
 # marker_in_cmd. With anywhere=0 an inline body it read is cut from the text
 # the whole-command check reads (READ_BODY).
-# scan_unsure: the scanner may split the command differently from bash. It
-# ends $(...) and ${...} by brackets and reads $'...' without its escapes (E),
-# doesn't read an unquoted heredoc the shell expands (X), and takes a << in
-# arithmetic ((...)) or $[...] for a heredoc, so it may skip lines the shell
-# runs.
+# plain_cmd: the command uses only syntax the scanner reads as bash does, so
+# its words and the body it cut are the shell's. Outside quotes: letters,
+# digits, spaces, newlines, _ . / : = @ , + % ^ - ; & | and redirects (< or >
+# not before a parenthesis); single quotes; double quotes holding no $,
+# backtick or backslash; a backslash that ends a line; and heredocs (<<X,
+# <<'X' or <<"X", the first with no $, backtick or backslash in its body).
+# Anything else ($, a backtick, a backslash, #, brackets, braces,
+# globs, ~, !) could start a construct the scanner may end where the shell
+# doesn't, as an arithmetic << or a # inside [[ ]] does.
+plain_cmd() {
+  printf '%s\n' "$CMD" | LC_ALL=C awk '
+    { s = s $0 "\n" }
+    END {
+      n = length(s); i = 1; q = 0; nd = 0
+      while (i <= n) {
+        c = substr(s, i, 1)
+        if (q == 1) { if (c == "\047") q = 0; i++; continue }
+        if (q == 2) {
+          if (c == "\"") q = 0
+          else if (c == "$" || c == "`" || c == "\\") exit 1
+          i++; continue
+        }
+        if (c == "\047") { q = 1; i++; continue }
+        if (c == "\"") { q = 2; i++; continue }
+        if (c == "\\" && substr(s, i + 1, 1) == "\n") { i += 2; continue }
+        if (c == "\n") {
+          i++
+          for (k = 1; k <= nd; k++) {
+            found = 0
+            while (i <= n) {
+              j = index(substr(s, i), "\n")
+              if (j == 0) { line = substr(s, i); i = n + 1 } else { line = substr(s, i, j - 1); i += j }
+              if (line == del[k]) { found = 1; break }
+              if (bare[k] && line ~ /[$`\\]/) exit 1
+            }
+            if (!found) exit 1
+          }
+          nd = 0; continue
+        }
+        if (c == "<" && substr(s, i + 1, 1) == "<") {
+          rest = substr(s, i + 2)
+          if (!match(rest, /^[ \t]*(\047[A-Za-z0-9_]+\047|"[A-Za-z0-9_]+"|[A-Za-z0-9_]+)/)) exit 1
+          # The delimiter is the whole word, so a quote right after it is refused.
+          if (substr(rest, RLENGTH + 1, 1) !~ /^[ \t\n;&|<>]$/) exit 1
+          d = substr(rest, RSTART, RLENGTH); bare[nd + 1] = (d !~ /[\047"]/)
+          gsub(/[ \t\047"]/, "", d)
+          del[++nd] = d; i += 2 + RLENGTH; continue
+        }
+        if (c == "<" || c == ">") { if (substr(s, i + 1, 1) == "(") exit 1; i++; continue }
+        if (c ~ /[A-Za-z0-9 \t_.\/:=@,+%^;&|-]/) { i++; continue }
+        exit 1
+      }
+      exit (q != 0 || nd != 0)
+    }'
+}
+
+# others_read_only <cmd>: every command but this one starts with a plain
+# word from READ_ONLY_CMDS, so none can write a file or stand in for gh (a
+# function, an alias, eval, source...).
 # shellcheck disable=SC2016 # awk conditions, not shell
-scan_unsure() {
-  case "$CMD" in *'(('*|*'$['*) return 0 ;; esac
-  [ -n "$(scan_lines '$1 == "E" || $1 == "X"')" ]
+others_read_only() {
+  local c fl w first
+  while IFS=$TAB read -r c fl w; do
+    [ -n "$c" ] && [ "$c" != "$1" ] || continue
+    case "$fl" in 1?) return 1 ;; esac
+    first=$(unesc "$w")
+    case "$READ_ONLY_CMDS" in *" $first "*) ;; *) return 1 ;; esac
+  done <<FIRST_EOF
+$(scan_lines '$1 == "W" && !($2 in seen) { seen[$2] = 1; print $2 "\t" $3 "\t" $4 }')
+FIRST_EOF
 }
 
 check_source() {
@@ -884,12 +938,10 @@ check_source() {
   # not a wrapper (bash -c, xargs, env...) that may run something first.
   case "$kind:$val" in
     I:*|F:@*)
-      # A function or alias named gh in the command can stand in for it.
-      printf '%s\n' "$CMD" | grep -Eq '(^|[^A-Za-z0-9_.-])gh[[:space:]]*\(|function[[:space:]]+gh([^A-Za-z0-9_.-]|$)|alias[[:space:]]+(-p[[:space:]]+)?gh=|hash[[:space:]]+-p[[:space:]]+[^[:space:]]+[[:space:]]+gh' && return 2
       [ "$(unesc "$(scan_lines "\$1 == \"W\" && \$2 == \"$k\" { print \$4; exit }")")" = gh ] || return 2 ;;
   esac
   case "$kind:$val" in
-    I:-|F:@-) scan_unsure && return 2 ;;
+    I:-|F:@-) { plain_cmd && others_read_only "$k"; } || return 2 ;;
   esac
   case "$kind:$val" in
     I:-) stdin_in_cmd "$k" || return 2; json_escapes && return 4; return 1 ;;
@@ -900,19 +952,19 @@ check_source() {
       [ "$any" = 1 ] && return 1
       case "$fl" in 1?) return 1 ;; esac
       printf '%s' "$val" | opens_with_relabel && return 0
-      # Where the scanner may split the command differently from bash
-      # (scan_unsure), the body isn't cut, and any marker in the command
-      # counts, as on main.
-      scan_unsure && return 1
+      # Unless the command is plain (plain_cmd), the scanner may split it
+      # differently from bash, so the body isn't cut, and any marker in the
+      # command counts, as on main.
+      plain_cmd || return 1
       READ_BODY="$3 $4"
       return 1 ;;
   esac
   # gh's own input redirect (255<file) can open the file a /dev/fd path names.
   scan_has L "$k" && return 2
   file_rewritten "$path" "$k" && return 3
-  # Where the scanner may split the command wrong, the path it read, or the
-  # commands it saw beside gh, may not be the shell's.
-  scan_unsure && return 2
+  # Unless the command is plain, the path the scanner read, or the commands it
+  # saw beside gh, may not be the shell's.
+  plain_cmd || return 2
   path_usable "$fl" "$path" || return 2
   path=$(abs_path "$path")
   if [ "$kind" = I ]; then
@@ -954,6 +1006,12 @@ READ_BODY=""
 reply_relabels() {
   local src n t k kind ws we fl key val r
   if ! scan_text; then marker_in_cmd && return 0; return 2; fi
+  # Unless the command is plain, the scanner may miss a body source bash
+  # passes to gh, so any marker counts and a file or stdin body is unreadable.
+  if ! plain_cmd; then
+    marker_in_cmd && return 0
+    case "$CMD" in *=@*|*--input*) return 2 ;; esac
+  fi
   src=$(scan_lines '$1 == "F" && ($3 == "I" || $7 == ":body")')
   n=$(printf '%s\n' "$src" | grep -c .)
   if [ "$n" = 1 ]; then
@@ -987,6 +1045,8 @@ SRC_EOF
 graphql_files_relabel() {
   local src t k kind ws we fl key val r
   scan_text || return 2
+  # Unless the command is plain, the scanner may miss a file gh reads.
+  if ! plain_cmd; then case "$CMD" in *=@*|*--input*) return 2 ;; esac; fi
   src=$(scan_lines '$1 == "F" && ($3 == "I" || ($3 == "F" && $8 ~ /^:@/))')
   while IFS=$TAB read -r t k kind ws we fl key val; do
     [ -n "$t" ] || continue

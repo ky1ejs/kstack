@@ -489,7 +489,7 @@ CMD
 hook 2 "author hides a re-label behind a quote inside \$(...)" "$(bash_in "$r9_dollar_paren" "$REPO" author)"
 hook 2 "author hides a re-label behind an escaped quote in \$'...'" "$(bash_in "$r9_ansi_c" "$REPO" author)"
 hook 2 "author posts a body file after a \${...} the hook may misread" "$(bash_in "echo \${x:-\"}\"}; gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
-hook 0 "author reply with a code span in a single-quoted body after a variable" "$(bash_in "echo \$PWD; gh api repos/o/r/pulls/3/comments/9/replies -f body='Fixed in \`abc\`. Not a **now non-blocking** label.'" "$REPO" author)"
+hook 0 "author reply with a code span in a single-quoted body after another command" "$(bash_in "echo done; gh api repos/o/r/pulls/3/comments/9/replies -f body='Fixed in \`abc\`. Not a **now non-blocking** label.'" "$REPO" author)"
 # A << in arithmetic ((...)) or $[...] isn't a heredoc, but the scanner can't
 # tell, so it may skip lines the shell runs.
 r10_arith=$(cat <<'CMD10'
@@ -526,6 +526,31 @@ EOF" "$REPO" author)"
 hook 2 "author posts a body file through an alias for gh" "$(bash_in "shopt -s expand_aliases; alias gh='gh -F body=@$WORK/relabel-reply.md'; gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
 hook 0 "author reply on stdin that mentions an alias, a hash and gh()" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@- <<'EOF'
 Fixed: the alias for the hash in ghost() moved.
+EOF" "$REPO" author)"
+# A # inside a [[ ]] pattern group isn't a comment, but the scanner reads it
+# as one. Only a plain command (plain_cmd) has its body cut or its files read.
+r11_regex=$(cat <<'CMD11'
+[[ x =~ (a #'b
+gh api repos/o/r/pulls/3/comments/9/replies -f body=') ]]; gh api repos/o/r/pulls/3/comments/9/replies -f body="**now blocking** x" # '
+CMD11
+)
+r11_extglob=$(cat <<'CMD11'
+[[ x == @(a #'b
+gh api repos/o/r/pulls/3/comments/9/replies -f body=') ]]; gh api repos/o/r/pulls/3/comments/9/replies -f body="**now blocking** x" # '
+CMD11
+)
+hook 2 "author hides a re-label behind a # in a [[ =~ ]] group" "$(bash_in "$r11_regex" "$REPO" author)"
+hook 2 "author hides a re-label behind a # in a [[ == @( ]] group" "$(bash_in "$r11_extglob" "$REPO" author)"
+hook 2 "author hides a re-label file behind a # in a [[ ]] group" "$(bash_in "[[ x =~ (a #'b
+') ]]; gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/relabel-reply.md # '" "$REPO" author)"
+hook 2 "author posts from stdin after a quoted alias for gh" "$(bash_in "alias 'gh=gh -F body=@$WORK/relabel-reply.md'; gh api repos/o/r/pulls/3/comments/9/replies -F body=@- <<'EOF'
+Fixed.
+EOF" "$REPO" author)"
+hook 2 "author posts from stdin after an escaped alias for gh" "$(bash_in "alias \\gh='gh -F body=@$WORK/relabel-reply.md'; gh api repos/o/r/pulls/3/comments/9/replies -F body=@- <<'EOF'
+Fixed.
+EOF" "$REPO" author)"
+hook 0 "author reply from a heredoc that mentions arithmetic" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@- <<'EOF'
+Fixed: \$((a+b)) and (( i << 2 )) now agree.
 EOF" "$REPO" author)"
 hook 2 "author re-labels through /dev/fd and an input redirect on gh" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@/dev/fd/255 255<$WORK/relabel-reply.md" "$REPO" author)"
 hook 2 "author re-labels through /proc/self/fd and a read-write redirect" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@/proc/self/fd/255 255<>$WORK/relabel-reply.md" "$REPO" author)"
