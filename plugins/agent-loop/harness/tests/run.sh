@@ -455,6 +455,12 @@ hook 2 "author overwrites the body file with a <> redirect" "$(bash_in "cat $WOR
 hook 2 "author downloads a release into the body file's folder" "$(bash_in "gh release download v1 -D $WORK -p '*' --clobber; gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
 hook 2 "author downloads over the body file with curl" "$(bash_in "curl -sL -o $WORK/plain-reply2.md https://example.com/r.md; gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
 hook 0 "author posts the body file with stderr sent to stdout" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md 2>&1 | head -5" "$REPO" author)"
+hook 2 "author wraps the file reply in bash -c that rewrites the file first" "$(bash_in "bash -c 'cp $WORK/relabel-reply.md $WORK/plain-reply2.md; \"\$@\"' x gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
+hook 2 "author wraps a stdin reply in bash -c" "$(bash_in "bash -c 'cat $WORK/relabel-reply.md | \"\$@\"' x gh api repos/o/r/pulls/3/comments/9/replies -F body=@- <<'EOF'
+Fixed in abc.
+EOF" "$REPO" author)"
+ln -sf "$WORK/plain-reply2.md" "$WORK/link-reply.md"
+hook 2 "author redirects a re-label into a link to the body file" "$(bash_in "cat $WORK/relabel-reply.md > $WORK/link-reply.md; gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
 hook 2 "author re-labels from a file after a -ii flag group" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -iiF body=@$WORK/relabel-reply.md" "$REPO" author)"
 hook 0 "author replies on a thread" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="fixed in abc"' "$REPO" author)"
 hook 0 "author resolves a thread through GraphQL" "$(bash_in 'gh api graphql -f query="mutation { resolveReviewThread(input: {threadId: \"x\"}) { thread { id } } }"' "$REPO" author)"

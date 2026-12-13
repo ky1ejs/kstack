@@ -786,17 +786,20 @@ names_file() {
 # so what the hook reads now may not be what gh posts. Beside the gh call
 # <cmd>, only commands that read or delete files are trusted (READ_ONLY_CMDS);
 # any other (cp, sed -i, curl -o, another gh command...) counts, and so do a
-# redirect into the file and a $(...), backtick or <(...) anywhere, which runs
-# before gh reads it. Order doesn't matter: a loop can run a later command
+# redirect into the file (or a link to it) and a $(...), backtick or <(...)
+# anywhere, which runs before gh reads it. Order doesn't matter: a loop can run a later command
 # first.
-READ_ONLY_CMDS=" cat head tail wc ls grep jq diff test [ true echo printf pwd date rm rmdir unlink "
+READ_ONLY_CMDS=" cat head tail wc ls grep jq diff test true echo printf pwd date rm rmdir unlink "
 # shellcheck disable=SC2016 # awk conditions, not shell
 file_rewritten() {
   local base=${1##*/} t c fl w first
   printf '%s\n' "$CMD" | grep -Eq '\$\(|`|[<>]\(' && return 0
   while IFS=$TAB read -r t c fl w; do
     [ -n "$t" ] || continue
-    names_file "$fl" "$(unesc "$w")" "$base" && return 0
+    w=$(unesc "$w")
+    names_file "$fl" "$w" "$base" && return 0
+    # A link to the body file under another name.
+    [ -e "$(abs_path "$w")" ] && [ "$(abs_path "$w")" -ef "$(abs_path "$1")" ] && return 0
   done <<NAMES_EOF
 $(scan_lines '$1 == "R" || $1 == "A"')
 NAMES_EOF
@@ -842,6 +845,12 @@ path_usable() {
 # the whole-command check reads (READ_BODY).
 check_source() {
   local kind=$1 k=$2 fl=$5 val=$6 any=$7 path body
+  # A file or stdin source is read by gh only when the command is gh itself,
+  # not a wrapper (bash -c, xargs, env...) that may run something first.
+  case "$kind:$val" in
+    I:*|F:@*)
+      [ "$(unesc "$(scan_lines "\$1 == \"W\" && \$2 == \"$k\" { print \$4; exit }")")" = gh ] || return 2 ;;
+  esac
   case "$kind:$val" in
     I:-) stdin_in_cmd "$k" || return 2; json_escapes && return 4; return 1 ;;
     F:@-) stdin_in_cmd "$k" || return 2; return 1 ;;
