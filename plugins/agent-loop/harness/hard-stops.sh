@@ -861,7 +861,9 @@ per_process_path() {
 # one body source gh will read (see reply_relabels for the codes). With
 # anywhere=1 a marker anywhere in a file counts, and an inline body is left to
 # marker_in_cmd. With anywhere=0 an inline body it read is cut from the text
-# the whole-command check reads (READ_BODY).
+# the whole-command check reads (READ_BODY). One it read but couldn't cut,
+# since another command beside gh doesn't only read or delete files, is
+# UNCUT_BODY, for the refusal's reason.
 # plain_cmd: the command uses only syntax the scanner reads as bash does, so
 # its words and the body it cut are the shell's. Outside quotes: letters,
 # digits, spaces, newlines, _ . / : = @ , + % ^ - ; & | and redirects (< or >
@@ -970,7 +972,10 @@ check_source() {
       # turns on history expansion. Then the body isn't cut, and any marker in
       # the command counts, as on main. So it does under a wrapper.
       [ "$is_gh" = 1 ] || return 1
-      { plain_cmd && others_read_only "$k"; } || return 1
+      plain_cmd || return 1
+      # Beside another command, the body still counts, but the refusal can
+      # say that the same reply as a command of its own would pass.
+      others_read_only "$k" || { UNCUT_BODY="$3 $4"; return 1; }
       READ_BODY="$3 $4"
       return 1 ;;
   esac
@@ -1017,6 +1022,7 @@ check_source() {
 # With more than one body in the command, gh may post any of them: any marker
 # in the command counts, and so does one anywhere in a body file.
 READ_BODY=""
+UNCUT_BODY=""
 # shellcheck disable=SC2016 # awk conditions, not shell
 reply_relabels() {
   local src n t k kind ws we fl key val r
@@ -1558,7 +1564,13 @@ SEG_EOF
     REST=$TEXT
     [ -n "$READ_BODY" ] && REST=$(text_without "${READ_BODY% *}" "${READ_BODY#* }")
     if segments "$REST" | has_marker; then
-      al_add_reason "Only the cold reviewer re-labels a finding (**now non-blocking** or **now blocking**)."
+      # When the reply's own body is the only place with a marker, the reply
+      # as a command of its own would pass, so the reason says so.
+      if [ -n "$UNCUT_BODY" ] && ! segments "$(text_without "${UNCUT_BODY% *}" "${UNCUT_BODY#* }")" | has_marker; then
+        al_add_reason "This reply mentions a re-label marker (**now non-blocking** or **now blocking**) after its start, which passes only when every other command beside it only reads or deletes files. Post the reply as a command of its own."
+      else
+        al_add_reason "Only the cold reviewer re-labels a finding (**now non-blocking** or **now blocking**)."
+      fi
     fi
   fi
 
