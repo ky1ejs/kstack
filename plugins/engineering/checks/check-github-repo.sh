@@ -422,41 +422,57 @@ file_text() { # file_text <path>: the file's text on the default branch
 # been out seven days, as "<ecosystem> (<why>); ...", or nothing. An entry needs
 # cooldown.default-days of 7 or more (unset, Dependabot waits three days), no
 # semver-*-days below 7, and no include or exclude list under cooldown: include
-# limits the wait to the dependencies it lists, exclude lets those skip it.
-# Reads block and flow style; YAML anchors and aliases aren't followed.
+# limits the wait to the dependencies it lists (unless it lists "*"), exclude
+# lets those skip it. An entry is one item of the top-level updates list, in
+# any key order. Reads block and flow style; anchors and aliases aren't followed.
 COOLDOWN_AWK=$(cat <<'AWK'
 function indent(s) { match(s, /^[ \t]*/); return RLENGTH }
 function value(s,  t) { t = s; sub(/^[^:]*:[ \t]*["']?/, "", t); sub(/[^0-9].*$/, "", t); return t }
 function add(list, item) { return list (list == "" ? "" : ", ") item }
+function star(s) { return s ~ /(^|[ \t:\[,-])["']?\*["']?[ \t]*(\]|,|$)/ }
 function flush(  why) {
-  if (eco == "") return
+  if (!started) return
   why = ""
   if (dd == "") why = "no cooldown.default-days"
   else if (dd + 0 < 7) why = "default-days " dd
   if (low != "") why = add(why, low)
-  if (lists != "") why = add(why, lists)
-  if (why != "") out = out (out == "" ? "" : "; ") eco " (" why ")"
+  if (inc && !incstar) why = add(why, "an include list")
+  if (exc) why = add(why, "an exclude list")
+  if (why != "") out = out (out == "" ? "" : "; ") (eco == "" ? "entry " n : eco) " (" why ")"
+  started = 0
 }
 { line = $0; sub(/(^|[ \t])#.*$/, "", line) }
 line ~ /^[ \t]*$/ { next }
-line ~ /^[ \t]*-?[ \t]*package-ecosystem:/ {
+indent(line) == 0 && line !~ /^-/ { flush(); inup = (line ~ /^updates:/); iind = -1; next }
+!inup { next }
+line ~ /^[ \t]*-/ && (iind < 0 || indent(line) == iind) {
+  if (iind < 0) iind = indent(line)
   flush()
-  eco = line; sub(/^[^:]*:[ \t]*/, "", eco); gsub(/["' \t]/, "", eco)
-  dd = ""; low = ""; lists = ""; incool = 0
+  started = 1; n++; eco = ""; dd = ""; low = ""; inc = 0; incstar = 0; exc = 0; incool = 0; inlist = ""
+  sub(/-/, " ", line)
 }
+line ~ /^[ \t]*package-ecosystem:/ { eco = line; sub(/^[^:]*:[ \t]*/, "", eco); gsub(/["' \t]/, "", eco) }
 incool && indent(line) <= cind { incool = 0 }
-line ~ /(^|[ \t{,-])cooldown:/ { incool = 1; cind = indent(line) }
+inlist != "" && (indent(line) < lind || (indent(line) == lind && line !~ /^[ \t]*-/)) { inlist = "" }
+inlist == "include" && line ~ /^[ \t]*-/ && star(line) { incstar = 1 }
+line ~ /(^|[ \t{,])cooldown:/ { incool = 1; cind = indent(line) }
 incool {
-  n = split(line, parts, /[{},]/)
-  for (i = 1; i <= n; i++) {
-    p = parts[i]
-    if (p ~ /(^|[ \t-])default-days:/) { sub(/^.*default-days/, "default-days", p); dd = value(p) }
-    else if (p ~ /semver-(major|minor|patch)-days:/) {
-      sub(/^.*semver-/, "semver-", p); v = value(p); k = p; sub(/:.*$/, "", k)
+  m = split(line, parts, /[{},]/)
+  for (i = 1; i <= m; i++) {
+    q = parts[i]
+    if (q ~ /(^|[ \t])default-days:/) { sub(/^.*default-days/, "default-days", q); dd = value(q) }
+    else if (q ~ /semver-(major|minor|patch)-days:/) {
+      sub(/^.*semver-/, "semver-", q); v = value(q); k = q; sub(/:.*$/, "", k)
       if (v == "" || v + 0 < 7) low = add(low, k " " v)
     }
-    else if (p ~ /(^|[ \t-])include:/) lists = add(lists, "an include list")
-    else if (p ~ /(^|[ \t-])exclude:/) lists = add(lists, "an exclude list")
+    else if (q ~ /(^|[ \t])include:/) {
+      inc = 1; inlist = "include"; lind = indent(line)
+      sub(/^.*include:/, "", q); if (star(q)) incstar = 1
+    }
+    else if (q ~ /(^|[ \t])exclude:/) {
+      sub(/^.*exclude:/, "", q)
+      if (q !~ /^[ \t]*\[[ \t]*\]?[ \t]*$/) exc = 1
+    }
   }
 }
 END { flush(); print out }

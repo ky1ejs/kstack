@@ -339,12 +339,15 @@ good_repo
 fix_file .github/dependabot.yml 'version: 2\nupdates:\n  - package-ecosystem: npm\n'
 expect "Dependabot leaves actions alone" 1 "$G" --repo o/r
 good_repo
-fix_file .github/dependabot.yml 'version: 2\nupdates:\n  - package-ecosystem: github-actions\n    cooldown: {default-days: 7} # flow style\n  - package-ecosystem: npm\n    cooldown:\n      default-days: "10"\n      semver-major-days: 14\n    commit-message:\n      include: scope\n'
+fix_file .github/dependabot.yml 'version: 2\nupdates:\n  - package-ecosystem: github-actions\n    cooldown: {default-days: 7} # flow style\n  - package-ecosystem: npm\n    cooldown:\n      default-days: "10"\n      semver-major-days: 14\n    commit-message:\n      include: scope\n  - directory: /web\n    cooldown:\n      default-days: 7\n      include:\n        - "*"\n    package-ecosystem: bun\n'
 expect "every entry waits seven days or more" 0 "$G" --repo o/r
 expect_out "cooldown ok" "ok: every Dependabot entry waits seven days before proposing a release"
 fix_file .github/dependabot.yml 'version: 2\nupdates:\n  - package-ecosystem: github-actions\n    directory: /\n  - package-ecosystem: npm\n    cooldown:\n      default-days: 3\n      semver-patch-days: 1\n  - package-ecosystem: docker\n    cooldown: {default-days: 7, exclude: [foo]}\n  - package-ecosystem: pip\n    cooldown:\n      default-days: 7\n      include:\n        - a\n'
 expect "entries that wait less than seven days" 1 "$G" --repo o/r
 expect_out "each short entry named" "missing: every Dependabot entry waits seven days before proposing a release (not: github-actions (no cooldown.default-days); npm (default-days 3, semver-patch-days 1); docker (an exclude list); pip (an include list))"
+fix_file .github/dependabot.yml 'version: 2\nupdates:\n  - package-ecosystem: github-actions\n    directory: /\n  - directory: /\n    cooldown:\n      default-days: 7\n    package-ecosystem: pip\n'
+expect "a cooldown before package-ecosystem counts for its own entry" 1 "$G" --repo o/r
+expect_out "the entry without one is named" "(not: github-actions (no cooldown.default-days))"
 rm "$FIX/repos_o_r_contents_.github_dependabot.yml_ref_main"
 expect "no Dependabot config" 1 "$G" --repo o/r
 expect_out "Dependabot named" "missing: Dependabot updates GitHub Actions"
