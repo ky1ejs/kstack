@@ -26,5 +26,5 @@ They need `git`, `gh` (signed in) and `jq`. They do nothing until intake writes 
 ## Starting
 
 1. Read `LOOP.md`.
-2. If `<git-common-dir>/loop/active` exists, a run is in progress: reconcile it (LOOP.md step 5) before anything else.
+2. If `<git-common-dir>/loop/active` exists, a run is in progress or was never cleaned up. Read its run's round log ("Starting a run", every start checks it). If the newest entry is `Stopped: done` and the human gave you a new goal, the marker is left over: ask the human to remove it (`rm "$(git rev-parse --path-format=absolute --git-common-dir)/loop/active"`) before intake, since the hook refuses your writes to it and the new goal's settings can't be written while it stands. Otherwise reconcile the run (LOOP.md step 5) before anything else.
 3. Otherwise start at intake (LOOP.md step 1) with what the human gave you.
