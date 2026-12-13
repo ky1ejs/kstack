@@ -4,6 +4,8 @@ Date: 2026-12-13
 
 Supersedes the restart part of [0005](0005-agent-loop-checks-for-answers-on-its-own-cadence.md). The rest of 0005 stands.
 
+The part on starts after a stop other than waiting is superseded by [0009](0009-agent-loop-start-on-a-done-run-writes-nothing.md): a start on a `Stopped: done` entry also stops without writing anything, while a start on a `failing`, `blocked` or `over budget` stop still takes a round, because those stops end on things only a round reads.
+
 ## Context
 
 0005 had a run started on a `Stopped: waiting` round log take one round and, with no answer, stop again. The README suggests starting the loop on a schedule, about hourly. Each of those starts posted a round comment and a new stop comment with its STATUS block, and sent the stop notification, so a goal left waiting over a weekend gained about 96 comments and up to 48 notifications, with nothing ending the schedule. Issue 53, from the third cold review of PR 46, asked for a restart that finds nothing to leave no trace, or a bounded schedule.
