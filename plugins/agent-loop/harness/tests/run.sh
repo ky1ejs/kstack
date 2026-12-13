@@ -738,6 +738,11 @@ hook_says "author issue close with a variable in its endpoint is refused" "$r57_
 hook_says "author re-label with a variable in its endpoint gets the re-label reason" "Only the cold reviewer re-labels a finding" "$(bash_in 'gh api repos/o/r/pulls/$PR/comments/9/replies -f body="**now blocking** x"' "$REPO" author)" "$r57_ep"
 hook 0 "author issue comment with its numbers written out" "$(bash_in 'gh api repos/o/r/issues/12/comments -f body="Handed on."' "$REPO" author)"
 hook 0 "author reads an issue with a variable in its endpoint" "$(bash_in 'gh api repos/o/r/issues/$N --jq .id' "$REPO" author)"
+hook 0 "author labels an issue, then reads one with a variable in its endpoint" "$(bash_in 'gh api -X POST repos/o/r/issues/1/labels -f "labels[]=bug" && gh api repos/o/r/issues/$N --jq .id' "$REPO" author)"
+hook 0 "author reads an issue with a variable in its endpoint, then labels one" "$(bash_in 'gh api repos/o/r/issues/$N --jq .id; gh api -X POST repos/o/r/issues/1/labels -f "labels[]=bug"' "$REPO" author)"
+hook 0 "author closes an issue, then reads one of its comments with a variable" "$(bash_in 'gh api -X PATCH repos/o/r/issues/12 -f state=closed && gh api repos/o/r/issues/12/comments/$C --jq .body' "$REPO" author)"
+hook 2 "author writes with a second endpoint word beside a variable" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9 $X body.json' "$REPO" author)"
+hook 2 "author labels an issue beside a write to a substituted endpoint" "$(bash_in 'gh api -X POST repos/o/r/issues/1/labels -f "labels[]=bug" && gh api -X POST repos/o/r/pulls/1/comments/2/repl`echo i`es -f body=x' "$REPO" author)"
 hook 0 "author reply with a variable inside a -f value" "$(bash_in 'gh api '"$r57"' -f body="Fixed on $BRANCH in $(git rev-parse --short HEAD)."' "$REPO" author)"
 # A GraphQL query may take a variable from the shell as a written-out key and
 # a double-quoted "$NAME", which can't make it a mutation or a flag. Other
@@ -756,6 +761,39 @@ hook_says "author GraphQL reply mutation with a quoted shell variable keeps the 
 # Issue 86: variables in the form the hook clears get no advice about them
 # when something else, such as a mutation in the query file, fails.
 hook_says "author GraphQL mutation from a file with a quoted shell variable gets the reply reason" "$r57_why" "$(bash_in "gh api graphql -F query=@$WORK/gql-reply.graphql -F n=\"\$PR\"" "$REPO" author)" "$r57_gq"
+# Issue 84: three more ways to hide a reply's body file or endpoint.
+# 1. After a gh api flag that takes a value, gh reads the next word as that
+# value, so in -t -f x the -f is the template and x is a flag of its own.
+r84_b64=$(printf -- '--input' | base64 | tr -d '\n')
+hook_says "author hides --input after -t -f through a substitution" "$r57_why" "$(bash_in "gh api $r57 -t -f \"\$(echo $r84_b64 | base64 -d)=$WORK/relabel-reply.json\"" "$REPO" author)"
+hook_says "author names a re-label file through -t -f --input=" "Only the cold reviewer re-labels a finding" "$(bash_in "gh api $r57 -t -f --input=$WORK/relabel-reply.json" "$REPO" author)"
+hook_says "author names a re-label file through -it -f --input=" "Only the cold reviewer re-labels a finding" "$(bash_in "gh api $r57 -it -f --input=$WORK/relabel-reply.json" "$REPO" author)"
+hook_says "author names a re-label file through --jq -F --input=" "Only the cold reviewer re-labels a finding" "$(bash_in "gh api $r57 --jq -F --input=$WORK/relabel-reply.json" "$REPO" author)"
+hook_says "author names a re-label file on a review comment through -t -f --input=" "Only the cold reviewer re-labels a finding" "$(bash_in "gh api repos/o/r/pulls/3/comments -t -f --input=$WORK/relabel-reply.json" "$REPO" author)"
+hook 0 "author reply with a template before a -f value from a substitution" "$(bash_in 'gh api '"$r57"' -t "{{.id}}" -f body="Fixed in $(git rev-parse --short HEAD)"' "$REPO" author)"
+hook 0 "author reads an issue with -i and a template" "$(bash_in "gh api -it '{{.title}}' repos/o/r/issues/12" "$REPO" author)"
+# 2. A case pattern's ) doesn't end a $(...) in bash, but the scanner ends it
+# there: a fourth way to end a -f value early.
+r84_case=$(cat <<'CMD84'
+gh api R57 -f x="$(case a in a) echo '"' ;; esac)" -F body=$'\x40'FILE57 -f y='
+' # '
+CMD84
+)
+r84_case=${r84_case//R57/$r57}
+hook_says "author ends a -f value early with a case pattern to name a re-label file" "$r57_why" "$(bash_in "${r84_case//FILE57/$WORK/relabel-reply.md}" "$REPO" author)"
+hook 0 "author reply that says case beside a substitution" "$(bash_in 'gh api '"$r57"' -f body="Fixed the empty case in $(git rev-parse --short HEAD)."' "$REPO" author)"
+# 3. An endpoint built from an expansion, with hidden fields, read as GET.
+hook_says "author hides a reply endpoint with an ANSI-C escape and --input" "$r57_ep" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/repl\$'i'es \$'--inp\\x75t' $WORK/relabel-reply.json" "$REPO" author)"
+hook_says "author hides a reply endpoint in a variable and --input" "$r57_ep" "$(bash_in "gh api \"\$EP\" \$'--inp\\x75t' $WORK/relabel-reply.json" "$REPO" author)"
+hook_says "author hides a reply endpoint with backticks and --input" "$r57_ep" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/repl\`echo i\`es \$'--inp\\x75t' $WORK/relabel-reply.json" "$REPO" author)"
+hook_says "author posts to a reply endpoint built with backticks" "$r57_ep" "$(bash_in "gh api -X POST repos/o/r/pulls/3/comments/9/repl\`echo i\`es --input $WORK/relabel-reply.json" "$REPO" author)"
+hook_says "author hides --input before a reply endpoint" "$r57_ep" "$(bash_in "gh api \$'--inp\\x75t' $WORK/relabel-reply.json $r57" "$REPO" author)"
+hook_says "author takes --input from the environment before a reply endpoint" "$r57_ep" "$(bash_in "gh api \$X $WORK/relabel-reply.json $r57" "$REPO" author)"
+hook_says "author reads an issue whose number a substitution sets beside it" "$r57_ep" "$(bash_in 'N=$(gh pr view --json number -q .number); gh api repos/o/r/issues/$N --jq .id' "$REPO" author)"
+hook_says "reviewer hides a reply endpoint in a variable and --input" "The cold reviewer only posts reviews and replies" "$(bash_in "gh api \"\$EP\" \$'--inp\\x75t' $WORK/relabel-reply.json" "$REPO" cold-reviewer)"
+hook 0 "author reads review comments with a variable in the endpoint" "$(bash_in 'gh api repos/o/r/pulls/$PR/comments --jq ".[] | .id"' "$REPO" author)"
+hook 0 "author reads an issue with a variable in the endpoint and a header" "$(bash_in 'gh api repos/o/r/issues/$N -H "Accept: application/json" --jq .user.login' "$REPO" author)"
+hook 0 "reviewer reads review comments with a variable in the endpoint" "$(bash_in 'gh api repos/o/r/pulls/$PR/comments --paginate --jq ".[].id"' "$REPO" cold-reviewer)"
 # Issue 59: with bash history on, a later line reruns the reply with its text
 # changed, so the body the hook read isn't the one gh posts. A reply or a
 # GraphQL write beside anything that turns history on is refused, with no
