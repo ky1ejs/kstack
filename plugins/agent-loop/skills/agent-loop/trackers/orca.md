@@ -99,7 +99,7 @@ loop-state: {"owner": "CUT-42/author-1", ...}
 
 - One line per entry, newest last, each starting with the date and time and the writer's tag: `[loop]` for the parent, the owner ID for an author. Write every entry `LOOP.md` asks for as a task comment here.
 - Never edit or delete an older entry.
-- The round log goes in the project's description (`update_project`), under `## Rounds`, one entry per round, in the round comment format from `LOOP.md`. Keeping it off the tasks keeps it out of every STATUS block, since `list_tasks` returns each task's whole description. If the project's description passes about 40,000 characters, move the older rounds into a new project named `<goal> round log <n>` and leave one line pointing to it. Keep the `## Decisions` section ("Decision records", below) where it is.
+- The round log goes in the project's description (`update_project`), under `## Rounds`, one entry per round, in the round comment format from `LOOP.md`. Keeping it off the tasks keeps it out of every STATUS block, since `list_tasks` returns each task's whole description. If the project's description passes about 40,000 characters, move the older rounds into a new project named `<goal> round log <n>` and leave one line pointing to it. Keep the `## Decisions` section ("Decision records", below) where it is. A stop comment (`LOOP.md`, "When to stop") is the newest entry under `## Rounds`, starting with its `Stopped:` line; the goal task's first-line stop reason ("Goal task", above) is set as well.
 
 ## Decisions
 
@@ -124,6 +124,8 @@ With `decisions: records`, a decision is an Orca decision, filed with `create_de
 - An answer that doesn't settle the question: add an `Asked back:` line to `## Decisions` with their answer quoted and the one question still open. Then `reopen_decision`, which clears the answer from the decision (its activity keeps it). Then `get_decision`, and `update_decision` with the whole `background` as read plus a last paragraph: `**Question from the loop (<date>):**`, the question, and their earlier answer quoted. `background` replaces the whole field, so always send the old text back with the new paragraph.
 - `CANCELLED` by anyone but the loop: write an `Asked back:` line, then `reopen_decision`. The first time, add the same paragraph to the background, asking for an answer, or for which option means dropping the work.
 - A stop between those calls leaves an open decision without its question. So each reconcile also reads the goal's open decisions whose newest line in `## Decisions` is `Asked back:`, and adds the question to any whose background doesn't end with it.
+
+**Checking for answers.** The cadence check (`LOOP.md`, "Checking for answers") is `list_decisions` with the workspace ID, `status: ANSWERED` and `first: 200`, then the same with `status: CANCELLED`. Keep those whose `askedBy.name` is the goal's asker name and whose display ID has no `Recorded:` or `No longer needed:` line in the project's `## Decisions` section. Read that section from the project (`get_project`) once at the start of the run and after each round, rather than at every check. An empty result means nothing to read. A decision the loop withdrew has its `No longer needed:` line, so the loop's own cancels don't come back.
 
 **No longer needed.** Write the `No longer needed:` line first, then `cancel_decision`, so a reader never takes the cancel for the human's.
 
@@ -150,6 +152,8 @@ With `decisions: tasks`, a decision is a task in the goal's project:
 - An answer under `## Answer` while still `TODO` isn't an answer yet. Don't write to it: note in the round log that it reads as answered but isn't Done, and notify as the settings say.
 - To ask a follow-up question on an unclear answer, in one `update_task` write the question in the log and set it back to `TODO`. Leave their answer where it is: it is the record of what they said.
 - An answer the human gave in an interactive session goes under `## Answer` as `Answered by the human in this session (<date>): "<their words>"`, written in the same `update_task` that sets the decision to `DONE`. This is the one time the loop writes under `## Answer`, so the reader finds the answer there like any other.
+
+**Checking for answers.** The cadence check (`LOOP.md`, "Checking for answers") is the search reconcile uses ("Finding tasks by label"): `search_tasks` with the workspace's `workspaceSlug`, `query: "Decision:"` and the goal's `projectId`, keeping the tasks titled `Decision:` whose status is `DONE` or `CANCELLED` and that lack the `loop-read` label. Don't filter on `needs-human`: decision tasks are found by title, and one may have been raised before that label existed. An empty result means nothing to read. An answer written under `## Answer` while the task is still `TODO` doesn't show here, as above: it isn't an answer until the task is `DONE`.
 
 Assigning a decision task emails the decider the same way, where the server has emails set up, with the same exception for the local MCP server signed in as the decider. A status change sends nothing. Notify as the settings say, and at intake ask the human how they want to hear about decisions, as for decision records: the tracker-notification default doesn't hold in Orca.
 

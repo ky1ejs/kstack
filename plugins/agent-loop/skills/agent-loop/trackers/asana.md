@@ -31,7 +31,7 @@ Asana's MCP server is `https://mcp.asana.com/v2/mcp`. Its tools include `get_tas
 A **project** per goal, named for the goal:
 
 - Its description holds the goal statement and the **Done when** checks, and the human edits them there.
-- Its **status updates** are the round log: one per round, with the round comment as its text. The update's status is the run's status: on track while the run works, complete once done, and on hold or off track with the stop reason when it stops.
+- Its **status updates** are the round log: one per round, with the round comment as its text. The update's status is the run's status: on track while the run works, complete once done, and on hold or off track when it stops, with the stop comment (`LOOP.md`, "When to stop") as that update's text.
 - Its sections are the stages (below), plus one called Decisions.
 
 ## Task items
@@ -53,6 +53,14 @@ A decision is a task in the project's Decisions section:
 - **Description:** the Markdown from `DECISIONS.md` in the task's `notes` field, as written (see Text format).
 
 **Reading the answer.** Answered means complete. The answer is the newest comment that doesn't start with `[loop]` (or the human's words in an `[loop] Answered by the human in this session` comment, if that came later). Complete with no such comment is closed with no answer: mark it incomplete, as `DECISIONS.md` says.
+
+**Checking for answers.** The cadence check (`LOOP.md`, "Checking for answers") lists the Decisions section's tasks with their completion and tags:
+
+```
+GET /sections/<decisions-section-gid>/tasks?opt_fields=completed,tags.name&limit=100
+```
+
+A complete task without the `loop-read` tag has an answer to read, or was closed with none. An empty result, or only incomplete tasks and tasks tagged `loop-read`, means nothing to read. The MCP server's task list for the section works too, if it returns completion and tags.
 
 Asana assignment notifies the assignee in their inbox. These tools don't notify people of their own actions, so when the loop writes as the decider's own account (the usual case), the assignment goes out silently: notify as `GOAL.md` says, and at intake ask the human how they want to hear about decisions.
 

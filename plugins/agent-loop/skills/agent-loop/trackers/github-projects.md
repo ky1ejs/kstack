@@ -110,7 +110,7 @@ The Status field holds the stage, and nothing else does: an open task carries no
 
 - **Merged:** close the issue as completed, then set Done. The "Item closed" workflow sets it too.
 - **Cancelled:** close the issue as not planned, then set Cancelled. "Item closed" sets Done on any close, so it can overwrite Cancelled. The issue's close reason decides: a closed task whose `stateReason` is `NOT_PLANNED` is cancelled whatever its Status says. Set it back to Cancelled when you see Done on one.
-- **Decisions:** a decision still blocks until it carries `loop-read`, as `DECISIONS.md` says, whatever the board shows. Set Done when you add `loop-read`, and Needs human again if you reopen it.
+- **Decisions:** a decision still blocks until it carries `loop-read`, as `DECISIONS.md` says, whatever the board shows. Set Done when you add `loop-read`, and Needs human again if you reopen it. The check for answers (`LOOP.md`, "Checking for answers") stays the issue listing in `github-issues.md`: the board's Status isn't read for it.
 - **The goal issue:** In progress while the run works, Done once it is closed.
 
 ## Priority

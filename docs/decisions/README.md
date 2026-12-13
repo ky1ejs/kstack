@@ -6,3 +6,4 @@ One file per settled choice: the context, the choice, the reason, the date and w
 - [0002](0002-admins-bypass-only-through-pull-requests.md): on the default branch, admins bypass rules only through a pull request
 - [0003](0003-minor-dependency-updates-merge-on-their-own.md): Dependabot's minor and patch updates merge on their own once CI passes; majors and GitHub Actions updates wait for a person
 - [0004](0004-engineering-plugin-points-sessions-at-its-rules.md): the engineering plugin points every session at its rules with a short pointer, from a hook or a Cursor rule, and never loads the rules themselves
+- [0005](0005-agent-loop-checks-for-answers-on-its-own-cadence.md): the agent loop checks for answered decisions every few minutes on its own cadence, and keeps checking slowly for a while before it stops waiting
