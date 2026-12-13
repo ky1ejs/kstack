@@ -740,6 +740,8 @@ hook 0 "author issue comment with its numbers written out" "$(bash_in 'gh api re
 hook 0 "author reads an issue with a variable in its endpoint" "$(bash_in 'gh api repos/o/r/issues/$N --jq .id' "$REPO" author)"
 hook 0 "author labels an issue, then reads one with a variable in its endpoint" "$(bash_in 'gh api -X POST repos/o/r/issues/1/labels -f "labels[]=bug" && gh api repos/o/r/issues/$N --jq .id' "$REPO" author)"
 hook 0 "author reads an issue with a variable in its endpoint, then labels one" "$(bash_in 'gh api repos/o/r/issues/$N --jq .id; gh api -X POST repos/o/r/issues/1/labels -f "labels[]=bug"' "$REPO" author)"
+hook 0 "author closes an issue, then reads one of its comments with a variable" "$(bash_in 'gh api -X PATCH repos/o/r/issues/12 -f state=closed && gh api repos/o/r/issues/12/comments/$C --jq .body' "$REPO" author)"
+hook 2 "author writes with a second endpoint word beside a variable" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9 $X body.json' "$REPO" author)"
 hook 2 "author labels an issue beside a write to a substituted endpoint" "$(bash_in 'gh api -X POST repos/o/r/issues/1/labels -f "labels[]=bug" && gh api -X POST repos/o/r/pulls/1/comments/2/repl`echo i`es -f body=x' "$REPO" author)"
 hook 0 "author reply with a variable inside a -f value" "$(bash_in 'gh api '"$r57"' -f body="Fixed on $BRANCH in $(git rev-parse --short HEAD)."' "$REPO" author)"
 # A GraphQL query may take a variable from the shell as a written-out key and

@@ -1176,8 +1176,9 @@ no_file_from_expansions() {
 }
 
 # ep_cmds <endpoint>: the scan index of each gh api command whose first
-# endpoint word, read as segments() reads it (quotes and backslashes out, cut
-# at a backtick, ; & | or a bracket), starts with <endpoint>, the one
+# endpoint word, read as segments() and gh_api_parts read it (quotes and
+# backslashes out, cut at a backtick, ; & | ( ) < >, a space or a ?), is
+# <endpoint>, the one
 # check_gh_api is checking. So one call's checks look only at that call, not at
 # a read beside it (#101). An empty endpoint matches every command.
 # shellcheck disable=SC2016 # awk conditions, not shell
@@ -1187,8 +1188,8 @@ ep_cmds() {
       n = split(spans, p, /[ \n]+/)
       for (k = 1; k + 2 <= n; k += 3) {
         w = substr(s, p[k + 1], p[k + 2] - p[k + 1] + 1)
-        gsub(/["\047\\]/, "", w); sub(/^\//, "", w)
-        if (index(w, ep) == 1) print p[k]
+        gsub(/["\047\\]/, "", w); sub(/[`;&|()<> \t\n?].*/, "", w); sub(/^\//, "", w)
+        if (w == ep) print p[k]
       } }'
 }
 
