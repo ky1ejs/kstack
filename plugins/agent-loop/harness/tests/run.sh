@@ -722,6 +722,20 @@ hook_says "author re-label with a variable in its endpoint gets the re-label rea
 hook 0 "author issue comment with its numbers written out" "$(bash_in 'gh api repos/o/r/issues/12/comments -f body="Handed on."' "$REPO" author)"
 hook 0 "author reads an issue with a variable in its endpoint" "$(bash_in 'gh api repos/o/r/issues/$N --jq .id' "$REPO" author)"
 hook 0 "author reply with a variable inside a -f value" "$(bash_in 'gh api '"$r57"' -f body="Fixed on $BRANCH in $(git rev-parse --short HEAD)."' "$REPO" author)"
+# A GraphQL query may take a variable from the shell as a written-out key and
+# a double-quoted "$NAME", which can't make it a mutation or a flag. Other
+# shapes are refused with a reason about its variables, not a reply's body.
+r57_q='query($n: Int!) { repository(owner: "o", name: "r") { pullRequest(number: $n) { reviewThreads(first: 50) { nodes { id isResolved } } } } }'
+r57_gq="The hard stops can't read this GraphQL call's variables."
+hook 0 "author GraphQL query with a quoted shell variable" "$(bash_in "gh api graphql -f query='$r57_q' -F n=\"\$PR\"" "$REPO" author)"
+hook 0 "author GraphQL query with a quoted braced shell variable" "$(bash_in "gh api graphql -f query='$r57_q' -F n=\"\${PR}\" --jq .data" "$REPO" author)"
+hook 0 "author GraphQL query from a file with a quoted shell variable" "$(bash_in "gh api graphql -F query=@$WORK/gql-viewer.graphql -Fn=\"\$PR\"" "$REPO" author)"
+hook_says "author GraphQL query with an unquoted shell variable" "$r57_gq" "$(bash_in "gh api graphql -f query='$r57_q' -F n=\$PR" "$REPO" author)" "$r57_why"
+hook_says "author GraphQL query with a variable from a substitution" "$r57_gq" "$(bash_in "gh api graphql -f query='$r57_q' -F n=\"\$(echo 74)\"" "$REPO" author)" "$r57_why"
+hook 2 "author GraphQL query with a quoted variable and a hidden --input" "$(bash_in "gh api graphql -f query='$r57_q' -F n=\"\$PR\" \$'--inp\\x75t' $WORK/gql-relabel.json" "$REPO" author)"
+hook 2 "author GraphQL query with a quoted variable as its key after -t" "$(bash_in "gh api graphql -f query='$r57_q' -t -F \"\$X\"=1" "$REPO" author)"
+hook 2 "author GraphQL query with a quoted variable beside a piped command" "$(bash_in "echo \"\$X\" | gh api graphql -f query='$r57_q' -F n=\"\$PR\"" "$REPO" author)"
+hook_says "author GraphQL reply mutation with a quoted shell variable keeps the reply reason" "$r57_why" "$(bash_in "gh api graphql -f query='mutation(\$b: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: \"x\", body: \$b}) { comment { id } } }' -F b=\"\$B\"" "$REPO" author)" "$r57_gq"
 # Under a wrapper the body gh gets isn't the word the hook read, so it isn't cut.
 hook 2 "author re-labels through eval with the body re-quoted" "$(bash_in "eval gh api repos/o/r/pulls/3/comments/9/replies -f 'body=\"**now blocking** y\"'" "$REPO" author)"
 hook 2 "author re-labels through bash -c with the body re-quoted" "$(bash_in "bash -c 'gh api repos/o/r/pulls/3/comments/9/replies -f body=\"**now blocking** y\"'" "$REPO" author)"
