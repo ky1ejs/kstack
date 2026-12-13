@@ -962,6 +962,14 @@ case "$*" in
   *"/reviews"*) cat "$FAKE_GH/reviews.json" ;;
   *compare*behind_by*) cat "$FAKE_GH/behind" ;;
   *compare*) all="$*"; sha=${all##*...}; sha=${sha%% *}; cat "$FAKE_GH/changes-$sha" 2>/dev/null || echo "[\"$sha\"]" ;;
+  # The PR whose merge made main's latest commit: merged-pr says there is one,
+  # and pr-runs.json holds its check runs (head sha "prhead").
+  *"commits/prhead/check-runs"*)
+    expr=""; prev=""
+    for a in "$@"; do [ "$prev" != --jq ] || expr=$a; prev=$a; done
+    [ -f "$FAKE_GH/pr-runs.json" ] || exit 1
+    jq -rc "${expr:-.}" "$FAKE_GH/pr-runs.json" ;;
+  *"commits/prhead/status"*) : ;;
   *check-runs*|*actions/runs*)
     # Applies the caller's --jq to each page, as gh does.
     expr=""; prev=""
@@ -980,10 +988,16 @@ case "$*" in
     } | awk -F'\t' 'NF { print (NF > 1 ? $0 : $1 "\tfailure") }' ;;
   # main-rules.json and main-prot.json answer the rules and classic protection
   # reads; missing means the read fails, as a 404 or a refused token does.
-  *"/rules/branches/"*) [ -f "$FAKE_GH/main-rules.json" ] || { echo '{"message":"Not Found"}'; exit 1; }; cat "$FAKE_GH/main-rules.json" ;;
+  # main-rules-2.json is the second page.
+  *"/rules/branches/"*) [ -f "$FAKE_GH/main-rules.json" ] || { echo '{"message":"Not Found"}'; exit 1; }; cat "$FAKE_GH/main-rules.json"
+    case "$*" in *--paginate*) [ ! -f "$FAKE_GH/main-rules-2.json" ] || cat "$FAKE_GH/main-rules-2.json" ;; esac ;;
+  *"/commits/"*"/pulls"*) [ ! -f "$FAKE_GH/merged-pr" ] || echo prhead ;;
+  *"/commits/main "*) echo mainsha ;;
   *"/branches/"*"/protection"*) [ -f "$FAKE_GH/main-prot.json" ] || { echo '{"message":"Branch not protected"}'; exit 1; }; cat "$FAKE_GH/main-prot.json" ;;
   *graphql*) cat "$FAKE_GH/threads" ;;
   *"/files"*) cat "$FAKE_GH/files.json" ;;
+  # pr-list.json: the open PRs with their checks; missing means none.
+  *"pr list"*statusCheckRollup*) cat "$FAKE_GH/pr-list.json" 2>/dev/null || echo '[]' ;;
   *"pr list"*) : ;;
   *"repo view"*) echo main ;;
   *"/contents/"*) cat "$FAKE_GH/content" ;;
@@ -1010,7 +1024,7 @@ J
   : > "$FAKE/main-status"
   echo '{"workflow_runs":[]}' > "$FAKE/main-workflow-runs.json"
   rm -f "$FAKE/main-runs-2.json" "$FAKE/main-workflow-runs-2.json" "$FAKE/main-status-2"
-  rm -f "$FAKE/main-rules.json" "$FAKE/main-prot.json"
+  rm -f "$FAKE/main-rules.json" "$FAKE/main-rules-2.json" "$FAKE/main-prot.json" "$FAKE/merged-pr" "$FAKE/pr-runs.json" "$FAKE/pr-list.json"
   sed -i.bak '/gate-main-check/d' "$RUN/GOAL.md"
   echo 0 > "$FAKE/threads"
   printf '%s' '[{"filename":"src/a.ts","status":"modified","changes":2,"patch":"@@ -1 +1 @@\n-a\n+b"}]' > "$FAKE/files.json"
@@ -1164,6 +1178,35 @@ upload_red; rules "$REQ_TEST"
 mainruns "{\"check_runs\":[{\"name\":\"upload\",\"status\":\"in_progress\",\"conclusion\":null,\"check_suite\":{\"id\":2},$GA}]}"
 status_run 1 "a report-only check still running means main isn't done"
 good_state; rules "$REQ_TEST"; printf 'deploy/production\tpending\n' > "$FAKE/main-status"; status_run 1 "a pending report-only status means main isn't done"
+good_state
+# A check skipped on the PR didn't run there, so it doesn't gate.
+upload_red; rules "$REQ_TEST"
+jq '.statusCheckRollup += [{"__typename":"CheckRun","name":"upload","status":"COMPLETED","conclusion":"SKIPPED"}]' "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"
+gate 0 "a failed check on main that the PR skipped is report-only"
+# A check that ran on the PR whose merge made main's latest commit gates.
+upload_red; rules "$REQ_TEST"; touch "$FAKE/merged-pr"
+printf '%s' '{"check_runs":[{"name":"upload","conclusion":"success"}]}' > "$FAKE/pr-runs.json"
+gate 1 "a failed check on main that ran on the PR merged into it refuses"
+upload_red; rules "$REQ_TEST"; touch "$FAKE/merged-pr"
+printf '%s' '{"check_runs":[{"name":"upload","conclusion":"skipped"},{"name":"test-ios","conclusion":"success"}]}' > "$FAKE/pr-runs.json"
+gate 0 "a failed check on main that the merged PR skipped is report-only"
+# The rules are read across pages.
+upload_red; rules "$REQ_TEST"
+printf '%s' '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"upload"}]}}]' > "$FAKE/main-rules-2.json"
+gate 1 "a check required on the rules' second page refuses"
+# loop-status.sh sorts with the same PR checks as the gate: those of the PR
+# merged into main and those of open loop PRs.
+not_required_red() {
+  good_state; rules "$REQ_TEST"
+  mainruns "{\"check_runs\":[{\"name\":\"test\",\"status\":\"completed\",\"conclusion\":\"failure\",\"check_suite\":{\"id\":1},$GA}]}"
+  wfruns '{"workflow_runs":[{"check_suite_id":1,"event":"push"}]}'
+}
+not_required_red; touch "$FAKE/merged-pr"; printf '%s' '{"check_runs":[{"name":"test","conclusion":"success"}]}' > "$FAKE/pr-runs.json"; status_out
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'main is red: test'; then ok; else bad "loop-status: a failed check that ran on the PR merged into main makes main red (exit $code)" "$out"; fi
+not_required_red; printf '%s' '[{"headRefName":"loop/t-1","statusCheckRollup":[{"__typename":"CheckRun","name":"test","conclusion":"SUCCESS"}]}]' > "$FAKE/pr-list.json"; status_out
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'main is red: test'; then ok; else bad "loop-status: a failed check that runs on an open loop PR makes main red (exit $code)" "$out"; fi
+not_required_red; printf '%s' '[{"headRefName":"loop/t-1","statusCheckRollup":[{"__typename":"CheckRun","name":"test","conclusion":"SKIPPED"}]},{"headRefName":"other/x","statusCheckRollup":[{"__typename":"CheckRun","name":"test","conclusion":"SUCCESS"}]}]' > "$FAKE/pr-list.json"; status_out
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q 'report-only, failing.*: test'; then ok; else bad "loop-status: a check skipped on loop PRs, or run only on another branch's PR, stays report-only (exit $code)" "$out"; fi
 good_state
 
 # CI files in the PR: the second look after the hook.

@@ -74,14 +74,22 @@ else
   echo "  error: couldn't read $main's commit statuses"
   exit 2
 fi
-# The merge gate's split, with no PR: a failed check main's rules require on
-# pull requests, or one a "- gate-main-check:" line names, makes main red. Any
-# other is report-only: printed apart, raised as a decision by the loop, and
-# not a red main (LOOP.md: Watching main).
+# The merge gate's split: a failed check main's rules require on pull
+# requests, one that ran on the PR whose merge made main's latest commit or on
+# an open PR on a loop branch, or one a "- gate-main-check:" line names, makes
+# main red. Any other is report-only: printed apart, raised as a decision by
+# the loop, and not a red main (LOOP.md: Watching main).
 if [ -n "$failed" ]; then
   rules_read=yes
   al_main_required "" "{owner}/{repo}" "$main" || rules_read=no
-  al_main_split "$failed"
+  on_prs=""
+  ! al_main_merged_checks "" "{owner}/{repo}" "$main" || on_prs=$AL_MAIN_MERGED_CHECKS
+  # A check skipped on a PR didn't run there.
+  open_checks=$(gh pr list --state open --limit 100 --json headRefName,statusCheckRollup 2>/dev/null \
+    | jq -r --arg p "$prefix" '.[] | select(.headRefName | startswith($p)) | (.statusCheckRollup // [])[]
+        | if .__typename == "StatusContext" then .context
+          elif .conclusion == "SKIPPED" then empty else .name end' 2>/dev/null)
+  al_main_split "$failed" "$(printf '%s\n%s\n' "$on_prs" "$open_checks")"
   join_lines() { awk 'NF { printf "%s%s", (n++ ? ", " : ""), $0 } END { if (n) print "" }'; }
   if [ -n "$AL_MAIN_GATING" ]; then
     echo "  $main is red: $(printf '%s\n' "$AL_MAIN_GATING" | join_lines)"

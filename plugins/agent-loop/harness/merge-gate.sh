@@ -199,8 +199,9 @@ else
 fi
 join_lines() { awk 'NF { printf "%s%s", (n++ ? ", " : ""), $0 }'; }
 # Only a check a pull request could have caught holds merges (issue 95): one
-# main's rules require on pull requests, one that also shows on this PR, or one
-# a "- gate-main-check:" line names. Any other failed check on main, such as a
+# main's rules require on pull requests, one that also ran on this PR or on
+# the PR whose merge made main's latest commit, or one a "- gate-main-check:"
+# line names. A check skipped on a PR didn't run there, so it doesn't count. Any other failed check on main, such as a
 # release, deploy or upload job that runs only after a merge, is reported and
 # doesn't hold merges; LOOP.md ("Watching main") raises a decision for it.
 # Where the required checks can't be read, every failed check holds merges,
@@ -208,7 +209,9 @@ join_lines() { awk 'NF { printf "%s%s", (n++ ? ", " : ""), $0 }'; }
 rules_note=""
 report_only=""
 if [ -n "$main_bad" ]; then
-  on_pr=$(printf '%s' "$checks" | awk -F'\t' 'NF { print $1 }')
+  on_pr=$(printf '%s' "$checks" | awk -F'\t' 'NF && $2 != "SKIPPED" { print $1 }')
+  ! al_main_merged_checks "$host" "$repo" "$base" \
+    || on_pr=$(printf '%s\n%s\n' "$on_pr" "$AL_MAIN_MERGED_CHECKS")
   al_main_required "$host" "$repo" "$base" \
     || rules_note=" Couldn't read the checks $base's rules require on pull requests, or they require none, so every failed check on $base holds merges."
   al_main_split "$main_bad" "$on_pr"
