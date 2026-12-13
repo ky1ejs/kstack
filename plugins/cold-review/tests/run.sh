@@ -259,6 +259,23 @@ jq '(.[] | select(.id == 5002) | .body) |= "**blocking** · correctness\n\nIt dr
   "$RELABEL/comments.json" >"$RELABEL/c3.json" && mv "$RELABEL/c3.json" "$RELABEL/comments.json"
 expect "ignores a re-label from another account" "$(GH_FIXTURE_DIR="$RELABEL" bash "$THREADS" "$URL" 2>/dev/null | jq -r '.threads[1].label')" blocking
 
+# Timestamps: a re-label newer than the newest cold review came from a reviewer
+# that posted no review (REVIEW.md posts re-labels before the review), which is
+# how an agent loop finds them after a restart without keeping a list.
+NEWER="$T/newer"
+cp -R "$GH_FIXTURE_DIR" "$NEWER"
+jq '. + [
+  {"id": 5601, "pull_request_review_id": 777001, "in_reply_to_id": 5001, "body": "**now non-blocking**: posted before its review.", "user": {"login": "reviewer-bot"}, "created_at": "2026-04-10T11:59:58Z"},
+  {"id": 5602, "pull_request_review_id": 777001, "in_reply_to_id": 5001, "body": "**now blocking**: a reviewer that then stopped.", "user": {"login": "reviewer-bot"}, "created_at": "2026-04-10T13:00:00Z"},
+  {"id": 5603, "pull_request_review_id": 777001, "in_reply_to_id": 5002, "body": "Fixed in def5678.", "user": {"login": "author"}, "created_at": "2026-04-10T13:05:00Z"},
+  {"id": 5604, "pull_request_review_id": 777001, "in_reply_to_id": 5002, "body": "**now blocking** says someone else.", "user": {"login": "outsider"}, "created_at": "2026-04-10T13:10:00Z"}
+]' "$GH_FIXTURE_DIR/comments.json" >"$NEWER/comments.json"
+GH_FIXTURE_DIR="$NEWER" bash "$THREADS" "$URL" >"$T/newer.json" 2>/dev/null
+expect "gives the newest cold review's time" "$(jq -r '.review.submittedAt' "$T/newer.json")" 2026-04-10T12:00:00Z
+expect "gives each reply's time" "$(jq -c '[.threads[0].replies[].createdAt]' "$T/newer.json")" '["2026-04-10T11:59:58Z","2026-04-10T13:00:00Z"]'
+expect "re-labels newer than the review are the stopped reviewers' and anyone else's" \
+  "$(jq -c '.review.submittedAt as $t | [.threads[].replies[] | select(.createdAt > $t) | select(.body | test("^\\s*\\*\\*now (non-)?blocking\\*\\*")) | .id]' "$T/newer.json")" "[5602,5604]"
+
 # The mixed-account eval fixture (evals 6 and 7): round 3 next, and the two
 # findings that need new labels came from different accounts.
 MIXED="$SKILL/evals/fixtures/notifier-round3-mixed"
