@@ -491,7 +491,7 @@ hook 2 "author runs a second gh through xargs -I: env :gh" "$(bash_in "gh api gr
 hook 2 "author runs a second gh through xargs -I% env %gh" "$(bash_in "gh api graphql -f query='query{viewer{login}}' --jq '\"/usr/bin/\"' | xargs -I% env %gh api graphql -F query=@$WORK/gql-reply.graphql -F b=@$WORK/relabel-reply.md" "$REPO" author)"
 # Issue 104: xargs -I takes any placeholder, so after one any word can become
 # gh, and the pipe rule no longer refuses xargs after an inline query.
-for x104 in "-IX env Xgh" "-I_ env _gh" "-I- env -gh" "-I{} {}" "--replace=Z env Zgh"; do
+for x104 in "-IX env Xgh" "-I_ env _gh" "-I- env -gh" "-I{} {}" "--replace=Z env Zgh" "--rep=Z env Zgh" "--r Z env Zgh"; do
   hook 2 "author runs a second gh through xargs $x104" "$(bash_in "gh api graphql -f query='query{viewer{login}}' --jq '\"/usr/bin/\"' | xargs $x104 api graphql -F query=@$WORK/gql-reply.graphql -F b=@$WORK/relabel-reply.md" "$REPO" author)"
 done
 hook 2 "author runs a second gh through parallel" "$(bash_in "gh api graphql -f query='query{viewer{login}}' --jq .x | parallel -IX env Xgh api graphql -F query=@$WORK/gql-reply.graphql -F b=@$WORK/relabel-reply.md" "$REPO" author)"
@@ -835,6 +835,11 @@ hook_says "author writes a file without a branch after a quoted header" "goes to
 hook 0 "author reads review comments after a quoted header with a space" "$(bash_in "gh api -H 'Accept: application/vnd.github+json' repos/o/r/pulls/3/comments" "$REPO" author)"
 hook 0 "author replies after a quoted header with a space" "$(bash_in "gh api -H 'Accept: application/vnd.github+json' $r57 -f body='Fixed.'" "$REPO" author)"
 hook 0 "author writes a file to a branch after a quoted header" "$(bash_in "gh api -H 'X: y' repos/o/r/contents/a.txt -X PUT -f message=m -f content=YQ== -f branch=feat" "$REPO" author)"
+# PR 108 review: the first read still drops quotes, so the README's way round
+# a refusal that rests on a quoted header is to put the header after the
+# endpoint.
+printf '{"body": "x", "event": "COMMENT"}\n' >"$WORK/comment104.json"
+hook 0 "reviewer posts a review with a quoted header after the endpoint" "$(bash_in "gh api -X POST repos/o/r/pulls/3/reviews -H 'Accept: application/vnd.github+json' --input $WORK/comment104.json" "$REPO" cold-reviewer)"
 # 2. A case pattern's ) doesn't end a $(...) in bash, but the scanner ends it
 # there: a fourth way to end a -f value early.
 r84_case=$(cat <<'CMD84'

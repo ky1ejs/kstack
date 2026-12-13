@@ -1559,13 +1559,13 @@ SRC_EOF
 # /usr/bin/'g'h, :gh and a gh after env, xargs or time count, and a path
 # through a gh folder or a --jq .data.gh doesn't. A placeholder can be any
 # text (xargs -IX env Xgh, -I{} {}), so after xargs a flag that sets one
-# (-I, -i, -J, --replace), or any parallel, counts as two: any word may
-# become gh (issue 104).
+# (-I, -i, -J, --replace or a shortened --rep), or any parallel, counts as
+# two: any word may become gh (issue 104).
 gh_runs() {
   printf '%s\n' "$CMD" | tr -d "'\"\\\\" | tr -c 'A-Za-z0-9_./:@%+^-' '\n' |
     LC_ALL=C awk -v cd="$CD_DIR" '
       cd != "" && $0 == cd && !skip { skip = 1; next }
-      xa && ($0 ~ /^-[A-Za-z0-9]*[IiJ]/ || $0 == "--replace") { c += 2 }
+      xa && ($0 ~ /^-[A-Za-z0-9]*[IiJ]/ || ($0 ~ /^--r/ && index("--replace", $0) == 1)) { c += 2 }
       {
         m = split($0, q, /[:@%+^]/)
         for (j = 1; j <= m; j++) {
