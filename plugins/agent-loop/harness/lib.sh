@@ -38,18 +38,29 @@ al_json() {
   printf '%s' "$AL_INPUT" | jq -r "($1) // empty" 2>/dev/null
 }
 
+# al_cwd: the folder the agent works in. The hook's own cwd comes first. Cursor
+# can send an empty cwd and name the folder only in workspace_roots, and
+# cursor-agent does the same for Claude Code hooks it imports, so the first
+# workspace root comes next, then the project folder that Cursor or Claude
+# Code puts in the environment. The hook's own working folder is the last
+# resort: a hook started outside the repository finds no loop there.
 al_cwd() {
-  local cwd=""
+  local cwd="" root=""
   if al_has_jq; then
     cwd=$(al_json '.cwd')
+    root=$(al_json '.workspace_roots[0]')
   else
     # Rough read so that a missing jq still finds the run and fails closed.
     cwd=$(printf '%s' "$AL_INPUT" | sed -nE 's/.*"cwd"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p' | head -n 1)
+    root=$(printf '%s' "$AL_INPUT" | sed -nE 's/.*"workspace_roots"[[:space:]]*:[[:space:]]*\[[[:space:]]*"([^"]*)".*/\1/p' | head -n 1)
   fi
-  if [ -z "$cwd" ] || [ ! -d "$cwd" ]; then
-    cwd=$PWD
-  fi
-  printf '%s' "$cwd"
+  for cwd in "$cwd" "$root" "${CURSOR_PROJECT_DIR:-}" "${CLAUDE_PROJECT_DIR:-}"; do
+    if [ -n "$cwd" ] && [ -d "$cwd" ]; then
+      printf '%s' "$cwd"
+      return 0
+    fi
+  done
+  printf '%s' "$PWD"
 }
 
 al_common_dir() {

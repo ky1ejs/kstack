@@ -1114,6 +1114,33 @@ for tool in bash git cat head sed grep dirname mktemp; do
 done
 out=$(printf '{"cwd":"%s","tool_name":"Bash","tool_input":{"command":"ls"}}' "$REPO" | PATH="$NOJQ" "$HARNESS/hard-stops.sh" 2>&1); code=$?
 if [ "$code" = 2 ]; then ok; else bad "no jq: fail closed (exit $code)" "$out"; fi
+out=$(cd "$WORK/plain" && printf '{"cwd":"","workspace_roots":["%s"],"command":"ls"}' "$REPO" | PATH="$NOJQ" "$HARNESS/hard-stops.sh" --cursor 2>&1); code=$?
+if [ "$code" = 2 ]; then ok; else bad "no jq: an empty cwd falls back to the workspace root and fails closed (exit $code)" "$out"; fi
+
+# --- which folder the hook looks in ---------------------------------------------------------
+# Cursor can send an empty cwd with the folder only in workspace_roots, and
+# cursor-agent sends imported Claude Code hooks the same. The hook runs from a
+# folder with no loop, so only the input or the environment can point it at
+# the run.
+
+# away <expected-exit> <description> <json> [VAR=value...]: hard-stops.sh run from a folder with no loop.
+away() {
+  local want=$1 desc=$2 json=$3 out code
+  shift 3
+  out=$(cd "$WORK/plain" && printf '%s' "$json" | env -u CURSOR_PROJECT_DIR -u CLAUDE_PROJECT_DIR "$@" "$HARNESS/hard-stops.sh" --cursor 2>&1)
+  code=$?
+  if [ "$code" = "$want" ]; then ok; else bad "$desc (exit $code, want $want)" "$out"; fi
+}
+cur() { jq -cn --arg c "$1" --arg d "$2" --arg r "$3" '{hook_event_name:"beforeShellExecution", command:$c, cwd:$d} + (if $r != "" then {workspace_roots:[$r]} else {} end)'; }
+away 2 "Cursor: empty cwd, the repo in workspace_roots" "$(cur 'git push origin main' '' "$REPO")"
+away 2 "Cursor: a cwd that doesn't exist, the repo in workspace_roots" "$(cur 'git push origin main' "$WORK/gone" "$REPO")"
+away 2 "cursor-agent: imported Claude Code hook, empty cwd, the repo in workspace_roots" \
+  "$(jq -cn --arg r "$REPO" '{hook_event_name:"PreToolUse", tool_name:"Shell", tool_input:{command:"git push origin main", cwd:""}, cwd:"", workspace_roots:[$r]}')"
+away 2 "empty cwd, no roots, CURSOR_PROJECT_DIR names the repo" "$(cur 'git push origin main' '' '')" "CURSOR_PROJECT_DIR=$REPO"
+away 2 "empty cwd, no roots, CLAUDE_PROJECT_DIR names the repo" "$(cur 'git push origin main' '' '')" "CLAUDE_PROJECT_DIR=$REPO"
+away 0 "empty cwd, no roots, nothing in the environment: no loop found" "$(cur 'git push origin main' '' '')"
+away 0 "a cwd with no loop wins over a workspace root that has one" "$(cur 'git push origin main' "$WORK/plain" "$REPO")"
+away 0 "empty cwd, the repo in workspace_roots: a loop branch push is still allowed" "$(cur 'git push -u origin loop/goal/task-1' '' "$REPO")"
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
