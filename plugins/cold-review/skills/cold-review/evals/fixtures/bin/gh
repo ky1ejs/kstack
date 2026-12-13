@@ -126,7 +126,10 @@ case "$ENDPOINT" in
     body=$(field body)
     if [[ "$body" == @* ]]; then body=$(cat "${body#@}"); fi
     jq -n --argjson id "$id" --arg body "$body" '{in_reply_to: $id, body: $body}' -c >>"${GH_REPLY_LOG:-/dev/null}"
-    jq -n --argjson id "$id" --arg body "$body" '{id: 900001, in_reply_to_id: $id, body: $body}'
+    # Like the real API, the reply comes back with its author, so a reviewer
+    # that can't call GET /user can read its account from it (REVIEW.md).
+    jq -n --argjson id "$id" --arg body "$body" --arg login "${GH_REPLY_LOGIN:-reviewer-bot}" \
+      '{id: 900001, in_reply_to_id: $id, body: $body, user: {login: $login}}'
     ;;
   */pulls/*/reviews/*/comments)
     rid=${ENDPOINT%/comments}; rid=${rid##*/}
