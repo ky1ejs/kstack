@@ -305,6 +305,8 @@ expect "behind main, mergeability unknown" "$(says "$(verdict)" "hasn't said yet
 # it too and names the rule.
 behind_case MERGEABLE; edit pr-view.json '.mergeStateStatus = "BEHIND"'
 expect "behind main, main's rules require an up-to-date branch" "$(says "$(verdict)" "rules still require an up-to-date branch")" "refused: rules still require an up-to-date branch"
+behind_case MERGEABLE; edit pr-view.json '.mergeStateStatus = "UNKNOWN"'
+expect "behind main, merge state not worked out yet" "$(says "$(verdict)" "hasn't said yet whether main's rules let it merge")" "refused: hasn't said yet whether main's rules let it merge"
 behind_case MERGEABLE; add_pr_check COMPLETED FAILURE
 expect "behind main, clean, a failed check" "$(says "$(verdict)" "is FAILURE on the PR")" "refused: is FAILURE on the PR"
 

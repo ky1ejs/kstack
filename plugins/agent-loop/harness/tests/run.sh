@@ -1053,7 +1053,7 @@ if [ "$(printf '%s' "$out" | jq -r '.review_id' 2>/dev/null)" = 102 ]; then ok; 
 # says it merges without conflicts; "- require-up-to-date: yes" turns the
 # rebase rule back on. CI and the review still have to pass.
 pr_set() { jq "$@" "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"; }
-behind_ok() { good_state; echo 3 > "$FAKE/behind"; pr_set --arg m "$1" '. + {mergeable: $m}'; }
+behind_ok() { good_state; echo 3 > "$FAKE/behind"; pr_set --arg m "$1" '. + {mergeable: $m, mergeStateStatus: "CLEAN"}'; }
 up_to_date() { printf -- '- require-up-to-date: %s\n' "$1" >> "$RUN/GOAL.md"; }
 behind_ok MERGEABLE; gate 0 "behind main, clean, setting unset"
 behind_ok MERGEABLE; up_to_date "no [default]"; gate 0 "behind main, clean, require-up-to-date: no"
@@ -1083,6 +1083,13 @@ behind_state UNSTABLE; gate 0 "behind main, merge state unstable"
 behind_state BLOCKED; gate 0 "behind main, merge state blocked (the host's other rules aren't the gate's)"
 behind_ok UNKNOWN; echo "MERGEABLE BEHIND" > "$FAKE/mergeable-again"; gate 1 "behind main, re-read says the rules require up to date"
 behind_ok UNKNOWN; echo "MERGEABLE CLEAN" > "$FAKE/mergeable-again"; gate 0 "behind main, re-read says clean"
+# The merge state can lag the mergeable answer: read it again, and refuse
+# while it stays unknown rather than pass a PR the host may refuse.
+behind_state UNKNOWN
+out=$(PATH="$FAKE/bin:$PATH" "$HARNESS/merge-gate.sh" 7 "$REPO" 2>&1); code=$?
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q "hasn't said yet whether main's rules let it merge"; then ok; else bad "merge gate: behind main, mergeable, merge state unknown (exit $code)" "$out"; fi
+behind_state UNKNOWN; echo "MERGEABLE BEHIND" > "$FAKE/mergeable-again"; gate 1 "behind main, merge state unknown, re-read says behind"
+behind_state UNKNOWN; echo "MERGEABLE CLEAN" > "$FAKE/mergeable-again"; gate 0 "behind main, merge state unknown, re-read says clean"
 good_state; echo 3 > "$FAKE/behind"; gate 1 "behind main, no mergeable field"
 behind_ok MERGEABLE; pr_set '.statusCheckRollup[0].conclusion="FAILURE"'; gate 1 "behind main, clean, failed check"
 behind_ok MERGEABLE; pr_set '.statusCheckRollup[0].status="IN_PROGRESS"'; gate 1 "behind main, clean, running check"

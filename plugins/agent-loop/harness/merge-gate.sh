@@ -96,11 +96,12 @@ require_up_to_date=$(al_setting require-up-to-date no | tr '[:upper:]' '[:lower:
 # until it has, often on the first read after main moves. Read it again a
 # couple of times before giving up. Prints the mergeable answer, a space and
 # the merge state status (BEHIND when main's rules require an up-to-date
-# branch and this one isn't).
+# branch and this one isn't). The merge state can lag the mergeable answer,
+# so a MERGEABLE with an UNKNOWN state is read again too.
 mergeable_now() {
   local m tries=0
   m=$(printf '%s' "$info" | jq -r '"\(.mergeable // "UNKNOWN") \(.mergeStateStatus // "UNKNOWN")"')
-  while [ "${m%% *}" = UNKNOWN ] && [ "$tries" -lt 2 ]; do
+  while case "$m" in "UNKNOWN "*|"MERGEABLE UNKNOWN") true ;; *) false ;; esac && [ "$tries" -lt 2 ]; do
     sleep "${AGENT_LOOP_MERGEABLE_WAIT:-3}"
     tries=$((tries + 1))
     m=$(gh pr view "$number" --repo "$host/$repo" --json mergeable,mergeStateStatus 2>/dev/null \
@@ -118,6 +119,7 @@ if behind=$(api "repos/$repo/compare/$base...$head" --jq '.behind_by' 2>/dev/nul
   else
     case "$(mergeable_now)" in
       "MERGEABLE BEHIND") fail "The branch is $behind commits behind $base, and $base's rules still require an up-to-date branch, so the repo host won't merge it. Rebase it and let CI run again. GOAL.md doesn't ask for this rule (require-up-to-date: yes), so raise it with the human: turn the rule off, or set require-up-to-date: yes (LOOP.md step 9)." ;;
+      "MERGEABLE UNKNOWN") fail "The branch is $behind commits behind $base, and the repo host hasn't said yet whether $base's rules let it merge. Run the gate again in a minute." ;;
       "MERGEABLE "*) ;;
       "CONFLICTING "*) fail "The branch is $behind commits behind $base and conflicts with it. Rebase it and let CI run again." ;;
       *) fail "The branch is $behind commits behind $base, and the repo host hasn't said yet whether it merges without conflicts. Run the gate again in a minute." ;;
