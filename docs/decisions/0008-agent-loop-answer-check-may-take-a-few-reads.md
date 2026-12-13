@@ -4,7 +4,7 @@ Date: 2026-12-13
 
 Supersedes the part of [0005](0005-agent-loop-checks-for-answers-on-its-own-cadence.md) that makes the check one list call, and its turn count. The rest of 0005 stands, as 0006 left it.
 
-Its turn count for an hour with a decision open while subagents work (about 12) assumes the 10-minute cadence. [0011](0011-agent-loop-checks-for-answers-every-5-minutes.md) halves the cadence, so that figure is now about 24.
+Its turn count for an hour with a decision open while subagents work (about 12) assumes the 10-minute cadence. [0011](0011-agent-loop-checks-for-answers-every-5-minutes.md) halves the cadence, so that figure is now about 24. Its 8-hour wait (about 72 turns) assumes the 20-minute waiting check; [0012](0012-agent-loop-waits-for-answers-checking-every-10-minutes.md) halves it, so that figure is now about 96.
 
 ## Context
 

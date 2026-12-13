@@ -162,6 +162,10 @@ if [ -f "$loop_skill/GOAL.template.md" ]; then
     # hour with a decision open is two turns (the wait and the reads) per check.
     expect_text plugins/agent-loop/README.md "such as \`sleep $((decision_every * 60))\`"
     expect_text plugins/agent-loop/README.md "with a decision open while subagents work takes about $((120 / decision_every)) more"
+    # The wait's turn cost: each check is its sleeps (at most 10 minutes each)
+    # plus one turn for the reads.
+    wait_sleeps=$(( (wait_every + 9) / 10 ))
+    expect_text plugins/agent-loop/README.md "an $wait_hours-hour wait takes about $(( wait_hours * 60 * (wait_sleeps + 1) / wait_every )) turns"
   fi
 fi
 
