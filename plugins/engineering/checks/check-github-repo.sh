@@ -418,11 +418,61 @@ file_text() { # file_text <path>: the file's text on the default branch
   json=$(get "repos/$REPO/contents/$1?ref=$BRANCH") || return 1
   printf '%s' "$json" | jq -er '.content | gsub("\\s"; "") | @base64d'
 }
+# Prints the entries of a dependabot.yml that propose a release before it has
+# been out seven days, as "<ecosystem> (<why>); ...", or nothing. An entry needs
+# cooldown.default-days of 7 or more (unset, Dependabot waits three days), no
+# semver-*-days below 7, and no include or exclude list under cooldown: include
+# limits the wait to the dependencies it lists, exclude lets those skip it.
+# Reads block and flow style; YAML anchors and aliases aren't followed.
+COOLDOWN_AWK=$(cat <<'AWK'
+function indent(s) { match(s, /^[ \t]*/); return RLENGTH }
+function value(s,  t) { t = s; sub(/^[^:]*:[ \t]*["']?/, "", t); sub(/[^0-9].*$/, "", t); return t }
+function add(list, item) { return list (list == "" ? "" : ", ") item }
+function flush(  why) {
+  if (eco == "") return
+  why = ""
+  if (dd == "") why = "no cooldown.default-days"
+  else if (dd + 0 < 7) why = "default-days " dd
+  if (low != "") why = add(why, low)
+  if (lists != "") why = add(why, lists)
+  if (why != "") out = out (out == "" ? "" : "; ") eco " (" why ")"
+}
+{ line = $0; sub(/(^|[ \t])#.*$/, "", line) }
+line ~ /^[ \t]*$/ { next }
+line ~ /^[ \t]*-?[ \t]*package-ecosystem:/ {
+  flush()
+  eco = line; sub(/^[^:]*:[ \t]*/, "", eco); gsub(/["' \t]/, "", eco)
+  dd = ""; low = ""; lists = ""; incool = 0
+}
+incool && indent(line) <= cind { incool = 0 }
+line ~ /(^|[ \t{,-])cooldown:/ { incool = 1; cind = indent(line) }
+incool {
+  n = split(line, parts, /[{},]/)
+  for (i = 1; i <= n; i++) {
+    p = parts[i]
+    if (p ~ /(^|[ \t-])default-days:/) { sub(/^.*default-days/, "default-days", p); dd = value(p) }
+    else if (p ~ /semver-(major|minor|patch)-days:/) {
+      sub(/^.*semver-/, "semver-", p); v = value(p); k = p; sub(/:.*$/, "", k)
+      if (v == "" || v + 0 < 7) low = add(low, k " " v)
+    }
+    else if (p ~ /(^|[ \t-])include:/) lists = add(lists, "an include list")
+    else if (p ~ /(^|[ \t-])exclude:/) lists = add(lists, "an exclude list")
+  }
+}
+END { flush(); print out }
+AWK
+)
 if DEP=$(file_text .github/dependabot.yml) || DEP=$(file_text .github/dependabot.yaml); then
   if printf '%s\n' "$DEP" | grep -Eq '^[[:space:]]*-?[[:space:]]*package-ecosystem:[[:space:]]*["'\'']?github-actions'; then
     ok "Dependabot updates GitHub Actions"
   else
     missing "Dependabot updates GitHub Actions" "# Add the github-actions entry from templates/github/dependabot.yml to .github/dependabot.yml."
+  fi
+  short=$(printf '%s\n' "$DEP" | tr -d '\r' | awk "$COOLDOWN_AWK")
+  if [ -z "$short" ]; then
+    ok "every Dependabot entry waits seven days before proposing a release"
+  else
+    missing "every Dependabot entry waits seven days before proposing a release (not: $short)" "# Give every entry in .github/dependabot.yml 'cooldown: default-days: 7', as templates/github/dependabot.yml does, with no semver-*-days below 7 and no include or exclude list under cooldown."
   fi
 elif not_found; then
   missing "Dependabot updates GitHub Actions" "# Copy templates/github/dependabot.yml to .github/dependabot.yml and add the repo's package managers."

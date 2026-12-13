@@ -290,7 +290,7 @@ good_repo() { # every setting as github.md wants it
   fix 'repos/o/r/environments?&per_page=100&page=1' '{"environments": [{"name": "release", "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}]}'
   fix 'repos/o/r/environments/release/deployment-branch-policies?&per_page=100&page=1' '{"branch_policies": [{"name": "main", "type": "branch"}]}'
   fix 'repos/o/r/environments/release/secrets?per_page=1' '{"total_count": 1, "secrets": [{"name": "KEY"}]}'
-  fix_file .github/dependabot.yml 'version: 2\nupdates:\n  - package-ecosystem: "github-actions"\n    directory: /\n'
+  fix_file .github/dependabot.yml 'version: 2\nupdates:\n  - package-ecosystem: "github-actions"\n    directory: /\n    cooldown:\n      default-days: 7\n'
   fix 'repos/o/r/contents/.github/workflows?ref=main' '[{"type": "file", "name": "ci.yml", "path": ".github/workflows/ci.yml"}]'
   fix_file .github/workflows/ci.yml 'on: pull_request\npermissions:\n  contents: read\njobs: {}\n'
 }
@@ -338,6 +338,13 @@ expect_out "permissions named" "missing: .github/workflows/ci.yml sets top-level
 good_repo
 fix_file .github/dependabot.yml 'version: 2\nupdates:\n  - package-ecosystem: npm\n'
 expect "Dependabot leaves actions alone" 1 "$G" --repo o/r
+good_repo
+fix_file .github/dependabot.yml 'version: 2\nupdates:\n  - package-ecosystem: github-actions\n    cooldown: {default-days: 7} # flow style\n  - package-ecosystem: npm\n    cooldown:\n      default-days: "10"\n      semver-major-days: 14\n    commit-message:\n      include: scope\n'
+expect "every entry waits seven days or more" 0 "$G" --repo o/r
+expect_out "cooldown ok" "ok: every Dependabot entry waits seven days before proposing a release"
+fix_file .github/dependabot.yml 'version: 2\nupdates:\n  - package-ecosystem: github-actions\n    directory: /\n  - package-ecosystem: npm\n    cooldown:\n      default-days: 3\n      semver-patch-days: 1\n  - package-ecosystem: docker\n    cooldown: {default-days: 7, exclude: [foo]}\n  - package-ecosystem: pip\n    cooldown:\n      default-days: 7\n      include:\n        - a\n'
+expect "entries that wait less than seven days" 1 "$G" --repo o/r
+expect_out "each short entry named" "missing: every Dependabot entry waits seven days before proposing a release (not: github-actions (no cooldown.default-days); npm (default-days 3, semver-patch-days 1); docker (an exclude list); pip (an include list))"
 rm "$FIX/repos_o_r_contents_.github_dependabot.yml_ref_main"
 expect "no Dependabot config" 1 "$G" --repo o/r
 expect_out "Dependabot named" "missing: Dependabot updates GitHub Actions"

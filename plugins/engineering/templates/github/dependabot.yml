@@ -15,9 +15,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
-    # Wait before proposing a new release, so a release that is pulled or
-    # found to be compromised in its first days never reaches a PR. Security
-    # updates ignore this and arrive at once.
+    # Wait seven days before proposing a new release, so a release that is
+    # pulled or found to be compromised in its first days never reaches a PR.
+    # Unset, Dependabot waits only three days, so keep this on every entry.
+    # Security updates ignore it and arrive at once.
     cooldown:
       default-days: 7
     groups:

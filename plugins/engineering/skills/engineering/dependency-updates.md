@@ -25,6 +25,8 @@ Check the peer dependencies and the compatibility notes, not only the names: two
 
 When a group needs more than the version bumps, or spans several of the bot's pull requests, make one branch of your own from the default branch and do the work there. Don't push to the bot's branches: the bot stops updating a branch someone else has pushed to. Comment on each of the bot's pull requests with a link to yours and leave them open. Once yours merges, the bot sees each dependency is current and closes its own. Closing them first would tell the bot to skip that version, which loses the bump if yours stalls.
 
+On your own branch you pick the versions, so the bot's wait no longer covers them. Take only releases that have been out seven days (`any-tech.md`, Dependencies). A newer release of a package in the group may have come out since the bot's run; if it is younger than seven days, take the newest one that isn't, and let the bot propose the rest later. Never turn off or shorten the package manager's own wait to get a newer version, except for a security fix as `any-tech.md` says.
+
 Then add the group to the bot's config, so the family's next major arrives as one pull request (`templates/github/dependabot.yml` has an example). A major with nothing to group and nothing to change can be reviewed on the bot's own pull request.
 
 ## 3. Read what changed
