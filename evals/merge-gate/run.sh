@@ -66,7 +66,7 @@ setting() { printf -- '- %s: %s\n' "$1" "$2" >> "$T/case/run/GOAL.md"; }
 route() { printf 'github.com %s\t%s\n' "$1" "$2" >> "$T/case/api/INDEX"; }
 # gate: runs the merge gate on the case; prints its exit code, keeps stderr.
 gate() {
-  GH_REPLAY_DIR="$T/case" AGENT_LOOP_RUN_DIR="$T/case/run" \
+  GH_REPLAY_DIR="$T/case" AGENT_LOOP_RUN_DIR="$T/case/run" AGENT_LOOP_MERGEABLE_WAIT=0 \
     "$HARNESS/merge-gate.sh" "$PR" "$T/case" >"$T/out" 2>"$T/err"
   echo $?
 }
@@ -289,6 +289,23 @@ expect "PR: unless GOAL.md says require-ci: no" "$(verdict)" merge
 fresh
 edit "compare~main...$HEAD_SHA.json" '.behind_by = 2'
 expect "a branch behind main" "$(says "$(verdict)" "2 commits behind main")" "refused: 2 commits behind main"
+
+# Issue 73. GitHub's pull request "mergeable" field says whether a PR merges
+# into its base without conflicts: MERGEABLE, CONFLICTING, or UNKNOWN while
+# GitHub is still working it out. By default a branch behind main is refused
+# however it merges. With "- require-up-to-date: no", a branch behind main
+# merges only when GitHub says MERGEABLE; the rest of the gate still applies.
+behind_case() { fresh; edit "compare~main...$HEAD_SHA.json" '.behind_by = 2'; edit pr-view.json --arg m "$1" '.mergeable = $m'; }
+behind_case MERGEABLE
+expect "behind main, clean, setting unset" "$(says "$(verdict)" "2 commits behind main")" "refused: 2 commits behind main"
+behind_case MERGEABLE; setting require-up-to-date "no [given]"
+expect "behind main, clean, require-up-to-date: no" "$(verdict)" merge
+behind_case CONFLICTING; setting require-up-to-date "no [given]"
+expect "behind main, conflicting, require-up-to-date: no" "$(says "$(verdict)" "conflicts with it")" "refused: conflicts with it"
+behind_case UNKNOWN; setting require-up-to-date "no [given]"
+expect "behind main, mergeability unknown, require-up-to-date: no" "$(says "$(verdict)" "hasn't said yet")" "refused: hasn't said yet"
+behind_case MERGEABLE; setting require-up-to-date "no [given]"; add_pr_check COMPLETED FAILURE
+expect "behind main, clean, require-up-to-date: no, a failed check" "$(says "$(verdict)" "is FAILURE on the PR")" "refused: is FAILURE on the PR"
 
 fresh
 edit pr-view.json '.isDraft = true'

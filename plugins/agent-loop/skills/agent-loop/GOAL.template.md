@@ -32,6 +32,7 @@ When you write `GOAL.md`, follow each value with its source in square brackets: 
 - Build and test commands. **infer** from CI config, build files and agent guidance. **confirm** on the first goal
 - Agent guidance file. **infer**
 - Merge method: squash, rebase or merge. **infer** from repo settings and recent merges
+- Require up to date: yes, or no. **confirm**, inferred from the ruleset's `strict_required_status_checks_policy` on main (or classic protection's `required_status_checks.strict`). `no` lets the merge gate take a PR that is behind main when it merges without conflicts and its CI passed, so ready PRs merge one after another without a rebase each. Main's CI is still checked after every merge.
 - Merging deploys: no, or yes. **confirm**, inferred from CI and deploy config. A merge that deploys asks the human first unless this says the loop may merge anyway.
 - Workflow token: whether the token that pushes may write workflows (a classic token's `workflow` scope, a fine-grained token's "Workflows: Read and write", or an App's `workflows` permission). **infer** where `gh api -i user` shows scopes, otherwise **missing** until the first workflow push; needed only when the goal changes CI
 - Deploy commands the hard-stop hook blocks. **confirm**, inferred from CI and deploy scripts. Each becomes a `- deny:` line (see Harness settings).
@@ -92,6 +93,7 @@ The harness scripts read these lines, so write them exactly in this form: a list
 - `- merging-deploys: no` or `yes`. Anything but `no` counts as yes. **confirm**
 - `- may-merge-deploys: yes` only if the human said the loop may merge when merging deploys. **given**
 - `- require-ci: yes`. Set `no` only for a repo with no CI. **default**
+- `- require-up-to-date: yes`, or `no` when the repo merges branches that are behind main (Repo: Require up to date). Anything but `no` counts as yes. **confirm**
 - `- ignore-main-check: <check name>`, one line per check or commit status that shows on main's latest commit but says nothing about main's code, for a case the merge gate's own rule misses (LOOP.md: Watching main). Runs that `workflow_run`, `pull_request_target` and other non-push events start are already left out. **given**, or **confirm** when a check holds main red for no reason in main's code
 - `- gate-main-check: <check name>`, one line per check on main that should hold merges when it fails although main's rules don't require it on pull requests and it doesn't run on them, such as a deploy the team wants fixed before anything else merges. Other such checks are report-only (LOOP.md: Watching main). **given**
 - `- reviewer-login: <login>` when the cold reviewer posts as its own account on the repo host. Only that account's reviews then count. **given**

@@ -107,7 +107,7 @@ Where your tracker can send a webhook when a decision closes, a small listener t
 Hooks only bind the agents that load them. The repo host binds everyone, so it is the loop's real guard. Set these on the main branch's ruleset:
 
 - block force-pushes and deletion
-- require a pull request, with conversations resolved and the branch up to date
+- require a pull request, with conversations resolved and the branch up to date (or not, if you set `require-up-to-date: no` in `GOAL.md` and prefer fixing main to rebasing every ready PR)
 - require status checks to pass, including `loop-review` from `templates/ci/loop-review.yml`
 - no bypass actors, so the agent is bound even when it runs with your token
 - for a repo where merging deploys, a protected environment with required reviewers
@@ -128,6 +128,8 @@ On GitHub, intake checks these with `harness/branch-rules.sh --repo <owner/repo>
 plugins/agent-loop/harness/branch-rules.sh --print-ruleset --check <job> --check loop-review > ruleset.json
 gh api -X POST repos/<owner>/<repo>/rulesets --input ruleset.json
 ```
+
+Add `--require-up-to-date no` to the `branch-rules.sh` commands when the repo merges branches that are behind main.
 
 When you upgrade from 0.1.0, copy `templates/ci/loop-review.yml` into the repo again. Its job is now named `loop-review-verdict`, and the merge gate leaves that job out of its CI count; the old `verdict` job counts as CI, so on its own it would meet `require-ci: yes`.
 
@@ -190,12 +192,12 @@ Any other workflow is the loop's to write. Weakening an existing check needs the
 
 ### 2. Merge gate
 
-**Rule.** Merge only when, checked just before the merge: the branch is rebased on current main and CI passed on that commit; main itself is green, unless this is the `main-fix` PR and every check failing on main passed on it; the latest review's `loop-review` line exists and shows 0 blocking; every review comment has a reply with a fix commit or a follow-up task ID, and every thread is resolved; each follow-up task named exists in the tracker, linked to this task; the PR's head branch is the one the parent recorded on the task; the acceptance checks pass. The author's status in the tracker counts for none of these. Merge one PR at a time.
+**Rule.** Merge only when, checked just before the merge: the branch is rebased on current main and CI passed on that commit (with `require-up-to-date: no` in `GOAL.md`, a branch behind main passes when the host says it merges without conflicts and CI passed on its head); main itself is green, unless this is the `main-fix` PR and every check failing on main passed on it; the latest review's `loop-review` line exists and shows 0 blocking; every review comment has a reply with a fix commit or a follow-up task ID, and every thread is resolved; each follow-up task named exists in the tracker, linked to this task; the PR's head branch is the one the parent recorded on the task; the acceptance checks pass. The author's status in the tracker counts for none of these. Merge one PR at a time.
 
 **Script.** `harness/merge-gate.sh <pr>`, called by a pre-tool hook matching the merge command (`gh pr merge`) and the repo host's MCP merge tool.
 
 - **Claude Code, Codex, Cursor:** pre-tool hook on shell and MCP calls that runs the script and denies on any failure.
-- **Repo host (strongest):** a ruleset on main requiring status checks to pass (including `loop-review` from rule 3), branches to be up to date, and conversations to be resolved. That covers everything except "each follow-up exists in the tracker", "the head branch is the recorded one" and "acceptance checks pass", which stay with the agent or a CI job. With these set, no agent can merge around the gate, hooks or not.
+- **Repo host (strongest):** a ruleset on main requiring status checks to pass (including `loop-review` from rule 3), branches to be up to date (unless `require-up-to-date: no`), and conversations to be resolved. That covers everything except "each follow-up exists in the tracker", "the head branch is the recorded one" and "acceptance checks pass", which stay with the agent or a CI job. With these set, no agent can merge around the gate, hooks or not.
 
 ### 3. Parsed review verdict
 

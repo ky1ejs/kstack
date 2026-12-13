@@ -2,7 +2,11 @@
 # Checks that a PR may merge (LOOP.md step 9) and lists every check that fails.
 #
 #   - the PR isn't a draft
-#   - its branch has every commit on the base branch (rebased on current main)
+#   - its branch has every commit on the base branch (rebased on current main),
+#     unless GOAL.md says "- require-up-to-date: no": then a branch behind the
+#     base passes when the repo host reports the PR merges without conflicts
+#     (CI on its head commit and a review of its current changes are still
+#     required below)
 #   - every check on its head commit passed, and at least one ran besides the
 #     loop-review status and its job, which only mirror the review
 #     (unless GOAL.md says "- require-ci: no")
@@ -31,7 +35,8 @@
 # GraphQL is refused, every merge is refused, and the human merges by hand.
 #
 # Usage: merge-gate.sh <pr|CURRENT> [repo-dir] [owner/repo]. Exit 0 to allow,
-# 1 to refuse.
+# 1 to refuse. AGENT_LOOP_MERGEABLE_WAIT sets the seconds between reads of a
+# mergeability the repo host hasn't worked out yet (default 3; tests use 0).
 # Needs: gh, signed in; jq.
 
 set -u
@@ -62,7 +67,7 @@ pr_args=()
 [ "$PR" = CURRENT ] || pr_args+=("$PR")
 [ -z "$REPO_ARG" ] || pr_args+=(--repo "$REPO_ARG")
 
-if ! info=$(gh pr view ${pr_args[@]+"${pr_args[@]}"} --json number,url,isDraft,state,baseRefName,headRefOid,statusCheckRollup,labels 2>&1); then
+if ! info=$(gh pr view ${pr_args[@]+"${pr_args[@]}"} --json number,url,isDraft,state,baseRefName,headRefOid,statusCheckRollup,labels,mergeable 2>&1); then
   echo "- Couldn't read PR $PR: $info" >&2
   exit 1
 fi
@@ -81,9 +86,37 @@ api() { gh api --hostname "$host" "$@"; }
 [ "$(printf '%s' "$info" | jq -r '.state')" = OPEN ] || fail "PR $number isn't open."
 [ "$(printf '%s' "$info" | jq -r '.isDraft')" = false ] || fail "PR $number is a draft."
 
-# Rebased on current main.
-if behind=$(api "repos/$repo/compare/$base...$head" --jq '.behind_by' 2>/dev/null); then
-  [ "$behind" = 0 ] || fail "The branch is $behind commits behind $base. Rebase it and let CI run again."
+# Rebased on current main, or, where GOAL.md says "- require-up-to-date: no",
+# mergeable into it without conflicts. Anything but a plain "no" keeps the
+# rebase rule, so a typo fails safe.
+require_up_to_date=$(al_setting require-up-to-date yes | tr '[:upper:]' '[:lower:]')
+# The repo host works out mergeability in the background and says UNKNOWN
+# until it has, often on the first read after main moves. Read it again a
+# couple of times before giving up.
+mergeable_now() {
+  local m tries=0
+  m=$(printf '%s' "$info" | jq -r '.mergeable // "UNKNOWN"')
+  while [ "$m" = UNKNOWN ] && [ "$tries" -lt 2 ]; do
+    sleep "${AGENT_LOOP_MERGEABLE_WAIT:-3}"
+    tries=$((tries + 1))
+    m=$(gh pr view "$number" --repo "$host/$repo" --json mergeable 2>/dev/null | jq -r '.mergeable // "UNKNOWN"' 2>/dev/null) || m=UNKNOWN
+    [ -n "$m" ] || m=UNKNOWN
+  done
+  printf '%s' "$m"
+}
+if behind=$(api "repos/$repo/compare/$base...$head" --jq '.behind_by' 2>/dev/null) \
+  && case "$behind" in ''|*[!0-9]*) false ;; *) true ;; esac; then
+  if [ "$behind" = 0 ]; then
+    :
+  elif [ "$require_up_to_date" != no ]; then
+    fail "The branch is $behind commits behind $base. Rebase it and let CI run again."
+  else
+    case "$(mergeable_now)" in
+      MERGEABLE) ;;
+      CONFLICTING) fail "The branch is $behind commits behind $base and conflicts with it. Rebase it and let CI run again." ;;
+      *) fail "The branch is $behind commits behind $base, and the repo host hasn't said yet whether it merges without conflicts. Run the gate again in a minute." ;;
+    esac
+  fi
 else
   fail "Couldn't compare the branch with $base."
 fi
