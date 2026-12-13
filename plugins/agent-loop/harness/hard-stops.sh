@@ -50,13 +50,17 @@ fi
 # hook's own folder, which may be outside the repo the agent works in. Check
 # the step again from each workspace root or project folder that holds the run
 # (al_cwd_others), and refuse if any of those checks refuses. The second check
-# names its folder as the cwd, so it doesn't come back here.
+# names its folder as the cwd and runs with AL_RECHECK set, so it doesn't come
+# back here. Input that isn't a JSON object names no folder, so it gets no
+# second check, as before.
 OTHERS=$(al_cwd_others)
 if [ -n "$OTHERS" ]; then
   ERR_FILE=$(mktemp) || al_deny "The hard stops couldn't make a temporary file to check the workspace folders."
   while IFS= read -r other; do
     [ -n "$other" ] || continue
-    out=$(printf '%s' "$AL_INPUT" | jq -c --arg d "$other" '.cwd = $d' | "$HARNESS_DIR/hard-stops.sh" "$@" 2>"$ERR_FILE")
+    recheck=$(printf '%s' "$AL_INPUT" | jq -c --arg d "$other" 'select(type == "object") | .cwd = $d' 2>/dev/null)
+    [ -n "$recheck" ] || continue
+    out=$(printf '%s' "$recheck" | AL_RECHECK=1 "$HARNESS_DIR/hard-stops.sh" "$@" 2>"$ERR_FILE")
     code=$?
     case "$code" in
       0) ;;

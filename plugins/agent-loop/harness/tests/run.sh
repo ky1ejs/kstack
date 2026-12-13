@@ -1650,6 +1650,24 @@ away 2 "the same with no loop marker, the repo holding the run folder" \
 mv "$WORK/active.kept" "$REPO/.git/loop/active"
 away 0 "the same with a plain folder as the only root: nothing more to check" \
   "$(cur 'git push -u origin loop/goal/task-1' '' "$WORK/plain")" "AGENT_LOOP_RUN_DIR=$RUN"
+# A run folder can live outside the repo. The repo is still checked, marker or
+# not, and a workflow that reads a secret is refused as from inside it.
+wf_reset; wf_commit .github/workflows/d.yml 'on: [pull_request]
+permissions: read-all
+jobs:
+  t: {runs-on: ubuntu-latest, steps: [{run: echo ${{ secrets.DEPLOY_KEY }}}]}'
+away 2 "AGENT_LOOP_RUN_DIR set, outside the repo, empty cwd, the repo as root: push a workflow that reads a secret" \
+  "$(cur 'git push -u origin loop/goal/task-1' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
+mkdir -p "$WORK/outside-run" && cp "$RUN/GOAL.md" "$WORK/outside-run/" 2>/dev/null
+mv "$REPO/.git/loop/active" "$WORK/active.kept"
+away 2 "the same with the run folder outside the repo and no marker" \
+  "$(cur 'git push -u origin loop/goal/task-1' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$WORK/outside-run"
+mv "$WORK/active.kept" "$REPO/.git/loop/active"
+# Input that isn't a JSON object names no folder: no second check, and no loop.
+for odd in '' '[]' '"x"' 'not json'; do
+  out=$(cd "$WORK/plain" && printf '%s' "$odd" | env -u CURSOR_PROJECT_DIR AGENT_LOOP_RUN_DIR="$RUN" CLAUDE_PROJECT_DIR="$REPO" "$HARNESS/hard-stops.sh" 2>&1); code=$?
+  if [ "$code" = 0 ]; then ok; else bad "AGENT_LOOP_RUN_DIR set, outside the repo, input '$odd': exit $code, want 0" "$out"; fi
+done
 wf_reset
 away 0 "AGENT_LOOP_RUN_DIR set, outside the repo, empty cwd, the repo as root: a plain loop branch push is still allowed" \
   "$(cur 'git push -u origin loop/goal/task-1' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
