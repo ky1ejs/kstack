@@ -872,9 +872,11 @@ per_process_path() {
 # <<'X' or <<"X", the first with no $, backtick or backslash in its body).
 # Anything else ($, a backtick, a backslash, #, brackets, braces,
 # globs, ~, !) could start a construct the scanner may end where the shell
-# doesn't, as an arithmetic << or a # inside [[ ]] does.
-plain_cmd() {
-  printf '%s\n' "$CMD" | LC_ALL=C awk '
+# doesn't, as an arithmetic << or a # inside [[ ]] does. plain_text <text>
+# tests other text the same way.
+plain_cmd() { plain_text "$CMD"; }
+plain_text() {
+  printf '%s\n' "$1" | LC_ALL=C awk '
     { s = s $0 "\n" }
     END {
       n = length(s); i = 1; q = 0; nd = 0
@@ -924,10 +926,96 @@ plain_cmd() {
     }'
 }
 
-# may_read_file: with quotes and backslashes taken out, the command names a
-# file for gh (an @ or --input), so a command the hook can't split may still
-# pass gh a body file.
-may_read_file() { printf '%s\n' "$CMD" | tr -d "'\"\\\\" | grep -Eq -- '@|--input'; }
+# may_read_file: a command the hook can't split may still pass gh a body
+# file: with quotes and backslashes taken out it names one (an @ or --input),
+# or it holds a $ or backtick: a $'...', $(...), backtick or variable (one
+# printf -v or the environment set, say) can spell an @ or --input that no
+# text check sees, unless no_file_from_expansions clears it.
+may_read_file() {
+  printf '%s\n' "$CMD" | tr -d "'\"\\\\" | grep -Eq -- '@|--input' && return 0
+  printf '%s\n' "$CMD" | grep -Eq '[$`]' || return 1
+  ! no_file_from_expansions
+}
+
+# no_file_from_expansions: every $'...', $(...), backtick and other $
+# expansion sits in a -f/--raw-field value of a command whose first word is
+# gh, which never reads that value as a file (under eval or another wrapper
+# the value is split again). Taken out, those values leave a plain command
+# (gh's {owner}, {repo} and {branch} aside), so its words are bash's, and
+# fvals_cut checks that the scanner ends each value where bash does and that
+# bash can't split it into more words.
+# shellcheck disable=SC2016 # awk condition, not shell
+no_file_from_expansions() {
+  local rest k
+  scan_text || return 1
+  for k in $(scan_lines '$1 == "F" && $3 == "f" && !($2 in seen) { seen[$2] = 1; print $2 }'); do
+    [ "$(unesc "$(scan_lines "(\$1 == \"W\" || \$1 == \"F\") && \$2 == \"$k\" { if (\$1 == \"W\") print \$4; exit }")")" = gh ] || return 1
+  done
+  rest=$(fvals_cut "$(scan_lines '$1 == "F" && $3 == "f" { print $4, $5 }')") || return 1
+  plain_text "$(printf '%s\n' "$rest" | sed -E 's/[{](owner|repo|branch)[}]/x/g')"
+}
+
+# fvals_cut <spans>: TEXT with each -f value (its start and end, as SCAN_AWK
+# counted them) cut to an x. It fails when a value holds an unquoted glob or
+# brace, an unquoted $name, $(...), ${...} or backtick (bash splits those into
+# words), a $(...), ${...} or backtick holding a quote that isn't closed or any
+# of ( ) { } $ ` \ # < (where the scanner may end it elsewhere), or a $'...'
+# ending in an odd number of backslashes (\' doesn't end it in bash).
+fvals_cut() {
+  printf '%s\n' "$TEXT" | LC_ALL=C awk -v spans="$1" '
+    function inner(b,   k, ch, sq, dq) {
+      if (b ~ /[(){}$`\\#<]/) return 0
+      sq = 0; dq = 0
+      for (k = 1; k <= length(b); k++) {
+        ch = substr(b, k, 1)
+        if (ch == "\047" && !dq) sq = !sq
+        else if (ch == "\"" && !sq) dq = !dq
+      }
+      return !sq && !dq
+    }
+    function fval(v,   n, i, c, q, nx, j) {
+      n = length(v); i = 1; q = 0
+      while (i <= n) {
+        c = substr(v, i, 1)
+        if (q == 1) { if (c == "\047") q = 0; i++; continue }
+        if (c == "\\") { i += 2; continue }
+        if (c == "\"") { q = 2 - q; i++; continue }
+        if (q == 0 && c == "\047") { q = 1; i++; continue }
+        if (q == 0 && c ~ /[*?[{]/) return 0
+        if (c == "`") {
+          j = index(substr(v, i + 1), "`")
+          if (q != 2 || !j || !inner(substr(v, i + 1, j - 1))) return 0
+          i += j + 1; continue
+        }
+        if (c == "$") {
+          nx = substr(v, i + 1, 1)
+          if (nx == "(" || nx == "{") {
+            j = index(substr(v, i + 2), (nx == "(") ? ")" : "}")
+            if (q != 2 || !j || !inner(substr(v, i + 2, j - 1))) return 0
+            i += j + 2; continue
+          }
+          if (q == 0 && nx == "\047") {
+            j = index(substr(v, i + 2), "\047")
+            if (!j) return 0
+            if (match(substr(v, i + 2, j - 1), /\\+$/) && RLENGTH % 2) return 0
+            i += j + 2; continue
+          }
+          if (q == 0 && nx ~ /[A-Za-z0-9_@*#?!$-]/) return 0
+        }
+        i++
+      }
+      return q == 0
+    }
+    { s = s $0 "\n" }
+    END {
+      n = split(spans, p, /[ \n]+/); o = ""; at = 1
+      for (k = 1; k < n; k += 2) {
+        if (!fval(substr(s, p[k], p[k + 1] - p[k] + 1))) exit 1
+        o = o substr(s, at, p[k] - at) "x"; at = p[k + 1] + 1
+      }
+      printf "%s", o substr(s, at)
+    }'
+}
 
 # others_read_only <cmd>: every command but this one starts with a plain
 # word from READ_ONLY_CMDS, so none can write a file or stand in for gh (a
@@ -1098,7 +1186,7 @@ CD_CMD=""
 # shellcheck disable=SC2016 # awk conditions, not shell
 graphql_reads_only() {
   local k t kind fl key val n=0
-  { scan_text && plain_cmd; } || return 1
+  { scan_text && { plain_cmd || gql_vars_plain; }; } || return 1
   printf '%s\n' "$CMD" | grep -qi mutation && return 1
   [ "$(printf '%s\n' "$CMD" | tr -d "'\"\\\\" | tr -c 'A-Za-z0-9_.-' '\n' | grep -cx gh)" = 1 ] || return 1
   printf '%b\n' "$(scan_lines '$1 == "W" || $1 == "S" || $1 == "F" { print substr($NF, 2) }')" | grep -qi mutation && return 1
@@ -1124,6 +1212,84 @@ graphql_reads_only() {
 $(scan_lines "\$1 == \"F\" && \$2 == \"$k\"")
 SRC_EOF
   [ "$n" -gt 0 ] && gql_others_safe "$k"
+}
+
+# gql_vars_plain: the command is plain once each -f/-F word of a gh command
+# that holds a $ and isn't the query is cut, and each such word is a written
+# out key, an =, and a value that uses the shell only as "$NAME" or "${NAME}"
+# inside double quotes, which bash neither splits nor runs. Such a value is a
+# GraphQL variable: it can't turn the query into a mutation, and gh reads one
+# given as @<file> as that variable's value only. A word that opens with a
+# written-out key is never a flag, even after a flag such as -t that takes
+# the -f or -F as its value.
+# shellcheck disable=SC2016 # awk conditions, not shell
+gql_vars_plain() {
+  local spans k rest
+  scan_text || return 1
+  spans=$(scan_lines '$1 == "F" && ($3 == "f" || $3 == "F") && $6 ~ /^1/ && $7 != ":query" { print $2, $4, $5 }')
+  [ -n "$spans" ] || return 1
+  for k in $(printf '%s\n' "$spans" | awk '{ print $1 }' | sort -u); do
+    [ "$(unesc "$(scan_lines "\$1 == \"W\" && \$2 == \"$k\" { print \$4; exit }")")" = gh ] || return 1
+  done
+  rest=$(printf '%s\n' "$TEXT" | LC_ALL=C awk -v spans="$(printf '%s\n' "$spans" | awk '{ print $2, $3 }')" '
+    function simple(v,   n, i, c, q, r) {
+      sub(/^(-i*[fF]=?|--field=|--raw-field=)/, "", v)
+      if (!match(v, /^[A-Za-z_][A-Za-z0-9_]*=/)) return 0
+      v = substr(v, RLENGTH + 1)
+      n = length(v); i = 1; q = 0
+      while (i <= n) {
+        c = substr(v, i, 1)
+        if (q == 1) { if (c == "\047") q = 0; i++; continue }
+        if (q == 2) {
+          if (c == "\"") { q = 0; i++; continue }
+          if (c == "`" || c == "\\") return 0
+          if (c == "$") {
+            r = substr(v, i + 1)
+            if (match(r, /^[A-Za-z_][A-Za-z0-9_]*/) || match(r, /^[{][A-Za-z_][A-Za-z0-9_]*[}]/)) { i += 1 + RLENGTH; continue }
+            return 0
+          }
+          i++; continue
+        }
+        if (c == "\047") { q = 1; i++; continue }
+        if (c == "\"") { q = 2; i++; continue }
+        if (c ~ /[A-Za-z0-9_.\/:=@,+%^-]/) { i++; continue }
+        return 0
+      }
+      return q == 0
+    }
+    { s = s $0 "\n" }
+    END {
+      n = split(spans, p, /[ \n]+/); o = ""; at = 1
+      for (k = 1; k < n; k += 2) {
+        if (!simple(substr(s, p[k], p[k + 1] - p[k] + 1))) exit 1
+        o = o substr(s, at, p[k] - at) "x"; at = p[k + 1] + 1
+      }
+      printf "%s", o substr(s, at)
+    }') || return 1
+  plain_text "$rest"
+}
+
+# gql_vars_hold_shell: with each -f/-F word that isn't the query cut, the
+# text holds no $ or backtick outside single quotes, so only GraphQL
+# variables use the shell.
+# shellcheck disable=SC2016 # awk condition, not shell
+gql_vars_hold_shell() {
+  scan_text || return 1
+  printf '%s\n' "$TEXT" | LC_ALL=C awk -v spans="$(scan_lines '$1 == "F" && ($3 == "f" || $3 == "F") && $7 != ":query" { print $4, $5 }')" '
+    { s = s $0 "\n" }
+    END {
+      n = split(spans, p, /[ \n]+/); o = ""; at = 1
+      for (k = 1; k < n; k += 2) { o = o substr(s, at, p[k] - at) "x"; at = p[k + 1] + 1 }
+      o = o substr(s, at); q = 0
+      for (k = 1; k <= length(o); k++) {
+        c = substr(o, k, 1)
+        if (q == 1) { if (c == "\047") q = 0; continue }
+        if (c == "\\") { k++; continue }
+        if (c == "\"") q = 2 - q
+        else if (c == "\047" && q == 0) q = 1
+        else if (c == "$" || c == "`") exit 1
+      }
+    }'
 }
 
 # cd_target: the command has one cd, to one absolute folder (CD_DIR), as its
@@ -1345,10 +1511,15 @@ check_gh() {
 }
 
 check_gh_api() {
-  local seg=$1 ep file
+  local seg=$1 ep file r
   gh_api_parts "$seg"
   ep=$API_ENDPOINT
-  [ "$API_METHOD" = GET ] && return
+  # A GraphQL call or a thread reply never reads as GET unless an escape or a
+  # substitution hides its fields, such as --input, from the text.
+  case "$ep" in
+    graphql|*/graphql|*/replies) ;;
+    *) [ "$API_METHOD" = GET ] && return ;;
+  esac
   case "$ep" in
     graphql|*/graphql)
       if printf '%s' "$TEXT" | grep -Eq 'mergePullRequest|enablePullRequestAutoMerge'; then
@@ -1371,7 +1542,16 @@ check_gh_api() {
           al_add_reason "Only the cold reviewer re-labels a finding (**now non-blocking** or **now blocking**)."
         elif ! graphql_reads_only; then
           graphql_files_relabel
-          relabel_reason $?
+          r=$?
+          # With no mutation in its text and every $ or backtick in a
+          # variable's -f/-F value, the call is most likely a query whose
+          # variables come from the shell in a form gql_vars_plain can't
+          # clear, so the fix is in its variables, not a reply's body.
+          if [ "$r" = 2 ] && printf '%s\n' "$CMD" | grep -q '[$`]' && ! printf '%s\n' "$CMD" | grep -qi mutation && gql_vars_hold_shell; then
+            al_add_reason "The hard stops can't read this GraphQL call's variables. Write each value out (-F n=74), or give a shell variable whole, in double quotes (-F n=\"\$PR\")."
+          else
+            relabel_reason "$r"
+          fi
         fi
       fi
       return
@@ -1431,7 +1611,14 @@ check_gh_api() {
         al_add_reason "Only the cold reviewer posts PR reviews. Reply on the review's threads instead." ;;
       */pulls/[0-9]*/comments|*/pulls/[0-9]*/comments/[0-9]*/replies|*/pulls/comments/[0-9]*|*'$'*)
         reply_relabels
-        relabel_reason $? ;;
+        r=$?
+        # A $ in the endpoint makes any write unreadable (an unquoted $N can
+        # split into .../replies --input <file>), and the fix is the same
+        # whatever the endpoint: write its numbers out.
+        case "$r:$ep" in
+          2:*'$'*) al_add_reason "Write the endpoint's numbers out; the hard stops can't read an endpoint built from a variable ($API_METHOD $ep)." ;;
+          *) relabel_reason "$r" ;;
+        esac ;;
     esac
   fi
 }

@@ -661,6 +661,81 @@ hook_says "author reply after git log with a marker later says to post it alone"
 hook 0 "author reply with a marker later as a command of its own" "$(bash_in "$own_reply" "$REPO" author)"
 hook_says "author reply after cd beside an echo of a marker gets the re-label reason" "Only the cold reviewer re-labels a finding" "$(bash_in "cd $REPO && $own_reply && echo '**now blocking**'" "$REPO" author)" "Post the reply as a command of its own."
 hook_says "author re-labels after cd gets the re-label reason" "Only the cold reviewer re-labels a finding" "$(bash_in "cd $REPO && gh api repos/o/r/pulls/3/comments/9/replies -f body='**now blocking** x'" "$REPO" author)" "Post the reply as a command of its own."
+# Issue 57: in a command that isn't plain, a $'...', $(...) or backtick can
+# spell the @ or --input. It's unreadable unless each one sits in a -f value,
+# which gh never reads as a file, in a command plain once those are cut.
+r57=repos/o/r/pulls/3/comments/9/replies
+r57_why="The hard stops can't read this reply's body."
+for r57_src in "-F body=\$'\\x40'$WORK/relabel-reply.md" "-F body=\"\$(printf '\\100')\"$WORK/relabel-reply.md" "-F body=\`printf '\\100'\`$WORK/relabel-reply.md" "\$'--inp\\x75t' $WORK/relabel-reply.json" "-f body=\"\$(echo '(' )\" -F body=\$'\\x40'$WORK/relabel-reply.md -H \"x)\"" "-f {body=x,-F,body=\$'\\x40'$WORK/relabel-reply.md}" "-f body=\$X\$'\\x40'$WORK/relabel-reply.md"; do
+  hook_says "author names a re-label file through $r57_src" "$r57_why" "$(bash_in "X='y -F body='; gh api $r57 $r57_src" "$REPO" author)"
+done
+# Each of these ends a -f value where the scanner doesn't, so that bash reads
+# the -F the scanner took for part of it: a # in $(...), a heredoc in $(...),
+# and \' in $'...'.
+r57_hash=$(cat <<'CMD57'
+gh api R57 -f body="$(echo #)" -f x='
+)" -F body=$'\x40'FILE57 -f y='
+' # '
+CMD57
+)
+r57_heredoc=$(cat <<'CMD57'
+gh api R57 -f body="$(cat <<X
+)" -f x='
+X
+)" -F body=$'\x40'FILE57 -f y='
+' # '
+CMD57
+)
+r57_quote=$(cat <<'CMD57'
+gh api R57 -f x=$'\'' -F body=$'\x40'FILE57 # '
+CMD57
+)
+for r57_cmd in "$r57_hash" "$r57_heredoc" "$r57_quote"; do
+  r57_cmd=${r57_cmd//R57/$r57}
+  hook_says "author ends a -f value early to name a re-label file: $r57_cmd" "$r57_why" "$(bash_in "${r57_cmd//FILE57/$WORK/relabel-reply.md}" "$REPO" author)"
+done
+hook_says "author names a GraphQL variable file through an escaped @" "$r57_why" "$(bash_in "gh api graphql -f query='mutation(\$b: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: \"x\", body: \$b}) { comment { id } } }' -F b=\$'\\x40'$WORK/relabel-reply.md" "$REPO" author)"
+hook_says "author names a GraphQL --input file through a substitution" "$r57_why" "$(bash_in "gh api graphql \$(echo --input) $WORK/gql-relabel.json" "$REPO" author)"
+hook 0 "author reply with a commit from a substitution" "$(bash_in 'gh api '"$r57"' -f body="Fixed in $(git rev-parse --short HEAD)"' "$REPO" author)"
+hook 0 "author reply with a commit from a substitution under {owner}/{repo}" "$(bash_in 'gh api repos/{owner}/{repo}/pulls/3/comments/9/replies -f body="Fixed in $(git rev-parse --short HEAD)."' "$REPO" author)"
+hook 0 "author reply with a commit from backticks" "$(bash_in 'gh api '"$r57"' --raw-field=body="Fixed in `git rev-parse --short HEAD`."' "$REPO" author)"
+hook 0 "author reply over lines from an ANSI-C string" "$(bash_in "gh api $r57 -f body=\$'Fixed.\\nThanks.'" "$REPO" author)"
+hook 0 "author GraphQL reply with a commit from a substitution" "$(bash_in 'gh api graphql -f query='"'"'mutation($b: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: "x", body: $b}) { comment { id } } }'"'"' -f b="Fixed in $(git rev-parse --short HEAD)"' "$REPO" author)"
+# Under eval a cleared -f value is split again, so its output can name a file.
+r57_b64=$(printf 'x -F body=@%s' "$WORK/relabel-reply.md" | base64 | tr -d '\n')
+hook_says "author names a re-label file through eval and a decoded -f value" "$r57_why" "$(bash_in "eval gh api $r57 -f a=\"\$(echo $r57_b64 | base64 -d)\"" "$REPO" author)"
+hook_says "author names a re-label file through eval and an ANSI-C -f value" "$r57_why" "$(bash_in "eval gh api $r57 -f a=\$'x\\x20-F\\x20body=\\x40$WORK/relabel-reply.md'" "$REPO" author)"
+# A variable the command sets (printf -v) or the environment holds can spell
+# the @ or --input with no $'...', $(...) or backtick.
+hook_says "author names a re-label file through a printf -v @" "$r57_why" "$(bash_in "printf -v X '\\x40'; gh api $r57 -F body=\${X}$WORK/relabel-reply.md" "$REPO" author)"
+hook_says "author names a re-label file through a printf -v --input" "$r57_why" "$(bash_in "printf -v X -- '--inp\\x75t'; gh api $r57 \$X $WORK/relabel-reply.json" "$REPO" author)"
+hook_says "author names a re-label file through a --input in the environment" "$r57_why" "$(bash_in "gh api $r57 \$X $WORK/relabel-reply.json" "$REPO" author)"
+hook_says "author names a GraphQL variable file through a printf -v @" "$r57_why" "$(bash_in "printf -v X '\\x40'; gh api graphql -f query='mutation(\$b: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: \"x\", body: \$b}) { comment { id } } }' -F b=\${X}$WORK/relabel-reply.md" "$REPO" author)"
+# Any API write with a variable in its endpoint is refused, with a reason that
+# says to write the numbers out rather than one about the reply's body.
+r57_ep="Write the endpoint's numbers out"
+hook_says "author reply with a variable in its endpoint is refused" "$r57_ep" "$(bash_in 'gh api repos/o/r/pulls/$PR/comments/9/replies -f body="Fixed."' "$REPO" author)" "$r57_why"
+hook_says "author issue comment with a variable in its endpoint is refused" "$r57_ep" "$(bash_in 'gh api repos/o/r/issues/$N/comments -f body="Handed on."' "$REPO" author)" "$r57_why"
+hook_says "author sub-issue link with variables is refused" "$r57_ep" "$(bash_in 'gh api repos/o/r/issues/$GOAL/sub_issues -F sub_issue_id=$TASK' "$REPO" author)" "$r57_why"
+hook_says "author issue close with a variable in its endpoint is refused" "$r57_ep" "$(bash_in 'gh api -X PATCH repos/o/r/issues/$N -f state=closed' "$REPO" author)" "$r57_why"
+hook_says "author re-label with a variable in its endpoint gets the re-label reason" "Only the cold reviewer re-labels a finding" "$(bash_in 'gh api repos/o/r/pulls/$PR/comments/9/replies -f body="**now blocking** x"' "$REPO" author)" "$r57_ep"
+hook 0 "author issue comment with its numbers written out" "$(bash_in 'gh api repos/o/r/issues/12/comments -f body="Handed on."' "$REPO" author)"
+hook 0 "author reads an issue with a variable in its endpoint" "$(bash_in 'gh api repos/o/r/issues/$N --jq .id' "$REPO" author)"
+hook 0 "author reply with a variable inside a -f value" "$(bash_in 'gh api '"$r57"' -f body="Fixed on $BRANCH in $(git rev-parse --short HEAD)."' "$REPO" author)"
+# A GraphQL query may take a variable from the shell as a written-out key and
+# a double-quoted "$NAME", which can't make it a mutation or a flag. Other
+# shapes are refused with a reason about its variables, not a reply's body.
+r57_q='query($n: Int!) { repository(owner: "o", name: "r") { pullRequest(number: $n) { reviewThreads(first: 50) { nodes { id isResolved } } } } }'
+r57_gq="The hard stops can't read this GraphQL call's variables."
+hook 0 "author GraphQL query with a quoted shell variable" "$(bash_in "gh api graphql -f query='$r57_q' -F n=\"\$PR\"" "$REPO" author)"
+hook 0 "author GraphQL query with a quoted braced shell variable" "$(bash_in "gh api graphql -f query='$r57_q' -F n=\"\${PR}\" --jq .data" "$REPO" author)"
+hook 0 "author GraphQL query from a file with a quoted shell variable" "$(bash_in "gh api graphql -F query=@$WORK/gql-viewer.graphql -Fn=\"\$PR\"" "$REPO" author)"
+hook_says "author GraphQL query with an unquoted shell variable" "$r57_gq" "$(bash_in "gh api graphql -f query='$r57_q' -F n=\$PR" "$REPO" author)" "$r57_why"
+hook_says "author GraphQL query with a variable from a substitution" "$r57_gq" "$(bash_in "gh api graphql -f query='$r57_q' -F n=\"\$(echo 74)\"" "$REPO" author)" "$r57_why"
+hook 2 "author GraphQL query with a quoted variable and a hidden --input" "$(bash_in "gh api graphql -f query='$r57_q' -F n=\"\$PR\" \$'--inp\\x75t' $WORK/gql-relabel.json" "$REPO" author)"
+hook 2 "author GraphQL query with a quoted variable as its key after -t" "$(bash_in "gh api graphql -f query='$r57_q' -t -F \"\$X\"=1" "$REPO" author)"
+hook 2 "author GraphQL query with a quoted variable beside a piped command" "$(bash_in "echo \"\$X\" | gh api graphql -f query='$r57_q' -F n=\"\$PR\"" "$REPO" author)"
+hook_says "author GraphQL reply mutation with a quoted shell variable keeps the reply reason" "$r57_why" "$(bash_in "gh api graphql -f query='mutation(\$b: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: \"x\", body: \$b}) { comment { id } } }' -F b=\"\$B\"" "$REPO" author)" "$r57_gq"
 # Under a wrapper the body gh gets isn't the word the hook read, so it isn't cut.
 hook 2 "author re-labels through eval with the body re-quoted" "$(bash_in "eval gh api repos/o/r/pulls/3/comments/9/replies -f 'body=\"**now blocking** y\"'" "$REPO" author)"
 hook 2 "author re-labels through bash -c with the body re-quoted" "$(bash_in "bash -c 'gh api repos/o/r/pulls/3/comments/9/replies -f body=\"**now blocking** y\"'" "$REPO" author)"
