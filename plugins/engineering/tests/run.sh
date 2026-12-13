@@ -379,6 +379,16 @@ for cmd in "pnpm exec nx affected -t dead-code" "yarn nx affected -t dead-code" 
   expect "TypeScript and Go, a build graph target through a package manager: $cmd" 0 "$D" "$R"
 done
 
+for cmd in "pnpm -r run dead-code" "pnpm --filter web dead-code" "npm run --workspaces dead-code" "yarn workspaces foreach run dead-code"; do
+  dc_ts_go "$cmd"
+  expect "TypeScript and Go, a package script with flags counts for TypeScript only: $cmd" 1 "$D" "$R"
+done
+
+dc_ts_go "pnpm knip"
+printf 'jobs:\n  ci:\n    needs: # gates\n      - lint\n\n      - "dead-code" # checker\n    steps:\n      - run: echo ok\n  call:\n    uses: ./.github/workflows/dead-code.yml\n' >"$R/.github/workflows/gate.yml"
+commit_all "$R"
+expect "quoted, commented and spaced needs items, and a local workflow call, don't count for Go" 1 "$D" "$R"
+
 dc_ts_go "pnpm knip"
 printf 'jobs:\n  dead-code:\n    steps:\n      - run: echo later\n  ci:\n    needs:\n      - dead-code\n    if: always() && needs.dead-code.result != '"'"'failure'"'"'\n    steps:\n      - run: echo ok\n' >"$R/.github/workflows/gate.yml"
 commit_all "$R"
