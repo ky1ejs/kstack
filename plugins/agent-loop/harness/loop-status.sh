@@ -32,7 +32,7 @@ fi
 
 done=1
 
-echo "STATUS $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+echo "STATUS $(date -u +%Y-%m-%dT%H:%M:%SZ) agent-loop $(al_version)"
 echo
 echo "\$ main branch ($main) checks"
 # The same runs the merge gate counts (lib.sh: al_main_check_runs).

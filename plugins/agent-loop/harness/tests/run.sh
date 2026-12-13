@@ -655,6 +655,10 @@ hook_says() {
     && { [ -z "${4:-}" ] || ! printf '%s' "$out" | grep -Fq -- "$4"; }; then ok
   else bad "$1 (exit $code, want 2 and: $2${4:+, and not: $4})" "$out"; fi
 }
+# A refusal names the version of the copy of the harness that ran, so a loop
+# can tell its hooks run an older copy (LOOP.md: Starting a run).
+plugin_version=$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "$HARNESS/../plugin.json" | head -n 1)
+hook_says "a refusal names the harness version" "agent-loop harness $plugin_version blocked this step." "$(bash_in "git push --dry-run origin HEAD:main" "$REPO")"
 own_reply="gh api repos/o/r/pulls/3/comments/9/replies -f body='Fixed. Not a **now blocking** label.'"
 hook_says "author reply after cd with a marker later says to post it alone" "Post the reply as a command of its own." "$(bash_in "cd $REPO && $own_reply" "$REPO" author)" "Only the cold reviewer re-labels a finding"
 hook_says "author reply after git log with a marker later says to post it alone" "Post the reply as a command of its own." "$(bash_in "git log --oneline -1; $own_reply" "$REPO" author)" "Only the cold reviewer re-labels a finding"

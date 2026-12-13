@@ -253,4 +253,4 @@ if [ -n "$FAILS" ]; then
   printf '%s' "$FAILS" >&2
   exit 1
 fi
-echo "Merge gate passed for PR $number."
+echo "Merge gate passed for PR $number (agent-loop $(al_version))."
