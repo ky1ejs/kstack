@@ -131,7 +131,7 @@ gh api -X POST repos/<owner>/<repo>/rulesets --input ruleset.json
 
 Add `--require-up-to-date yes` to the `branch-rules.sh` commands if `GOAL.md` turns the up-to-date rule on.
 
-When you upgrade to 0.15.11 or later, run `branch-rules.sh --check ...` again. If main's rules still require an up-to-date branch, either turn that rule off or set `require-up-to-date: yes`. Until you do, from 0.15.12 the merge gate refuses a branch behind main that the host reports as behind, because the host would refuse the merge too.
+When you upgrade to 0.15.16 or later, run `branch-rules.sh --check ...` again. If main's rules still require an up-to-date branch, either turn that rule off or set `require-up-to-date: yes`. Until you do, from 0.15.18 the merge gate refuses a branch behind main that the host reports as behind, because the host would refuse the merge too.
 
 When you upgrade from 0.1.0, copy `templates/ci/loop-review.yml` into the repo again. Its job is now named `loop-review-verdict`, and the merge gate leaves that job out of its CI count; the old `verdict` job counts as CI, so on its own it would meet `require-ci: yes`.
 
