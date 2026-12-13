@@ -1170,6 +1170,25 @@ inside 2 "AGENT_LOOP_RUN_DIR set, in the repo, empty cwd, a plain root: push a b
 inside 2 "AGENT_LOOP_RUN_DIR set, in the repo, empty cwd, CLAUDE_PROJECT_DIR a plain folder: the same push" \
   "$(cur 'git push -u origin loop/goal/task-1' '' '')" "AGENT_LOOP_RUN_DIR=$RUN" "CLAUDE_PROJECT_DIR=$WORK/plain"
 wf_reset
+# Started in a loop worktree, the hook keeps checking that worktree, even when
+# the input names the main checkout as a root or project folder.
+git -C "$REPO" worktree add -q -B loop/goal/task-3 "$WORK/wt-task-3" origin/main
+mkdir -p "$WORK/wt-task-3/.github/workflows"
+printf 'on: [pull_request]\npermissions: read-all\njobs:\n  t: {runs-on: ubuntu-latest, steps: [{run: echo ${{ secrets.DEPLOY_KEY }}}]}\n' > "$WORK/wt-task-3/.github/workflows/d.yml"
+git -C "$WORK/wt-task-3" add .github && git -C "$WORK/wt-task-3" -c user.name=t -c user.email=t@example.com commit -q -m "ci: d"
+# in_wt <expected-exit> <description> <json> [VAR=value...]: hard-stops.sh run from the worktree.
+in_wt() {
+  local want=$1 desc=$2 json=$3 out code
+  shift 3
+  out=$(cd "$WORK/wt-task-3" && printf '%s' "$json" | env -u CURSOR_PROJECT_DIR -u CLAUDE_PROJECT_DIR "$@" "$HARNESS/hard-stops.sh" --cursor 2>&1)
+  code=$?
+  if [ "$code" = "$want" ]; then ok; else bad "$desc (exit $code, want $want)" "$out"; fi
+}
+in_wt 2 "in a loop worktree, empty cwd, the main checkout as root: push a workflow that reads a secret" \
+  "$(cur 'git push origin HEAD:loop/goal/task-3' '' "$REPO")"
+in_wt 2 "in a loop worktree, empty cwd, CLAUDE_PROJECT_DIR the main checkout: the same push" \
+  "$(cur 'git push origin HEAD:loop/goal/task-3' '' '')" "CLAUDE_PROJECT_DIR=$REPO"
+git -C "$REPO" worktree remove --force "$WORK/wt-task-3"
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

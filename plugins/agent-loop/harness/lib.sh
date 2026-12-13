@@ -41,10 +41,13 @@ al_json() {
 # al_cwd: the folder the agent works in. The hook's own cwd is that folder
 # whenever it names one. Cursor can send an empty cwd and name the folder only
 # in workspace_roots, and cursor-agent does the same for Claude Code hooks it
-# imports. Then the first of these whose repo has an active loop marker is taken: each workspace
-# root, the project folder that Cursor or Claude Code puts in the environment,
-# and the hook's own working folder. A folder with no loop never wins over one
-# that has one, so a guess can only add a refusal, never lift one.
+# imports. Then the first of these whose repo has an active loop marker is
+# taken: the hook's own working folder, each workspace root, and the project
+# folder that Cursor or Claude Code puts in the environment. The working folder
+# comes first, so a hook started in a loop worktree keeps checking that
+# worktree, as it did before; the others only fill in when it has no loop. A
+# folder with no loop never wins over one that has one, so a guess can only add
+# a refusal, never lift one.
 al_cwd() {
   local cwd="" roots="" list dir
   if al_has_jq; then
@@ -76,10 +79,10 @@ al_cwd() {
       return 0
     fi
   done <<EOF
+$PWD
 $roots
 ${CURSOR_PROJECT_DIR:-}
 ${CLAUDE_PROJECT_DIR:-}
-$PWD
 EOF
   printf '%s' "$PWD"
 }
