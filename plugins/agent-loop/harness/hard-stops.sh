@@ -936,12 +936,13 @@ FIRST_EOF
 }
 
 check_source() {
-  local kind=$1 k=$2 fl=$5 val=$6 any=$7 path body
-  # A file or stdin source is read by gh only when the command is gh itself,
-  # not a wrapper (bash -c, xargs, env...) that may run something first.
+  local kind=$1 k=$2 fl=$5 val=$6 any=$7 path body is_gh
+  # gh reads the body as the hook does only when the command is gh itself,
+  # not a wrapper (bash -c, eval, xargs, env...) that may run something first.
+  is_gh=0
+  [ "$(unesc "$(scan_lines "\$1 == \"W\" && \$2 == \"$k\" { print \$4; exit }")")" = gh ] && is_gh=1
   case "$kind:$val" in
-    I:*|F:@*)
-      [ "$(unesc "$(scan_lines "\$1 == \"W\" && \$2 == \"$k\" { print \$4; exit }")")" = gh ] || return 2 ;;
+    I:*|F:@*) [ "$is_gh" = 1 ] || return 2 ;;
   esac
   case "$kind:$val" in
     I:-|F:@-) { plain_cmd && others_read_only "$k"; } || return 2 ;;
@@ -959,7 +960,8 @@ check_source() {
       # reads or deletes files (others_read_only), the scanner may split it
       # differently from bash: a sourced file can define an alias, and set -H
       # turns on history expansion. Then the body isn't cut, and any marker in
-      # the command counts, as on main.
+      # the command counts, as on main. So it does under a wrapper.
+      [ "$is_gh" = 1 ] || return 1
       { plain_cmd && others_read_only "$k"; } || return 1
       READ_BODY="$3 $4"
       return 1 ;;

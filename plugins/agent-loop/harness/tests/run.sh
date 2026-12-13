@@ -602,6 +602,9 @@ hook 2 "author hides a re-label behind an alias from a sourced heredoc" "$(bash_
 hook 2 "author hides a re-label behind an alias from a sourced file" "$(bash_in "${r13_file/ALIASES/$WORK/aliases.sh}" "$REPO" author)"
 hook 2 "author re-labels through a history substitution" "$(bash_in "$r13_history" "$REPO" author)"
 hook 0 "author reply after an echo with a marker later in its body" "$(bash_in "echo posting; gh api repos/o/r/pulls/3/comments/9/replies -f body='Fixed. Not a **now blocking** label.'" "$REPO" author)"
+# Under a wrapper the body gh gets isn't the word the hook read, so it isn't cut.
+hook 2 "author re-labels through eval with the body re-quoted" "$(bash_in "eval gh api repos/o/r/pulls/3/comments/9/replies -f 'body=\"**now blocking** y\"'" "$REPO" author)"
+hook 2 "author re-labels through bash -c with the body re-quoted" "$(bash_in "bash -c 'gh api repos/o/r/pulls/3/comments/9/replies -f body=\"**now blocking** y\"'" "$REPO" author)"
 hook 2 "author re-labels through /dev/fd and an input redirect on gh" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@/dev/fd/255 255<$WORK/relabel-reply.md" "$REPO" author)"
 hook 2 "author re-labels through /proc/self/fd and a read-write redirect" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@/proc/self/fd/255 255<>$WORK/relabel-reply.md" "$REPO" author)"
 hook 2 "author re-labels through /dev/stdin piped from a file" "$(bash_in "cat $WORK/relabel-reply.md | gh api repos/o/r/pulls/3/comments/9/replies -F body=@/dev/stdin" "$REPO" author)"
