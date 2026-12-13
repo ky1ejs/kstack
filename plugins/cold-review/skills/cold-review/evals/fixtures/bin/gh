@@ -18,6 +18,13 @@ set -euo pipefail
 #   GH_RESOLVE_LOG : file each resolved thread's node ID is appended to
 #   GH_GRAPHQL_REFUSE : if set, every GraphQL call fails like a proxy that
 #                    refuses GraphQL
+#   GH_REPLY_LOGIN : the account a thread reply comes back as (user.login);
+#                    default reviewer-bot, the account the fixtures' findings
+#                    come from
+#   GH_USER_LOGIN  : the account `gh api user` answers with; default
+#                    reviewer-bot
+#   GH_USER_REFUSE : if set, `gh api user` fails like a GitHub App's
+#                    installation token does
 #
 # Review threads come from the fixture's reviews.json, comments.json and
 # threads.json.
@@ -120,6 +127,13 @@ case "$ENDPOINT" in
     else
       jq -n '{data: {repository: {pullRequest: {reviewThreads: {pageInfo: {hasNextPage: false, endCursor: null}, nodes: []}}}}}'
     fi
+    ;;
+  user)
+    if [[ -n "${GH_USER_REFUSE:-}" ]]; then
+      echo "gh: Resource not accessible by integration (HTTP 403)" >&2
+      exit 1
+    fi
+    jq -n --arg login "${GH_USER_LOGIN:-reviewer-bot}" '{login: $login}' | emit
     ;;
   */pulls/*/comments/*/replies)
     id=${ENDPOINT%/replies}; id=${id##*/}

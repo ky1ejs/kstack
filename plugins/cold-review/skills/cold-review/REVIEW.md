@@ -121,7 +121,9 @@ Apply the same test to every earlier finding still open. One that was blocking a
 
 If an earlier finding needs a new label, either way, check first that your account is the one that posted it, the author of its thread's first comment. A re-label from any other account changes nothing, so the thread's label and your counts would disagree, and raising the finding again would leave the old thread as it is. Your account is `gh api --hostname <host> user --jq .login`. If the accounts differ, post nothing, and stop and report to whoever started you: name both accounts and each finding that needs a new label, with the label it needs. They can run the review again under the earlier account, or decide how those findings are handled.
 
-If that call is refused, as it is for a GitHub App's installation token, and you can't tell your account another way, find it from your first re-label instead. Post that reply before you build the review. `gh api` prints the new reply, and its `user.login` is your account. If it matches the finding's account, the re-label counts: post the others and go on. If it doesn't, that reply changes nothing. Post nothing more, and stop and report as above, saying that you posted one re-label reply that doesn't count.
+If that call is refused, as it is for a GitHub App's installation token, and you can't tell your account another way, find it from your first re-label instead. Post that reply before you build the review. `gh api` prints the new reply, and its `user.login` is your account. If it matches that finding's account, the re-label counts. Check every other finding that needs a new label against the same account before you post its re-label. Wherever the accounts differ, post nothing more, and stop and report as above, naming each re-label reply you posted and whether it counts.
+
+If you were asked for a draft, post no re-label either. Return each one with its thread and text beside the draft. Whoever posts the review posts them first, checking the account as this section says.
 
 Say in the summary which round this is, and that the narrower bar applied.
 
