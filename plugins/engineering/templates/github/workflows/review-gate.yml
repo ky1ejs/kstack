@@ -1,3 +1,4 @@
+# Source: https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/templates/github/workflows/review-gate.yml. check-copies.sh compares a repo's copy with it.
 name: Review gate
 
 # Sets the review-gate status that the default branch's ruleset requires on every PR. It passes when an admin approved the PR's

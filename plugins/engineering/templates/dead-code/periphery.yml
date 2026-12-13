@@ -1,3 +1,4 @@
+# Source: https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/templates/dead-code/periphery.yml. check-copies.sh compares a repo's copy with it.
 # Periphery: unused declarations in Swift. Copy to .periphery.yml at the root of
 # the Xcode project's folder. See any-tech.md and apple.md in the engineering
 # rules (Dead code).

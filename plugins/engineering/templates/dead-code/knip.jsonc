@@ -1,3 +1,4 @@
+// Source: https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/templates/dead-code/knip.jsonc. check-copies.sh compares a repo's copy with it.
 // Knip: unused files, exports and dependencies in a TypeScript or JavaScript
 // package. Copy to knip.jsonc beside the package's package.json. See any-tech.md
 // in the engineering rules (Dead code).

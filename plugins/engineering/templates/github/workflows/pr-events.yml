@@ -1,3 +1,4 @@
+# Source: https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/templates/github/workflows/pr-events.yml. check-copies.sh compares a repo's copy with it.
 name: PR events
 
 # Starts the Review gate workflow when a PR into the default branch changes or is reviewed. It runs as it is on the

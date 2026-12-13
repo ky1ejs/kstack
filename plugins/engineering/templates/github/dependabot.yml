@@ -1,3 +1,4 @@
+# Source: https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/templates/github/dependabot.yml. check-copies.sh compares a repo's copy with it.
 # Copy to .github/dependabot.yml. Keep the github-actions entry in every repo:
 # it is what moves the commit SHAs that workflows pin actions to. Add one entry
 # per package manager the repo uses, like the npm example below, and delete

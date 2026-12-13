@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Source: https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/checks/check-dead-code.sh. check-copies.sh compares a repo's copy with it.
 # Checks that every TypeScript, JavaScript, Swift and Go part of a repo has a
 # dead code checker set up, and that a CI workflow runs one. Rule: "CI fails on
 # dead code in every app, service and package" (any-tech.md, Dead code; a

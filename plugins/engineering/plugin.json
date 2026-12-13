@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "engineering",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Engineering defaults, each with its reason, for starting or extending a project, and three rules every repo follows: dead code checks on every app and service, APIs declared in a schema with server and client code generated from it, and CI that tests only the targets a change affects. Covers shipping, repository layout and scripts, when to add a dependency and how to work its major updates, designing so an agent can verify its own work, tokens and secrets, GitHub repository setup, and iOS and macOS setup. Installed, it points every session at the rules; one line in a repo's AGENTS.md does the same without it",
   "author": {
     "name": "Kyle Satti",

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Source: https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/checks/verify-release-artifacts.sh. check-copies.sh compares a repo's copy with it.
 # Checks that every expected release artifact exists and passes verification.
 # Rule: "A release is complete only when every expected artifact exists and
 # passes verification" (any-tech.md), and "Verify the shipped artifact in the

@@ -34,6 +34,7 @@ engineering/
     check-actions-pinned.sh         every GitHub Actions reference pinned to a commit SHA
     check-github-repo.sh            a GitHub repo's settings against github.md; read-only, prints fixes with --plan
     check-dead-code.sh              every TypeScript, JavaScript, Swift and Go part has a dead code checker, and a workflow runs one per stack
+    check-copies.sh                 each file a repo copied from this plugin against the plugin's current version
   templates/engineering-checks.yml  GitHub Actions workflow that runs the repo checks
   templates/affected-ci.yml         CI that tests only affected targets, a schema change testing every side, with one aggregate required job
   templates/github/                 rulesets, Dependabot config, release notes config, review gate and labeler workflows and script, labeler config
@@ -49,7 +50,7 @@ To add an area, such as a web or backend stack, add a file beside `any-tech.md` 
 
 Installed and enabled, the plugin adds this to the start of every session, with the path filled in:
 
-> Engineering rules are installed. Before you start a project, write or change code, add or upgrade a dependency, change CI or the repo's settings, the build or a release, add or change a token or secret, add a platform service, or review a pull request, read the `engineering` skill's index at `<plugin>/skills/engineering/SKILL.md` and the area files beside it that your task touches. Where the repo's own agent guidance or decision records differ, the repo wins.
+> Engineering rules are installed. Before you start a project, write or change code, add or upgrade a dependency, change CI or the repo's settings, the build or a release, add or change a token or secret, add a platform service, write a repo's agent guidance, or review a pull request, read the `engineering` skill's index at `<plugin>/skills/engineering/SKILL.md` and the area files beside it that your task touches. Where the repo's own agent guidance or decision records differ, the repo wins.
 
 `hooks/session-context.sh` prints it in each agent's hook format; `cursor/rules/engineering.mdc` holds the same text, and the tests keep the two the same. Change both together. Why a pointer and not the rules, and why a rule for Cursor, is in [decision record 0004](../../docs/decisions/0004-engineering-plugin-points-sessions-at-its-rules.md).
 
@@ -67,8 +68,10 @@ Checked on 2026-12-12. "Live" means run in that agent; "docs" means read from th
 For sessions without the plugin, add this line to the repo's `AGENTS.md`, under a heading such as "Rules" or at the end. It is the only text it needs; the rules stay in this plugin, so a change here reaches every repo without copying.
 
 ```
-- Engineering rules: before you start a project, write or change code, add or upgrade a dependency, change CI or the repo's settings, the build or a release, add or change a token or secret, add a platform service, or review a pull request, read the `engineering` skill's index and the areas your task touches. If that skill isn't installed, read https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/skills/engineering/SKILL.md and the area files beside it.
+- Engineering rules: before any engineering work in this repo, or a pull request review, read the `engineering` skill's index and the areas your task touches; the index says when each area applies. If that skill isn't installed, read https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/skills/engineering/SKILL.md and the area files beside it.
 ```
+
+The line names no list of tasks, so it doesn't fall behind when the rules cover a new kind of work: the skill's index says what each area covers. A repo with an older line that lists tasks (start a project, write or change code, and so on) can swap it for this one.
 
 The address follows `main`, so a repo always gets the current rules; it needs the session to have web access. A session that has both the plugin and the line gets the pointer twice, which is harmless.
 
@@ -116,7 +119,13 @@ The rules work without these. A repo that wants the rules a script can see enfor
 2. Copy `templates/engineering-checks.yml` to `.github/workflows/engineering-checks.yml`, delete the jobs it doesn't want, and pin each action to a commit SHA as its comments say.
 3. Add `bash scripts/engineering/verify-release-artifacts.sh` with every shipped artifact to the release job, after the build and before upload.
 
-The repo keeps its own copy, so the checks change only when someone copies them again, the same as any pinned dependency. Nothing here needs the agent loop or its harness. The scripts need bash, git, grep and awk, and artifact verification also needs unzip. Apple artifacts need a macOS runner; elsewhere the check fails rather than skips. A `.zip` with no app inside is a plain artifact and passes on any runner.
+The repo keeps its own copy, so the checks change only when someone copies them again, the same as any pinned dependency. Each script and template names its source on a `Source:` line in its first five lines. To see which copies have fallen behind the plugin, copy `checks/check-copies.sh` too and run it:
+
+```
+bash scripts/engineering/check-copies.sh
+```
+
+It prints `current`, `differs` or `can't read` for each file with a `Source:` line, and the command that shows a copy's diff. It refuses a `Source:` line that isn't a plain address on kstack's `main` (`bad source`), and also checks the `Engineering rules:` line in each `AGENTS.md` and `CLAUDE.md`. Keep the line when you copy a file, and refresh a copy by copying it again. Action pins (`@<commit sha> # v…`) don't count as a difference. A copy you changed on purpose, such as `review-gate.cjs` with its merge method set, `pr-events.yml` with another default branch, or `labeler.yml` and `dependabot.yml` with the repo's own entries, always shows as differing, so read its diff for upstream changes. Don't make it a required check: a new plugin version would fail every pull request. Nothing here needs the agent loop or its harness. The scripts need bash, git, grep and awk, `check-copies.sh` also needs curl, and artifact verification also needs unzip. Apple artifacts need a macOS runner; elsewhere the check fails rather than skips. A `.zip` with no app inside is a plain artifact and passes on any runner.
 
 | Rule | Check |
 |---|---|

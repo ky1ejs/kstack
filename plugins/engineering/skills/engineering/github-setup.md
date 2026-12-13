@@ -115,6 +115,8 @@ Copy into the repo:
 
 In `pr-events.yml`, replace `main` with `DEFAULT_BRANCH`. Replace each `<commit sha>` with the full SHA of the release named in the comment beside it, run the gate's tests in CI (`node --test .github/scripts/review-gate.test.cjs`), and give every workflow top-level `permissions:`. Merge this as a pull request before step 6, since the ruleset requires the `review-gate` status these workflows set.
 
+Keep the `Source:` line at the top of every file you copy here: the plugin's `checks/check-copies.sh` uses it to show when the repo's copy has fallen behind.
+
 In `labeler.yml`, list the repo's own platforms and services in place of the examples. Create each label it names before the next pull request after this one merges, one command per label, with the label's name and the folder it covers:
 
 ```

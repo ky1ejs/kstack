@@ -31,7 +31,7 @@ else
   where="the \`engineering\` skill's index"
 fi
 
-text="Engineering rules are installed. Before you start a project, write or change code, add or upgrade a dependency, change CI or the repo's settings, the build or a release, add or change a token or secret, add a platform service, or review a pull request, read $where and the area files beside it that your task touches. Where the repo's own agent guidance or decision records differ, the repo wins."
+text="Engineering rules are installed. Before you start a project, write or change code, add or upgrade a dependency, change CI or the repo's settings, the build or a release, add or change a token or secret, add a platform service, write a repo's agent guidance, or review a pull request, read $where and the area files beside it that your task touches. Where the repo's own agent guidance or decision records differ, the repo wins."
 
 json_string() { # escape backslashes, quotes and tabs for a JSON string
   printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e "s/$(printf '\t')/\\\\t/g"

@@ -1,3 +1,4 @@
+// Source: https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/templates/github/scripts/review-gate.cjs. check-copies.sh compares a repo's copy with it.
 // The review gate, run by .github/workflows/review-gate.yml through actions/github-script. See github.md in the engineering rules (Review gate).
 //
 // The default branch's ruleset requires the review-gate commit status. It passes when an admin approved the PR's latest commit,

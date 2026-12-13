@@ -1,3 +1,4 @@
+# Source: https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/templates/github/workflows/pr-labels.yml. check-copies.sh compares a repo's copy with it.
 name: PR labels
 
 # Labels each PR with the platforms and services it changes, from .github/labeler.yml. Started by PR events, like the

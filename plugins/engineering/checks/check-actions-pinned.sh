@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Source: https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/checks/check-actions-pinned.sh. check-copies.sh compares a repo's copy with it.
 # Checks that every GitHub Actions step and reusable workflow is pinned to a
 # full commit SHA. Rule: "Pin it to an exact version or revision" (any-tech.md,
 # Dependencies). A tag such as v4 can be moved to other code; a commit SHA
