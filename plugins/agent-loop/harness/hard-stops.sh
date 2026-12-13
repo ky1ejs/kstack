@@ -21,6 +21,8 @@
 # This is a short deny list, not a sandbox. It reads the command as text:
 # quotes and backslashes are dropped, the text is cut into segments at
 # ; & | ( ) backticks and newlines, and each segment's words are matched.
+# A reply's body and the files it reads from are the exception: the command
+# is split the way the shell splits it (SCAN_AWK), so a body is read whole.
 # When it can't tell, it refuses. A determined bypass (a script that pushes, a
 # variable that holds the branch) gets past it: the repo host's branch rules
 # are the guard for pushes and merges, and harness/branch-rules.sh checks
@@ -283,10 +285,12 @@ data_free_text() {
 }
 
 # segments <text>: one segment per line, quotes and backslashes dropped, cut
-# at ; & | ( ) backticks and newlines.
+# at ; & | ( ) backticks and newlines. A line that ends in an odd number of
+# backslashes goes on, as in the shell.
 segments() {
   # shellcheck disable=SC2020 # one character for one, on purpose
-  printf '%s\n' "$1" | sed -E 's/[0-9]*>&[0-9-]*/ /g; s/&>/>/g; s/[0-9]+>/>/g' \
+  printf '%s\n' "$1" | awk '{ t = $0; n = 0; while (sub(/\\$/, "", t)) n++
+      if (n % 2) printf "%s", substr($0, 1, length($0) - 1); else print }' | sed -E 's/[0-9]*>&[0-9-]*/ /g; s/&>/>/g; s/[0-9]+>/>/g' \
     | tr -d "\"'\\\\" | tr ';&|()`' '\n\n\n\n\n\n' \
     | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//' | grep -v '^$'
 }
@@ -456,6 +460,9 @@ gh_api_parts() {
       --method=*) method=$(printf '%s' "${w#--method=}" | tr '[:lower:]' '[:upper:]') ;;
       -f|-F|--field|--raw-field|--input) input=1; skip=1 ;;
       -f*|-F*|--field=*|--raw-field=*|--input=*) input=1 ;;
+      # -i, gh api's one short flag without a value, may lead a group.
+      -i*[fF]) case "$(printf '%s' "${w#-}" | tr -d i)" in f|F) input=1; skip=1 ;; esac ;;
+      -i*[fF]*) case "$(printf '%s' "${w#-}" | tr -d i)" in [fF]*) input=1 ;; esac ;;
       -H|--header|-q|--jq|-t|--template|-p|--preview|--hostname|--cache) skip=1 ;;
       -*) ;;
       *) if [ -z "$API_ENDPOINT" ]; then API_ENDPOINT=${w%%\?*}; API_ENDPOINT=${API_ENDPOINT#/}; fi ;;
@@ -467,6 +474,219 @@ gh_api_parts() {
   fi
 }
 
+# --- reading a command as the shell splits it ---------------------------------
+#
+# segments() drops quotes, so it can't tell where a quoted body ends. The reply
+# checks below read the command with scan_text instead, which splits words the
+# way the shell does: single and double quotes, backslashes, $(...), backticks
+# and heredocs. Commands are numbered from 0, split at ; & | ( ) and newlines.
+# It prints one line per item, fields cut by tabs, words escaped (see esc):
+#   W <cmd> <flags> :<word>       a word
+#   R <cmd> <flags> :<path>       the target of >, >|, &>, >&file or <> (A: of >>)
+#   L <cmd>                       the command reads a file through < or <(...)
+#   H <cmd>                       the command has a heredoc or a here-string
+#   X <cmd>                       one of them the shell expands: an unquoted
+#                                 heredoc with $, a backtick or \ in its body,
+#                                 or a here-string with an expansion
+#   S <cmd> <flags> :<word>       a here-string's word
+#   P <cmd>                       the command pipes into the next one
+#   F <cmd> <kind> <start> <end> <flags> :<key> :<value>
+#                                 a gh field: kind f (-f/--raw-field), F
+#                                 (-F/--field) or I (--input <path>, no key);
+#                                 start and end are the word's place in the text
+#   ERR                           a quote or $( ) is never closed
+# flags is two digits: the first is 1 when the word has $, a backtick or an
+# unquoted * ? [ { (the shell may change it), the second is 1 when it had quotes.
+# Heredoc bodies are skipped: they are stdin, not words.
+# gh api's one short flag without a value, -i, may lead a group: -iF k=v is -F.
+# shellcheck disable=SC2016 # awk program, not shell
+SCAN_AWK='
+function esc(v,   o, k, ch) {
+  o = ""
+  for (k = 1; k <= length(v); k++) {
+    ch = substr(v, k, 1)
+    if (ch == "\\") o = o "\\\\"
+    else if (ch == "\n") o = o "\\n"
+    else if (ch == "\t") o = o "\\t"
+    else o = o ch
+  }
+  return o
+}
+function newcmd() { idx++; prev = ""; expect = "" }
+# subst: copy a $..., $(...), ${...} or `...` at i into the word.
+function subst(   ch, depth, j) {
+  ch = substr(s, i, 1)
+  if (ch == "`") {
+    j = i + 1
+    while (j <= n && substr(s, j, 1) != "`") { if (substr(s, j, 1) == "\\") j++; j++ }
+    if (j > n) return 0
+    W_val = W_val substr(s, i, j - i + 1); i = j + 1; return 1
+  }
+  ch = substr(s, i + 1, 1)
+  if (ch == "(" || ch == "{") {
+    depth = 0; j = i + 1
+    while (j <= n) {
+      if (substr(s, j, 1) == ch) depth++
+      else if (substr(s, j, 1) == (ch == "(" ? ")" : "}")) { depth--; if (depth == 0) break }
+      j++
+    }
+    if (j > n) return 0
+    W_val = W_val substr(s, i, j - i + 1); i = j + 1; return 1
+  }
+  W_val = W_val "$"; i++; return 1
+}
+# readword: read the word at i into W_val, W_start, W_end, W_exp, W_quoted.
+function readword(   ch, nx, q) {
+  W_start = i; W_val = ""; W_exp = 0; W_quoted = 0; q = 0
+  while (i <= n) {
+    ch = substr(s, i, 1)
+    if (q == 0) {
+      if (ch == " " || ch == "\t" || ch == "\n" || ch == ";" || ch == "&" || ch == "|" || ch == "(" || ch == ")" || ch == "<" || ch == ">") break
+      if (ch == "\\") {
+        nx = substr(s, i + 1, 1)
+        if (nx == "\n") { i += 2; continue }
+        W_quoted = 1; W_val = W_val nx; i += 2; continue
+      }
+      if (ch == "\047") { q = 1; W_quoted = 1; i++; continue }
+      if (ch == "\"") { q = 2; W_quoted = 1; i++; continue }
+      if (ch == "$" || ch == "`") { W_exp = 1; if (!subst()) return 0; continue }
+      if (ch == "*" || ch == "?" || ch == "[" || ch == "{") W_exp = 1
+      W_val = W_val ch; i++; continue
+    }
+    if (q == 1) { if (ch == "\047") q = 0; else W_val = W_val ch; i++; continue }
+    if (ch == "\"") { q = 0; i++; continue }
+    if (ch == "\\") {
+      nx = substr(s, i + 1, 1)
+      if (nx == "\n") { i += 2; continue }
+      if (nx == "$" || nx == "`" || nx == "\"" || nx == "\\") { W_val = W_val nx; i += 2; continue }
+      W_val = W_val ch; i++; continue
+    }
+    if (ch == "$" || ch == "`") { W_exp = 1; if (!subst()) return 0; continue }
+    W_val = W_val ch; i++
+  }
+  if (q != 0) return 0
+  W_end = i - 1
+  return 1
+}
+# skip_heredocs: from i, the start of the line after <<, skip each body.
+function skip_heredocs(   k, j, line) {
+  for (k = 1; k <= nh; k++) {
+    while (i <= n) {
+      j = index(substr(s, i), "\n")
+      if (j == 0) { line = substr(s, i); i = n + 1 } else { line = substr(s, i, j - 1); i += j }
+      if (hdash[k]) sub(/^\t+/, "", line)
+      if (line == hdel[k]) break
+      if (!hq[k] && !hx[k] && line ~ /[$`\\]/) { print "X\t" hidx[k]; hx[k] = 1 }
+    }
+  }
+  nh = 0
+}
+{ s = s $0 "\n" }
+END {
+  n = length(s); i = 1; idx = 0; prev = ""; expect = ""; nh = 0
+  while (i <= n) {
+    c = substr(s, i, 1)
+    if (c == " " || c == "\t") { i++; continue }
+    if (c == "\\" && substr(s, i + 1, 1) == "\n") { i += 2; continue }
+    if (c == "\n") { i++; if (nh > 0) skip_heredocs(); newcmd(); continue }
+    if (c == "#") { j = index(substr(s, i), "\n"); i = (j == 0) ? n + 1 : i + j - 1; continue }
+    if (c == "&" && substr(s, i + 1, 1) == ">") {
+      i += 2; expect = "R"
+      if (substr(s, i, 1) == ">") { i++; expect = "A" }
+      continue
+    }
+    if (c == ";" || c == "&" || c == "(" || c == ")") {
+      if ((c == "&" || c == ";") && substr(s, i + 1, 1) == c) i++
+      i++; newcmd(); continue
+    }
+    if (c == "|") {
+      if (substr(s, i + 1, 1) == "|") { i += 2; newcmd(); continue }
+      if (substr(s, i + 1, 1) == "&") i++
+      print "P\t" idx; i++; newcmd(); continue
+    }
+    if (c == ">") {
+      i++; d = substr(s, i, 1); expect = "R"
+      if (d == ">") { i++; expect = "A" }
+      else if (d == "|") i++
+      else if (d == "&") { i++; expect = "G" }
+      continue
+    }
+    if (c == "<") {
+      if (substr(s, i + 1, 1) == "<") {
+        print "H\t" idx
+        if (substr(s, i + 2, 1) == "<") { i += 3; expect = "S"; continue }
+        i += 2; dash = 0
+        if (substr(s, i, 1) == "-") { dash = 1; i++ }
+        while (substr(s, i, 1) == " " || substr(s, i, 1) == "\t") i++
+        if (!readword()) { print "ERR"; exit }
+        nh++; hdel[nh] = W_val; hdash[nh] = dash; hq[nh] = W_quoted; hidx[nh] = idx; hx[nh] = 0
+        continue
+      }
+      print "L\t" idx
+      i++; d = substr(s, i, 1)
+      if (d == "(") continue
+      if (d == ">") { i++; expect = "R"; continue }
+      if (d == "&") i++
+      expect = "D"; continue
+    }
+    if (!readword()) { print "ERR"; exit }
+    if (W_end < W_start) continue
+    # The 2 in 2>file is a descriptor, not a word.
+    if (!W_quoted && W_val ~ /^[0-9]+$/ && (substr(s, i, 1) == ">" || substr(s, i, 1) == "<")) continue
+    fl = W_exp "" W_quoted
+    if (expect == "R" || expect == "A") { print expect "\t" idx "\t" fl "\t:" esc(W_val); expect = ""; continue }
+    if (expect == "S") {
+      print "S\t" idx "\t" fl "\t:" esc(W_val)
+      if (W_exp) print "X\t" idx
+      expect = ""; continue
+    }
+    if (expect == "D") { expect = ""; continue }
+    # >&word: a descriptor (2, -) or, like &>, a file.
+    if (expect == "G") { expect = ""; if (W_val !~ /^([0-9]+|-)$/) print "R\t" idx "\t" fl "\t:" esc(W_val); continue }
+    g = W_val
+    if (g ~ /^-i+[fF]/) sub(/^-i+/, "-", g)
+    kind = ""; rest = g
+    if (prev == "-f" || prev == "--raw-field") kind = "f"
+    else if (prev == "-F" || prev == "--field") kind = "F"
+    else if (prev == "--input") kind = "I"
+    else if (g ~ /^--raw-field=/) { kind = "f"; rest = substr(g, 13) }
+    else if (g ~ /^--field=/) { kind = "F"; rest = substr(g, 9) }
+    else if (g ~ /^--input=/) { kind = "I"; rest = substr(g, 9) }
+    else if (g ~ /^-[fF]./) { kind = (substr(g, 2, 1) == "f") ? "f" : "F"; rest = substr(g, 3); sub(/^=/, "", rest) }
+    if (kind == "I") {
+      print "F\t" idx "\tI\t" W_start "\t" W_end "\t" fl "\t:\t:" esc(rest); prev = ""; continue
+    }
+    if (kind != "" && index(rest, "=") > 0) {
+      j = index(rest, "=")
+      print "F\t" idx "\t" kind "\t" W_start "\t" W_end "\t" fl "\t:" esc(substr(rest, 1, j - 1)) "\t:" esc(substr(rest, j + 1))
+      prev = ""; continue
+    }
+    print "W\t" idx "\t" fl "\t:" esc(W_val)
+    prev = g
+  }
+}'
+TAB=$(printf '\t')
+SCAN=""
+SCANNED=0
+# scan_text: SCAN holds TEXT read by SCAN_AWK. 1 when a quote is never closed.
+scan_text() {
+  if [ "$SCANNED" = 0 ]; then
+    SCAN=$(printf '%s\n' "$TEXT" | LC_ALL=C awk "$SCAN_AWK")
+    SCANNED=1
+  fi
+  ! printf '%s\n' "$SCAN" | grep -qx ERR
+}
+# scan_lines <awk condition>: the SCAN lines that match, fields $1, $2, ...
+scan_lines() { printf '%s\n' "$SCAN" | LC_ALL=C awk -F "$TAB" "$1"; }
+scan_has() { [ -n "$(scan_lines "\$1 == \"$1\" && \$2 == \"$2\"")" ]; }
+# unesc <:escaped>: the word as the shell sees it.
+unesc() { printf '%b' "${1#:}"; }
+# text_without <start> <end>: TEXT with those characters cut, in the same
+# units SCAN_AWK counted them in.
+text_without() {
+  printf '%s\n' "$TEXT" | LC_ALL=C awk -v a="$1" -v b="$2" '{ s = s $0 "\n" } END { printf "%s", substr(s, 1, a - 1) " " substr(s, b + 1) }'
+}
+
 # opens_with_relabel: true when the text on stdin opens, after any space, with
 # a re-label marker. It uses the same jq test as relabel in cold-review's
 # lib/cold-reviews.jq, so the two agree on what space may come first.
@@ -476,51 +696,384 @@ opens_with_relabel() {
   jq -Rse 'test("^\\s*\\*\\*now (non-)?blocking\\*\\*")' >/dev/null 2>&1
 }
 
-# marker_in_cmd: true when the command text carries a re-label marker anywhere.
-# Used where the reply's body can't be read before the command runs.
+# has_marker: true when the text on stdin carries a re-label marker anywhere.
+has_marker() { grep -Fq -e '**now non-blocking**' -e '**now blocking**'; }
+
+# marker_in_cmd: true when the command carries a re-label marker anywhere:
+# in its text, or in its words as the shell reads them, each command's words
+# joined by a space as echo joins them ('**now'' blocking**', echo '**now'
+# 'blocking**'). Used where the reply's body can't be read before it runs.
+# shellcheck disable=SC2016 # awk program, not shell
 marker_in_cmd() {
-  printf '%s\n' "$CMD" | grep -Fq -e '**now non-blocking**' -e '**now blocking**'
+  printf '%s\n' "$CMD" | has_marker && return 0
+  scan_text || true
+  printf '%b' "$(scan_lines '$1 == "W" || $1 == "S" { o[$2] = o[$2] " " substr($4, 2) } END { for (k in o) print o[k] }')" | has_marker
 }
 
-# reply_relabels <segment>: 0 when a PR comment or reply posted through the API
-# opens with a re-label marker, 1 when it doesn't, and 2 when it names a body
-# file the hook can't read. A body the hook can read is checked only at its
-# start: an inline body=, a -F body=@<file>, or an --input <file> whose JSON
-# body does. Where it can't read the body before the command runs, any marker
-# in the command counts: a body on stdin, an inline body made by $(...) or a
-# variable, and a body file, which the same command may write. A segment whose
-# inline body it read is added to READ_REPLY_SEGS, so the whole-command check
-# leaves a marker partway through that body alone.
-READ_REPLY_SEGS=""
-body_file_readable() {
-  case "$1" in /*|"~"*) ;; *) [ "$MOVES" = 1 ] && return 1 ;; esac
-  [ -r "$(abs_path "$1")" ]
+# cmd_inline <cmd>: the command's output is its words as marker_in_cmd reads
+# them, and nothing else in the text can change what it runs
+# (only_writes_and_gh).
+cmd_inline() { only_writes_and_gh && cmd_inline_words "$1"; }
+
+# cmd_inline_words <cmd>: the command alone is one of these: echo (or echo -n)
+# with no backslash, since some shells' echo reads escapes; printf with one
+# argument and no \ or %, which would turn into other text; or a bare cat fed
+# by a heredoc or here-string the shell doesn't expand. Nothing the shell
+# expands, in any case.
+cmd_inline_words() {
+  local k=$1 t c fl w v first="" ffl="" args=0
+  scan_has L "$k" && return 1
+  scan_has X "$k" && return 1
+  while IFS=$TAB read -r t c fl w; do
+    [ -n "$t" ] || continue
+    v=$(unesc "$w")
+    if [ -z "$ffl" ]; then first=$v; ffl=$fl; continue; fi
+    case "$fl" in 1?) return 1 ;; esac
+    case "$v" in *\\*) return 1 ;; esac
+    case "$first:$args:$v" in
+      echo:0:-n) continue ;;
+      echo:0:-*|printf:0:-*) return 1 ;;
+      printf:*:*%*) return 1 ;;
+    esac
+    args=$((args + 1))
+  done <<WORDS_EOF
+$(scan_lines "\$1 == \"W\" && \$2 == \"$k\"")
+WORDS_EOF
+  case "$ffl" in 1?) return 1 ;; esac
+  case "$first" in
+    echo) return 0 ;;
+    printf) [ "$args" = 1 ] ;;
+    cat) [ "$args" = 0 ] && scan_has H "$k" ;;
+    *) return 1 ;;
+  esac
 }
-reply_relabels() {
-  local seg=$1 body file
-  case " $seg " in
-    *" --input - "*|*" --input=- "*|*"body=@- "*) marker_in_cmd && return 0; return 1 ;;
-  esac
-  file=$(printf '%s\n' "$seg" | sed -nE 's/.*--input[ =]([^ ]+).*/\1/p')
-  if [ -n "$file" ] && [ "$file" != - ]; then
-    marker_in_cmd && return 0
-    body_file_readable "$file" || return 2
-    jq -r '.body // empty' "$(abs_path "$file")" 2>/dev/null | opens_with_relabel && return 0
+
+# only_writes_and_gh: every command in the text is one cmd_inline_words
+# accepts, but for one gh call. Anything else (source, eval, hash, export, a
+# function) could change what echo, printf or cat run, so no stdin written in
+# the command is trusted. A -f or -F word outside the gh call counts as
+# anything else: cmd_inline_words reads only plain words.
+ONLY_WRITES=""
+# shellcheck disable=SC2016 # awk program, not shell
+only_writes_and_gh() {
+  local k ghs=0
+  if [ -z "$ONLY_WRITES" ]; then
+    ONLY_WRITES=yes
+    for k in $(scan_lines '($1 == "W" || $1 == "F") && !($2 in seen) { seen[$2] = 1; print $2 }'); do
+      if [ "$(unesc "$(scan_lines "\$1 == \"W\" && \$2 == \"$k\" { print \$4; exit }")")" = gh ]; then
+        ghs=$((ghs + 1)); [ "$ghs" = 1 ] && continue
+      elif ! scan_has F "$k" && cmd_inline_words "$k"; then continue
+      fi
+      ONLY_WRITES=no; break
+    done
   fi
-  file=$(printf '%s\n' "$seg" | sed -nE 's/.*(-F|--field)[ =]?body=@([^ ]+).*/\2/p')
-  if [ -n "$file" ] && [ "$file" != - ]; then
-    marker_in_cmd && return 0
-    body_file_readable "$file" || return 2
-    opens_with_relabel <"$(abs_path "$file")" && return 0
-  fi
-  body=$(printf '%s\n' "$seg" | sed -nE 's/.*(-f|-F|--field|--raw-field)[ =]?body=([^@].*)/\2/p')
-  case "$body" in
-    '$'*) marker_in_cmd && return 0 ;;
-    ?*) printf '%s' "$body" | opens_with_relabel && return 0
-        READ_REPLY_SEGS="$READ_REPLY_SEGS
-$seg" ;;
-  esac
+  [ "$ONLY_WRITES" = yes ]
+}
+
+# json_escapes: the command holds a JSON \u escape, which gh reads in an
+# --input body as another character: \u002a is a *.
+json_escapes() { printf '%s\n' "$CMD" | grep -q '\\u'; }
+
+# names_file <flags> <word> <file name>: the word may name the file. A word
+# the shell may change could name anything.
+names_file() {
+  case "$1" in 1?) return 0 ;; esac
+  case "$2" in "$3"|*/"$3"|*[=:]"$3") return 0 ;; esac
   return 1
+}
+
+# file_rewritten <path> <cmd>: some command in this one may change the file,
+# so what the hook reads now may not be what gh posts. Beside the gh call
+# <cmd>, only commands that read or delete files are trusted (READ_ONLY_CMDS);
+# any other (cp, sed -i, curl -o, another gh command...) counts, and so do a
+# redirect into the file (or a link to it) and a $(...), backtick or <(...)
+# anywhere, which runs before gh reads it. Order doesn't matter: a loop can run a later command
+# first.
+READ_ONLY_CMDS=" cat head tail wc ls grep jq diff test true echo printf pwd date rm rmdir unlink "
+# shellcheck disable=SC2016 # awk conditions, not shell
+file_rewritten() {
+  local base=${1##*/} t c fl w
+  printf '%s\n' "$CMD" | grep -Eq '\$\(|`|[<>]\(' && return 0
+  while IFS=$TAB read -r t c fl w; do
+    [ -n "$t" ] || continue
+    w=$(unesc "$w")
+    names_file "$fl" "$w" "$base" && return 0
+    # A link to the body file under another name.
+    [ -e "$(abs_path "$w")" ] && [ "$(abs_path "$w")" -ef "$(abs_path "$1")" ] && return 0
+  done <<NAMES_EOF
+$(scan_lines '$1 == "R" || $1 == "A"')
+NAMES_EOF
+  others_read_only "$2" || return 0
+  return 1
+}
+
+# stdin_in_cmd <cmd>: the command's stdin is text written in the command: a
+# heredoc or here-string the shell doesn't expand, or a pipe from a command
+# cmd_inline accepts.
+stdin_in_cmd() {
+  scan_has L "$1" && return 1
+  scan_has X "$1" && return 1
+  scan_has H "$1" && return 0
+  [ "$1" -gt 0 ] && scan_has P "$(($1 - 1))" && cmd_inline "$(($1 - 1))"
+}
+
+# path_usable <flags> <path>: a body file the hook can read as gh will: a
+# regular file, at a path with no space or expansion, absolute or with no cd
+# before it.
+path_usable() {
+  local p
+  case "$1" in 1?) return 1 ;; esac
+  case "$2" in ''|*[[:space:]]*) return 1 ;; esac
+  # gh opens the path as written. abs_path expands ~, which the shell may not
+  # have, and folds .. as text, where the system follows a link first.
+  case "$2" in "~"*|..|../*|*/..|*/../*) return 1 ;; esac
+  case "$2" in /*) ;; *) [ "$MOVES" = 1 ] && return 1 ;; esac
+  p=$(abs_path "$2")
+  [ -f "$p" ] && [ -r "$p" ] && ! per_process_path "$p"
+}
+
+# per_process_path <abs path>: the path, or a link on the way to the file it
+# names, is under /dev or /proc, where a name such as /dev/fd/3 or
+# /proc/self/fd/0 opens a different file in gh's process than in the hook's.
+per_process_path() {
+  local p=$1 d t n=0
+  while :; do
+    case "$p" in /dev/*|/proc/*) return 0 ;; esac
+    d=$(cd -P "$(dirname "$p")" 2>/dev/null && pwd -P) || return 0
+    p="$d/$(basename "$p")"
+    case "$p" in /dev/*|/proc/*) return 0 ;; esac
+    [ -L "$p" ] || return 1
+    n=$((n + 1)); [ "$n" -le 16 ] || return 0
+    t=$(readlink "$p") || return 0
+    case "$t" in /*) p=$t ;; *) p="$d/$t" ;; esac
+  done
+}
+
+# check_source <kind> <cmd> <start> <end> <flags> <value> <anywhere>: checks
+# one body source gh will read (see reply_relabels for the codes). With
+# anywhere=1 a marker anywhere in a file counts, and an inline body is left to
+# marker_in_cmd. With anywhere=0 an inline body it read is cut from the text
+# the whole-command check reads (READ_BODY).
+# plain_cmd: the command uses only syntax the scanner reads as bash does, so
+# its words and the body it cut are the shell's. Outside quotes: letters,
+# digits, spaces, newlines, _ . / : = @ , + % ^ - ; & | and redirects (< or >
+# not before a parenthesis); single quotes; double quotes holding no $,
+# backtick or backslash; a backslash that ends a line; and heredocs (<<X,
+# <<'X' or <<"X", the first with no $, backtick or backslash in its body).
+# Anything else ($, a backtick, a backslash, #, brackets, braces,
+# globs, ~, !) could start a construct the scanner may end where the shell
+# doesn't, as an arithmetic << or a # inside [[ ]] does.
+plain_cmd() {
+  printf '%s\n' "$CMD" | LC_ALL=C awk '
+    { s = s $0 "\n" }
+    END {
+      n = length(s); i = 1; q = 0; nd = 0
+      while (i <= n) {
+        c = substr(s, i, 1)
+        t = t c
+        if (q == 1) { if (c == "\047") q = 0; i++; continue }
+        if (q == 2) {
+          if (c == "\"") q = 0
+          else if (c == "$" || c == "`" || c == "\\") exit 1
+          i++; continue
+        }
+        if (c == "\047") { q = 1; i++; continue }
+        if (c == "\"") { q = 2; i++; continue }
+        if (c == "\\" && substr(s, i + 1, 1) == "\n") { i += 2; continue }
+        if (c == "\n") {
+          i++
+          for (k = 1; k <= nd; k++) {
+            found = 0
+            while (i <= n) {
+              j = index(substr(s, i), "\n")
+              if (j == 0) { line = substr(s, i); i = n + 1 } else { line = substr(s, i, j - 1); i += j }
+              if (line == del[k]) { found = 1; break }
+              if (bare[k] && line ~ /[$`\\]/) exit 1
+            }
+            if (!found) exit 1
+          }
+          nd = 0; continue
+        }
+        if (c == "<" && substr(s, i + 1, 1) == "<") {
+          rest = substr(s, i + 2)
+          if (!match(rest, /^[ \t]*(\047[A-Za-z0-9_]+\047|"[A-Za-z0-9_]+"|[A-Za-z0-9_]+)/)) exit 1
+          # The delimiter is the whole word, so a quote right after it is refused.
+          if (substr(rest, RLENGTH + 1, 1) !~ /^[ \t\n;&|<>]$/) exit 1
+          d = substr(rest, RSTART, RLENGTH); bare[nd + 1] = (d !~ /[\047"]/)
+          gsub(/[ \t\047"]/, "", d)
+          del[++nd] = d; i += 2 + RLENGTH; continue
+        }
+        if (c == "<" || c == ">") { if (substr(s, i + 1, 1) == "(") exit 1; i++; continue }
+        if (c ~ /[A-Za-z0-9 \t_.\/:=@,+%^;&|-]/) { i++; continue }
+        exit 1
+      }
+      if (q != 0 || nd != 0) exit 1
+      # An alias changes how the shell reads the lines after it.
+      gsub(/[\047"\\]/, "", t)
+      if (t ~ /(^|[^A-Za-z0-9_])alias([^A-Za-z0-9_]|$)/) exit 1
+    }'
+}
+
+# may_read_file: with quotes and backslashes taken out, the command names a
+# file for gh (an @ or --input), so a command the hook can't split may still
+# pass gh a body file.
+may_read_file() { printf '%s\n' "$CMD" | tr -d "'\"\\\\" | grep -Eq -- '@|--input'; }
+
+# others_read_only <cmd>: every command but this one starts with a plain
+# word from READ_ONLY_CMDS, so none can write a file or stand in for gh (a
+# function, an alias, eval, source...).
+# shellcheck disable=SC2016 # awk conditions, not shell
+others_read_only() {
+  local c fl w first
+  while IFS=$TAB read -r c fl w; do
+    [ -n "$c" ] && [ "$c" != "$1" ] || continue
+    case "$fl" in 1?) return 1 ;; esac
+    first=$(unesc "$w")
+    case "$READ_ONLY_CMDS" in *" $first "*) ;; *) return 1 ;; esac
+  done <<FIRST_EOF
+$(scan_lines '$1 == "W" && !($2 in seen) { seen[$2] = 1; print $2 "\t" $3 "\t" $4 }')
+FIRST_EOF
+}
+
+check_source() {
+  local kind=$1 k=$2 fl=$5 val=$6 any=$7 path body is_gh
+  # gh reads the body as the hook does only when the command is gh itself,
+  # not a wrapper (bash -c, eval, xargs, env...) that may run something first.
+  is_gh=0
+  [ "$(unesc "$(scan_lines "\$1 == \"W\" && \$2 == \"$k\" { print \$4; exit }")")" = gh ] && is_gh=1
+  case "$kind:$val" in
+    I:*|F:@*) [ "$is_gh" = 1 ] || return 2 ;;
+  esac
+  case "$kind:$val" in
+    I:-|F:@-) { plain_cmd && others_read_only "$k"; } || return 2 ;;
+  esac
+  case "$kind:$val" in
+    I:-) stdin_in_cmd "$k" || return 2; json_escapes && return 4; return 1 ;;
+    F:@-) stdin_in_cmd "$k" || return 2; return 1 ;;
+    I:*) path=$val ;;
+    F:@*) path=${val#@} ;;
+    *)
+      [ "$any" = 1 ] && return 1
+      case "$fl" in 1?) return 1 ;; esac
+      printf '%s' "$val" | opens_with_relabel && return 0
+      # Unless the command is plain (plain_cmd) and every other command only
+      # reads or deletes files (others_read_only), the scanner may split it
+      # differently from bash: a sourced file can define an alias, and set -H
+      # turns on history expansion. Then the body isn't cut, and any marker in
+      # the command counts, as on main. So it does under a wrapper.
+      [ "$is_gh" = 1 ] || return 1
+      { plain_cmd && others_read_only "$k"; } || return 1
+      READ_BODY="$3 $4"
+      return 1 ;;
+  esac
+  # gh's own input redirect (255<file) can open the file a /dev/fd path names.
+  scan_has L "$k" && return 2
+  file_rewritten "$path" "$k" && return 3
+  # Unless the command is plain, the path the scanner read, or the commands it
+  # saw beside gh, may not be the shell's.
+  plain_cmd || return 2
+  path_usable "$fl" "$path" || return 2
+  path=$(abs_path "$path")
+  if [ "$kind" = I ]; then
+    if [ "$any" = 1 ]; then
+      body=$(jq -r '.. | strings' "$path" 2>/dev/null) || return 2
+      printf '%s\n' "$body" | has_marker && return 0
+    else
+      body=$(jq -r '.body // empty | strings' "$path" 2>/dev/null) || return 2
+      printf '%s' "$body" | opens_with_relabel && return 0
+    fi
+  elif [ "$any" = 1 ]; then
+    has_marker <"$path" && return 0
+  else
+    opens_with_relabel <"$path" && return 0
+  fi
+  return 1
+}
+
+# reply_relabels: for a PR comment or reply posted through the API. It reads
+# the whole command, since segments cut a body continued with \ off its gh.
+#   0  its body opens with a re-label marker (or can't be read and the command
+#      has one anywhere)
+#   1  it doesn't
+#   2  it names a body the hook can't read: a file at a relative path after
+#      cd, a path with a space or a variable, a file that isn't there and
+#      that the command doesn't write from its own text, or stdin that isn't
+#      a heredoc or a pipe from echo or printf
+#   3  the command also changes the body file (file_rewritten)
+#   4  its JSON (--input) is written in the command with a \u escape
+# The body comes from the one -f body=, -F body= or --input in the command,
+# read as the shell splits it, so a body that mentions -f body= or holds a
+# code span stays one body. An inline body is checked at its start, and cut
+# from the text the whole-command check reads. A body file or stdin may be
+# written by the same command, so for those any marker in the command counts.
+# With more than one body in the command, gh may post any of them: any marker
+# in the command counts, and so does one anywhere in a body file.
+READ_BODY=""
+# shellcheck disable=SC2016 # awk conditions, not shell
+reply_relabels() {
+  local src n t k kind ws we fl key val r
+  if ! scan_text; then marker_in_cmd && return 0; return 2; fi
+  # Unless the command is plain, the scanner may miss a body source bash
+  # passes to gh, so any marker counts and a file or stdin body is unreadable.
+  if ! plain_cmd; then
+    marker_in_cmd && return 0
+    may_read_file && return 2
+  fi
+  src=$(scan_lines '$1 == "F" && ($3 == "I" || $7 == ":body")')
+  n=$(printf '%s\n' "$src" | grep -c .)
+  if [ "$n" = 1 ]; then
+    IFS=$TAB read -r t k kind ws we fl key val <<SRC_EOF
+$src
+SRC_EOF
+    val=$(unesc "$val")
+    case "$kind:$val" in
+      I:*|F:@*) marker_in_cmd && return 0 ;;
+      *) case "$fl" in 1?) marker_in_cmd && return 0; return 1 ;; esac ;;
+    esac
+    check_source "$kind" "$k" "$ws" "$we" "$fl" "$val" 0
+    return
+  fi
+  marker_in_cmd && return 0
+  while IFS=$TAB read -r t k kind ws we fl key val; do
+    [ -n "$t" ] || continue
+    check_source "$kind" "$k" "$ws" "$we" "$fl" "$(unesc "$val")" 1
+    r=$?
+    [ "$r" = 1 ] || return "$r"
+  done <<SRC_EOF
+$src
+SRC_EOF
+  return 1
+}
+
+# graphql_files_relabel: for a GraphQL write, every file or stdin it names
+# (--input, -F <var>=@<file>) is checked for a marker anywhere, with the same
+# codes as reply_relabels. The command text itself is marker_in_cmd's.
+# shellcheck disable=SC2016 # awk conditions, not shell
+graphql_files_relabel() {
+  local src t k kind ws we fl key val r
+  scan_text || return 2
+  # Unless the command is plain, the scanner may miss a file gh reads.
+  if ! plain_cmd; then may_read_file && return 2; fi
+  src=$(scan_lines '$1 == "F" && ($3 == "I" || ($3 == "F" && $8 ~ /^:@/))')
+  while IFS=$TAB read -r t k kind ws we fl key val; do
+    [ -n "$t" ] || continue
+    check_source "$kind" "$k" "$ws" "$we" "$fl" "$(unesc "$val")" 1
+    r=$?
+    [ "$r" = 1 ] || return "$r"
+  done <<SRC_EOF
+$src
+SRC_EOF
+  return 1
+}
+
+# relabel_reason <code>: the reason for a code from reply_relabels.
+relabel_reason() {
+  case $1 in
+    0) al_add_reason "Only the cold reviewer re-labels a finding (**now non-blocking** or **now blocking**)." ;;
+    2) al_add_reason "The hard stops can't read this reply's body. Post it inline, from a heredoc, or from a file named by its full path with no spaces." ;;
+    3) al_add_reason "This command also changes the reply's body file, so the hard stops can't check what it posts. Write the file in one command and post it in the next." ;;
+    4) al_add_reason "This reply's JSON is written in the command with a \\u escape, which the hard stops can't read. Write the JSON file in one command and post it in the next." ;;
+  esac
 }
 
 check_gh() {
@@ -584,10 +1137,15 @@ check_gh_api() {
       elif [ -n "$AGENT_TYPE" ] && printf '%s' "$TEXT" | grep -Eq '(add|submit|update)PullRequestReview([^T]|$)'; then
         al_add_reason "Only the cold reviewer posts PR reviews. Reply on the review's threads instead."
       fi
-      # A GraphQL reply's body sits inside the query or a variable, so any
-      # marker in the command counts.
-      if [ "$IS_REVIEWER" = 0 ] && [ -n "$AGENT_TYPE" ] && marker_in_cmd; then
-        al_add_reason "Only the cold reviewer re-labels a finding (**now non-blocking** or **now blocking**)."
+      # A GraphQL reply's body sits inside the query, a variable or a file it
+      # names, so any marker in the command or in those files counts.
+      if [ "$IS_REVIEWER" = 0 ] && [ -n "$AGENT_TYPE" ]; then
+        if marker_in_cmd; then
+          al_add_reason "Only the cold reviewer re-labels a finding (**now non-blocking** or **now blocking**)."
+        else
+          graphql_files_relabel
+          relabel_reason $?
+        fi
       fi
       return
       ;;
@@ -645,11 +1203,8 @@ check_gh_api() {
       */pulls/[0-9]*/reviews|*/pulls/[0-9]*/reviews/*)
         al_add_reason "Only the cold reviewer posts PR reviews. Reply on the review's threads instead." ;;
       */pulls/[0-9]*/comments|*/pulls/[0-9]*/comments/[0-9]*/replies|*/pulls/comments/[0-9]*|*'$'*)
-        reply_relabels "$seg"
-        case $? in
-          0) al_add_reason "Only the cold reviewer re-labels a finding (**now non-blocking** or **now blocking**)." ;;
-          2) al_add_reason "The hard stops can't read this reply's body file. Post it from a file named by its full path, with no spaces." ;;
-        esac ;;
+        reply_relabels
+        relabel_reason $? ;;
     esac
   fi
 }
@@ -777,14 +1332,13 @@ SEG_EOF
     case "$TEXT" in *loop-review:*) al_add_reason "Only the cold reviewer posts a loop-review verdict." ;; esac
     # A re-label marker anywhere else in the command: a reply by curl, a
     # script or an endpoint the hook can't read, or a body cut across lines.
-    # Only a gh api reply whose inline body the hook read may mention one.
-    while IFS= read -r seg; do
-      case "$seg" in *'**now non-blocking**'*|*'**now blocking**'*) ;; *) continue ;; esac
-      printf '%s\n' "$READ_REPLY_SEGS" | grep -Fxq -- "$seg" && continue
+    # Only a gh api reply whose inline body the hook read (READ_BODY) may
+    # mention one, so that body is cut out first.
+    REST=$TEXT
+    [ -n "$READ_BODY" ] && REST=$(text_without "${READ_BODY% *}" "${READ_BODY#* }")
+    if segments "$REST" | has_marker; then
       al_add_reason "Only the cold reviewer re-labels a finding (**now non-blocking** or **now blocking**)."
-    done <<RELABEL_EOF
-$(segments "$TEXT")
-RELABEL_EOF
+    fi
   fi
 
   while IFS= read -r pat; do

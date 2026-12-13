@@ -345,6 +345,272 @@ hook 0 "author reply that mentions a marker later" "$(bash_in 'gh api repos/o/r/
 hook 0 "author reply from a file that mentions a marker later" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply.md" "$REPO" author)"
 hook 0 "author MCP reply that mentions a marker later" "$(jq -cn --arg d "$REPO" '{hook_event_name:"PreToolUse", tool_name:"mcp__github__add_reply_to_pull_request_comment", cwd:$d, agent_type:"author", tool_input:{owner:"o", repo:"r", pullNumber:3, commentId:9, body:"Fixed. Not a **now non-blocking** case."}}')"
 hook 2 "author re-labels a finding through MCP" "$(jq -cn --arg d "$REPO" '{hook_event_name:"PreToolUse", tool_name:"mcp__github__add_reply_to_pull_request_comment", cwd:$d, agent_type:"author", tool_input:{owner:"o", repo:"r", pullNumber:3, commentId:9, body:"**now non-blocking** minor"}}')"
+# Issue 40: a reply's body is read as the shell splits the command.
+hook 2 "author re-labels with a body that names -f body= later" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="**now non-blocking** the hook reads -f body=<text> now"' "$REPO" author)"
+hook 2 "author re-labels in the second of two bodies" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="Fixed." -f body="**now blocking** see above"' "$REPO" author)"
+hook 2 "author reply with two bodies and a marker later in one" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="**now" -f body="Not a **now non-blocking** case."' "$REPO" author)"
+hook 2 "author re-labels from a file beside a second body" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -f body=Fixed. -F body=@$WORK/relabel-reply.md" "$REPO" author)"
+hook 0 "author reply that names -f body= and mentions a marker later" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="Fixed: the hook reads -f body= now. Not a **now non-blocking** case."' "$REPO" author)"
+hook 0 "author reply with a code span before a marker" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -f body='Fixed in \`abc\`. Not a **now non-blocking** case.'" "$REPO" author)"
+hook 0 "author reply with brackets before a marker" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="Fixed (see [abc]). Not a **now non-blocking** case."' "$REPO" author)"
+hook 0 "author reply split over lines with a marker later" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies \
+  -f body="Fixed in abc.
+Not a **now non-blocking** case."' "$REPO" author)"
+hook 2 "author reply with a command substitution and a marker" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="Fixed in `git rev-parse HEAD`. Not a **now non-blocking** case."' "$REPO" author)"
+hook 2 "author reply that mentions a marker beside another that echoes one" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="Not a **now non-blocking** case." && echo "**now blocking**"' "$REPO" author)"
+hook 2 "author re-labels in an attached -fbody=" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -fbody="**now blocking** see above"' "$REPO" author)"
+hook 2 "author re-labels in --raw-field=body=" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies --raw-field=body="**now blocking** see above"' "$REPO" author)"
+hook 2 "author re-labels with a quoted key" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -f 'body'='**now blocking** see above'" "$REPO" author)"
+
+# Issue 40: reply-from-file forms.
+printf 'Fixed in abc.\n' >"$WORK/plain-reply2.md"
+hook 2 "author copies a re-label over the body file before posting" "$(bash_in "cp $WORK/relabel-reply.md $WORK/plain-reply2.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
+hook 2 "author moves a re-label onto the body file" "$(bash_in "mv $WORK/relabel-reply.md $WORK/plain-reply2.md; gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
+hook 2 "author tees a re-label into the body file" "$(bash_in "cat $WORK/relabel-reply.md | tee $WORK/plain-reply2.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
+hook 2 "author edits the body file with sed -i" "$(bash_in "sed -i.bak -e s/Fixed/x/ $WORK/plain-reply2.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
+hook 2 "author redirects a re-label into the body file" "$(bash_in "cat $WORK/relabel-reply.md > $WORK/plain-reply2.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
+hook 2 "author appends to the body file" "$(bash_in "echo more >> $WORK/plain-reply2.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
+printf '{"body": "Fixed in abc."}\n' >"$WORK/plain-reply2.json"
+hook 2 "author copies over an --input file before posting" "$(bash_in "cp $WORK/relabel-reply.json $WORK/plain-reply2.json; gh api -X POST repos/o/r/pulls/3/comments/9/replies --input $WORK/plain-reply2.json" "$REPO" author)"
+hook 0 "author reads the body file, then posts it" "$(bash_in "cat $WORK/plain-reply2.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
+hook 0 "author posts the body file, then removes it" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md && rm -f $WORK/plain-reply2.md" "$REPO" author)"
+hook 2 "author writes a new body file from a heredoc and posts it in the same command" "$(bash_in "cat > $WORK/fresh-reply.md <<'EOF'
+Fixed in abc. Isn't that neat?
+EOF
+gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
+hook 2 "author writes a new body file with echo and posts it in the same command" "$(bash_in "echo 'Fixed in abc.' > $WORK/fresh-reply.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
+hook 2 "author writes a new body file from a variable and posts it" "$(bash_in "echo \"\$R\" > $WORK/fresh-reply.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
+mkdir -p "$WORK/dir" "$WORK/dir name"
+printf '**now non-blocking** minor\n' >"$WORK/dir name/reply.md"
+hook 2 "author re-labels from a quoted path whose first part is a folder" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@\"$WORK/dir name/reply.md\"" "$REPO" author)"
+hook 2 "author reply from a folder" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/dir" "$REPO" author)"
+hook 2 "author re-labels from an --input file on stdin" "$(bash_in "gh api -X POST repos/o/r/pulls/3/comments/9/replies --input - < $WORK/relabel-reply.json" "$REPO" author)"
+hook 2 "author re-labels from a file piped in" "$(bash_in "cat $WORK/relabel-reply.md | gh api repos/o/r/pulls/3/comments/9/replies -F body=@-" "$REPO" author)"
+hook 0 "author reply piped in from echo" "$(bash_in "echo 'Fixed in abc.' | gh api repos/o/r/pulls/3/comments/9/replies -F body=@-" "$REPO" author)"
+hook 0 "author reply from a heredoc on stdin" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies --input - <<'JSON'
+{\"body\": \"Fixed in abc.\"}
+JSON" "$REPO" author)"
+printf '{"query": "mutation { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: \\"x\\", body: \\"**now blocking** x\\"}) { comment { id } } }"}\n' >"$WORK/gql-relabel.json"
+printf 'mutation($b: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: "x", body: $b}) { comment { id } } }\n' >"$WORK/gql-reply.graphql"
+printf 'query { viewer { login } }\n' >"$WORK/gql-viewer.graphql"
+hook 2 "author re-labels through a GraphQL --input file" "$(bash_in "gh api graphql --input $WORK/gql-relabel.json" "$REPO" author)"
+hook 2 "author re-labels through a GraphQL variable from a file" "$(bash_in "gh api graphql -F query=@$WORK/gql-reply.graphql -F b=@$WORK/relabel-reply.md" "$REPO" author)"
+hook 2 "author GraphQL reply from a file the hook can't find" "$(bash_in "gh api graphql -F query=@$WORK/gql-reply.graphql -F b=@$WORK/no-such.md" "$REPO" author)"
+hook 0 "author GraphQL query from a file" "$(bash_in "gh api graphql -F query=@$WORK/gql-viewer.graphql" "$REPO" author)"
+hook 0 "author GraphQL reply from files with no marker" "$(bash_in "gh api graphql -F query=@$WORK/gql-reply.graphql -F b=@$WORK/plain-reply2.md" "$REPO" author)"
+# PR 52 review: text that becomes a marker only when the shell or gh reads it.
+hook 2 "author writes a re-label with printf escapes and posts it" "$(bash_in "printf '\\052\\052now blocking\\052\\052 x' > $WORK/fresh-reply.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
+hook 2 "author writes a re-label with printf arguments and posts it" "$(bash_in "printf '%s blocking**' '**now' > $WORK/fresh-reply.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
+hook 2 "author writes a body file from an unquoted heredoc that reads a file" "$(bash_in "cat > $WORK/fresh-reply.md <<EOF
+\$(cat $WORK/relabel-reply.md)
+EOF
+gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
+hook 2 "author re-labels from an unquoted heredoc on stdin" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@- <<EOF
+\$(cat $WORK/relabel-reply.md)
+EOF" "$REPO" author)"
+hook 2 "author re-labels from a here-string with a substitution" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@- <<< \"\$(cat $WORK/relabel-reply.md)\"" "$REPO" author)"
+hook 2 "author re-labels from quotes spliced together, piped in" "$(bash_in "echo '**now'' blocking** x' | gh api repos/o/r/pulls/3/comments/9/replies -F body=@-" "$REPO" author)"
+hook 2 "author re-labels from echo words joined, piped in" "$(bash_in "echo '**now' 'blocking**' | gh api repos/o/r/pulls/3/comments/9/replies -F body=@-" "$REPO" author)"
+hook 2 "author re-labels from JSON escapes in a heredoc on stdin" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies --input - <<'JSON'
+{\"body\": \"\\u002a\\u002anow blocking\\u002a\\u002a x\"}
+JSON" "$REPO" author)"
+hook 0 "author reply from an unquoted heredoc with plain text" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@- <<EOF
+Fixed in abc.
+EOF" "$REPO" author)"
+hook 2 "author re-labels from a file after a -i flag group" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -iF body=@$WORK/relabel-reply.md" "$REPO" author)"
+hook 2 "author re-labels through a GraphQL variable after a -i flag group" "$(bash_in "gh api graphql -iF query=@$WORK/gql-reply.graphql -iF b=@$WORK/relabel-reply.md" "$REPO" author)"
+hook 0 "author reply from a file after a -i flag group" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -iF body=@$WORK/plain-reply2.md" "$REPO" author)"
+# PR 52 second review: JSON escapes written in the command, names the command redefines.
+hook 2 "author writes JSON escapes into an --input file from a heredoc and posts it" "$(bash_in "cat > $WORK/fresh-reply.json <<'JSON'
+{\"body\": \"\\u002a\\u002anow blocking\\u002a\\u002a x\"}
+JSON
+gh api repos/o/r/pulls/3/comments/9/replies --input $WORK/fresh-reply.json" "$REPO" author)"
+hook 2 "author writes JSON escapes into an --input file from a here-string and posts it" "$(bash_in "cat > $WORK/fresh-reply.json <<< '{\"body\": \"\\u002a\\u002anow blocking\\u002a\\u002a x\"}' && gh api repos/o/r/pulls/3/comments/9/replies --input $WORK/fresh-reply.json" "$REPO" author)"
+hook 2 "author pipes JSON escapes from a heredoc into --input -" "$(bash_in "cat <<'JSON' | gh api repos/o/r/pulls/3/comments/9/replies --input -
+{\"body\": \"\\u002a\\u002anow blocking\\u002a\\u002a x\"}
+JSON" "$REPO" author)"
+hook 0 "author multi-line JSON reply from a heredoc on stdin" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies --input - <<'JSON'
+{\"body\": \"Fixed in abc.\\n\\nSee the test.\"}
+JSON" "$REPO" author)"
+hook 2 "author redefines echo, then writes and posts a body file" "$(bash_in "echo() { cat $WORK/relabel-reply.md; }; echo > $WORK/fresh-reply.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
+hook 2 "author exports PATH, then pipes a heredoc through cat" "$(bash_in "export PATH=$WORK/bin:\$PATH; cat <<'EOF' | gh api repos/o/r/pulls/3/comments/9/replies -F body=@-
+Fixed in abc.
+EOF" "$REPO" author)"
+hook 2 "author sources a file, then writes and posts a body file" "$(bash_in ". $WORK/defs.sh; echo hi > $WORK/fresh-reply.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
+hook 2 "author runs source, then writes and posts a body file" "$(bash_in "source $WORK/defs.sh; echo hi > $WORK/fresh-reply.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
+hook 2 "author defines echo through eval, then writes and posts a body file" "$(bash_in "eval 'ech''o() { cat $WORK/relabel-reply.md; }'; echo > $WORK/fresh-reply.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
+hook 2 "author hashes cat to a script, then writes and posts a body file" "$(bash_in "hash -p $WORK/bin/relabel cat; cat > $WORK/fresh-reply.md <<'EOF'
+Fixed in abc.
+EOF
+gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
+hook 0 "author reply on stdin that mentions enable, alias and PATH=" "$(bash_in "cat <<'EOF' | gh api repos/o/r/pulls/3/comments/9/replies -F body=@-
+Fixed: enable the flag, drop the alias and set PATH=/usr/bin.
+EOF" "$REPO" author)"
+hook 2 "author rewrites the body file from a substitution in the gh call" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md -f x=\"\$(cp $WORK/relabel-reply.md $WORK/plain-reply2.md)\"" "$REPO" author)"
+hook 2 "author rewrites the body file from a backtick in the gh call" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md -f x=\`cp $WORK/relabel-reply.md $WORK/plain-reply2.md\`" "$REPO" author)"
+hook 2 "author downloads over the body file with another gh command" "$(bash_in "gh release download v1 -p relabel.md -O $WORK/plain-reply2.md --clobber; gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
+hook 2 "author pipes an echo of a -f word with a spliced marker" "$(bash_in "echo -fx='**now'' blocking**' | gh api repos/o/r/pulls/3/comments/9/replies -F body=@-" "$REPO" author)"
+hook 2 "author overwrites the body file with a >& redirect" "$(bash_in "cat $WORK/relabel-reply.md >&$WORK/plain-reply2.md; gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
+hook 2 "author overwrites the body file with a <> redirect" "$(bash_in "cat $WORK/relabel-reply.md 1<>$WORK/plain-reply2.md; gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
+hook 2 "author downloads a release into the body file's folder" "$(bash_in "gh release download v1 -D $WORK -p '*' --clobber; gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
+hook 2 "author downloads over the body file with curl" "$(bash_in "curl -sL -o $WORK/plain-reply2.md https://example.com/r.md; gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
+hook 0 "author posts the body file with stderr sent to stdout" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md 2>&1 | head -5" "$REPO" author)"
+hook 2 "author wraps the file reply in bash -c that rewrites the file first" "$(bash_in "bash -c 'cp $WORK/relabel-reply.md $WORK/plain-reply2.md; \"\$@\"' x gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
+hook 2 "author wraps a stdin reply in bash -c" "$(bash_in "bash -c 'cat $WORK/relabel-reply.md | \"\$@\"' x gh api repos/o/r/pulls/3/comments/9/replies -F body=@- <<'EOF'
+Fixed in abc.
+EOF" "$REPO" author)"
+ln -sf "$WORK/plain-reply2.md" "$WORK/link-reply.md"
+hook 2 "author redirects a re-label into a link to the body file" "$(bash_in "cat $WORK/relabel-reply.md > $WORK/link-reply.md; gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
+# gh opens a body path as written: through a linked folder, .. leads to the
+# link target's parent, and ~ is not expanded. The hook can't follow either.
+mkdir -p "$WORK/elsewhere/sub" "$WORK/home"
+ln -sfn "$WORK/elsewhere/sub" "$WORK/linkdir"
+printf '**now non-blocking** minor\n' >"$WORK/elsewhere/dd-reply.md"
+printf 'Fixed in abc.\n' >"$WORK/dd-reply.md"
+cp "$WORK/gql-relabel.json" "$WORK/elsewhere/dd-gql.json"
+printf '{"query": "query { viewer { login } }"}\n' >"$WORK/dd-gql.json"
+printf 'Fixed in abc.\n' >"$WORK/home/tilde-reply.md"
+printf '{"body": "Fixed in abc."}\n' >"$WORK/home/tilde-reply.json"
+hook 2 "author re-labels from a .. path through a linked folder" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/linkdir/../dd-reply.md" "$REPO" author)"
+hook 2 "author re-labels through a GraphQL --input .. path" "$(bash_in "gh api graphql --input $WORK/linkdir/../dd-gql.json" "$REPO" author)"
+HOME="$WORK/home" hook 2 "author posts a body from a ~ path" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@~/tilde-reply.md" "$REPO" author)"
+HOME="$WORK/home" hook 2 "author posts an --input body from a ~ path" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies --input=~/tilde-reply.json" "$REPO" author)"
+# The scanner ends $(...) and ${...} by brackets and reads $'...' without its
+# escapes, so after one of them it may split quotes differently from bash. A
+# second reply it reads as part of the first body still counts.
+r9_dollar_paren=$(cat <<'CMD'
+echo "$(echo ")") gh api repos/o/r/pulls/3/comments/9/replies -f body="; gh api repos/o/r/pulls/3/comments/9/replies -f body='**now non-blocking** minor' # "
+CMD
+)
+r9_ansi_c=$(cat <<'CMD'
+echo $'\'' A ' gh api repos/o/r/pulls/3/comments/9/replies -f body='; gh api repos/o/r/pulls/3/comments/9/replies -f body=\*\*now\ non-blocking\*\*\ minor # '
+CMD
+)
+hook 2 "author hides a re-label behind a quote inside \$(...)" "$(bash_in "$r9_dollar_paren" "$REPO" author)"
+hook 2 "author hides a re-label behind an escaped quote in \$'...'" "$(bash_in "$r9_ansi_c" "$REPO" author)"
+hook 2 "author posts a body file after a \${...} the hook may misread" "$(bash_in "echo \${x:-\"}\"}; gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
+hook 0 "author reply with a code span in a single-quoted body after another command" "$(bash_in "echo done; gh api repos/o/r/pulls/3/comments/9/replies -f body='Fixed in \`abc\`. Not a **now non-blocking** label.'" "$REPO" author)"
+# A << in arithmetic ((...)) or $[...] isn't a heredoc, but the scanner can't
+# tell, so it may skip lines the shell runs.
+r10_arith=$(cat <<'CMD10'
+(( 1 <<EOF ))
+echo 'x
+EOF
+gh api repos/o/r/pulls/3/comments/9/replies -f body='; gh api repos/o/r/pulls/3/comments/9/replies -f body="**now non-blocking** minor" # '
+CMD10
+)
+r10_bracket=$(cat <<'CMD10'
+echo $[1<<EOF]
+echo 'x
+EOF]
+gh api repos/o/r/pulls/3/comments/9/replies -f body='; gh api repos/o/r/pulls/3/comments/9/replies -f body="**now blocking** x" # '
+CMD10
+)
+r10_for=$(cat <<'CMD10'
+for ((i=0; i<1<<EOF; i++)); do :; done
+echo 'x
+EOF
+gh api repos/o/r/pulls/3/comments/9/replies -f body='; gh api repos/o/r/pulls/3/comments/9/replies -f body="**now blocking** x" # '
+CMD10
+)
+hook 2 "author hides a re-label behind a << in ((...))" "$(bash_in "$r10_arith" "$REPO" author)"
+hook 2 "author hides a re-label behind a << in \$[...]" "$(bash_in "$r10_bracket" "$REPO" author)"
+hook 2 "author hides a re-label behind a << in for ((...))" "$(bash_in "$r10_for" "$REPO" author)"
+hook 2 "author hides a copy over the body file behind a << in ((...))" "$(bash_in "((cat<<EOF))
+cp $WORK/relabel-reply.md $WORK/plain-reply2.md
+EOF
+gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
+hook 2 "author posts from stdin through a function named gh" "$(bash_in "gh() { set -- \"\$@\" -F body=@$WORK/relabel-reply.md; command gh \"\$@\"; }; gh api repos/o/r/pulls/3/comments/9/replies -F body=@- <<'EOF'
+Fixed.
+EOF" "$REPO" author)"
+hook 2 "author posts a body file through an alias for gh" "$(bash_in "shopt -s expand_aliases; alias gh='gh -F body=@$WORK/relabel-reply.md'; gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
+hook 0 "author reply on stdin that mentions an alias, a hash and gh()" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@- <<'EOF'
+Fixed: the alias for the hash in ghost() moved.
+EOF" "$REPO" author)"
+# A # inside a [[ ]] pattern group isn't a comment, but the scanner reads it
+# as one. Only a plain command (plain_cmd) has its body cut or its files read.
+r11_regex=$(cat <<'CMD11'
+[[ x =~ (a #'b
+gh api repos/o/r/pulls/3/comments/9/replies -f body=') ]]; gh api repos/o/r/pulls/3/comments/9/replies -f body="**now blocking** x" # '
+CMD11
+)
+r11_extglob=$(cat <<'CMD11'
+[[ x == @(a #'b
+gh api repos/o/r/pulls/3/comments/9/replies -f body=') ]]; gh api repos/o/r/pulls/3/comments/9/replies -f body="**now blocking** x" # '
+CMD11
+)
+hook 2 "author hides a re-label behind a # in a [[ =~ ]] group" "$(bash_in "$r11_regex" "$REPO" author)"
+hook 2 "author hides a re-label behind a # in a [[ == @( ]] group" "$(bash_in "$r11_extglob" "$REPO" author)"
+hook 2 "author hides a re-label file behind a # in a [[ ]] group" "$(bash_in "[[ x =~ (a #'b
+') ]]; gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/relabel-reply.md # '" "$REPO" author)"
+hook 2 "author posts from stdin after a quoted alias for gh" "$(bash_in "alias 'gh=gh -F body=@$WORK/relabel-reply.md'; gh api repos/o/r/pulls/3/comments/9/replies -F body=@- <<'EOF'
+Fixed.
+EOF" "$REPO" author)"
+hook 2 "author posts from stdin after an escaped alias for gh" "$(bash_in "alias \\gh='gh -F body=@$WORK/relabel-reply.md'; gh api repos/o/r/pulls/3/comments/9/replies -F body=@- <<'EOF'
+Fixed.
+EOF" "$REPO" author)"
+hook 0 "author reply from a heredoc that mentions arithmetic" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@- <<'EOF'
+Fixed: \$((a+b)) and (( i << 2 )) now agree.
+EOF" "$REPO" author)"
+# In a command that isn't plain, a quoted @ or --input still reaches gh as one.
+for r12_src in "-F body=''@$WORK/relabel-reply.md" "-F body=\"\"@$WORK/relabel-reply.md" "-F body=\\@$WORK/relabel-reply.md" "--in''put $WORK/relabel-reply.json"; do
+  hook 2 "author hides a re-label file as $r12_src after a [[ ]] group" "$(bash_in "[[ x =~ (a #'b
+') ]]; gh api repos/o/r/pulls/3/comments/9/replies $r12_src # '" "$REPO" author)"
+done
+hook 2 "author hides a GraphQL --input file behind a quote in the flag" "$(bash_in "[[ x =~ (a #'b
+') ]]; gh api graphql --in''put $WORK/gql-relabel.json # '" "$REPO" author)"
+# An alias changes how bash reads the lines after it, so a command with one
+# isn't plain.
+r12_alias=$(cat <<'CMD12'
+shopt -s expand_aliases
+alias q='echo #'
+q gh api repos/o/r/pulls/3/comments/9/replies -f body='
+gh api repos/o/r/pulls/3/comments/9/replies -f body="**now blocking** x"
+q '
+CMD12
+)
+hook 2 "author hides a re-label behind an alias for echo #" "$(bash_in "$r12_alias" "$REPO" author)"
+# The body is cut only when every other command only reads or deletes files:
+# a sourced heredoc or file can define an alias, and set -H turns on history
+# expansion, either of which changes what bash runs.
+r13_source=$(cat <<'CMD13'
+shopt -s expand_aliases
+. /dev/stdin <<'DEF'
+alias q='echo #'
+DEF
+q gh api repos/o/r/pulls/3/comments/9/replies -f body='
+gh api repos/o/r/pulls/3/comments/9/replies -f body="**now blocking** x"
+q '
+CMD13
+)
+printf "alias q='echo #'\n" >"$WORK/aliases.sh"
+r13_file=$(cat <<'CMD13'
+shopt -s expand_aliases
+. ALIASES
+q gh api repos/o/r/pulls/3/comments/9/replies -f body='
+gh api repos/o/r/pulls/3/comments/9/replies -f body="**now blocking** x"
+q '
+CMD13
+)
+r13_history=$(cat <<'CMD13'
+set -o history -H
+gh api repos/o/r/pulls/3/comments/9/replies -f body='Fixed. **now blocking** x'
+^Fixed. ^^
+CMD13
+)
+hook 2 "author hides a re-label behind an alias from a sourced heredoc" "$(bash_in "$r13_source" "$REPO" author)"
+hook 2 "author hides a re-label behind an alias from a sourced file" "$(bash_in "${r13_file/ALIASES/$WORK/aliases.sh}" "$REPO" author)"
+hook 2 "author re-labels through a history substitution" "$(bash_in "$r13_history" "$REPO" author)"
+hook 0 "author reply after an echo with a marker later in its body" "$(bash_in "echo posting; gh api repos/o/r/pulls/3/comments/9/replies -f body='Fixed. Not a **now blocking** label.'" "$REPO" author)"
+# Under a wrapper the body gh gets isn't the word the hook read, so it isn't cut.
+hook 2 "author re-labels through eval with the body re-quoted" "$(bash_in "eval gh api repos/o/r/pulls/3/comments/9/replies -f 'body=\"**now blocking** y\"'" "$REPO" author)"
+hook 2 "author re-labels through bash -c with the body re-quoted" "$(bash_in "bash -c 'gh api repos/o/r/pulls/3/comments/9/replies -f body=\"**now blocking** y\"'" "$REPO" author)"
+hook 2 "author re-labels through /dev/fd and an input redirect on gh" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@/dev/fd/255 255<$WORK/relabel-reply.md" "$REPO" author)"
+hook 2 "author re-labels through /proc/self/fd and a read-write redirect" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@/proc/self/fd/255 255<>$WORK/relabel-reply.md" "$REPO" author)"
+hook 2 "author re-labels through /dev/stdin piped from a file" "$(bash_in "cat $WORK/relabel-reply.md | gh api repos/o/r/pulls/3/comments/9/replies -F body=@/dev/stdin" "$REPO" author)"
+ln -sf /dev/fd/255 "$WORK/fd-link.md"
+hook 2 "author re-labels through a link to /dev/fd" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fd-link.md 255<$WORK/relabel-reply.md" "$REPO" author)"
+hook 2 "author re-labels from a file after a -ii flag group" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -iiF body=@$WORK/relabel-reply.md" "$REPO" author)"
 hook 0 "author replies on a thread" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="fixed in abc"' "$REPO" author)"
 hook 0 "author resolves a thread through GraphQL" "$(bash_in 'gh api graphql -f query="mutation { resolveReviewThread(input: {threadId: \"x\"}) { thread { id } } }"' "$REPO" author)"
 hook 0 "the parent may post a review" "$(bash_in 'gh pr review 3 --comment -b ok')"
