@@ -345,6 +345,58 @@ hook 0 "author reply that mentions a marker later" "$(bash_in 'gh api repos/o/r/
 hook 0 "author reply from a file that mentions a marker later" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply.md" "$REPO" author)"
 hook 0 "author MCP reply that mentions a marker later" "$(jq -cn --arg d "$REPO" '{hook_event_name:"PreToolUse", tool_name:"mcp__github__add_reply_to_pull_request_comment", cwd:$d, agent_type:"author", tool_input:{owner:"o", repo:"r", pullNumber:3, commentId:9, body:"Fixed. Not a **now non-blocking** case."}}')"
 hook 2 "author re-labels a finding through MCP" "$(jq -cn --arg d "$REPO" '{hook_event_name:"PreToolUse", tool_name:"mcp__github__add_reply_to_pull_request_comment", cwd:$d, agent_type:"author", tool_input:{owner:"o", repo:"r", pullNumber:3, commentId:9, body:"**now non-blocking** minor"}}')"
+# Issue 40: a reply's body is read as the shell splits the command.
+hook 2 "author re-labels with a body that names -f body= later" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="**now non-blocking** the hook reads -f body=<text> now"' "$REPO" author)"
+hook 2 "author re-labels in the second of two bodies" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="Fixed." -f body="**now blocking** see above"' "$REPO" author)"
+hook 2 "author reply with two bodies and a marker later in one" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="**now" -f body="Not a **now non-blocking** case."' "$REPO" author)"
+hook 2 "author re-labels from a file beside a second body" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -f body=Fixed. -F body=@$WORK/relabel-reply.md" "$REPO" author)"
+hook 0 "author reply that names -f body= and mentions a marker later" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="Fixed: the hook reads -f body= now. Not a **now non-blocking** case."' "$REPO" author)"
+hook 0 "author reply with a code span before a marker" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -f body='Fixed in \`abc\`. Not a **now non-blocking** case.'" "$REPO" author)"
+hook 0 "author reply with brackets before a marker" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="Fixed (see [abc]). Not a **now non-blocking** case."' "$REPO" author)"
+hook 0 "author reply split over lines with a marker later" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies \
+  -f body="Fixed in abc.
+Not a **now non-blocking** case."' "$REPO" author)"
+hook 2 "author reply with a command substitution and a marker" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="Fixed in `git rev-parse HEAD`. Not a **now non-blocking** case."' "$REPO" author)"
+hook 2 "author reply that mentions a marker beside another that echoes one" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="Not a **now non-blocking** case." && echo "**now blocking**"' "$REPO" author)"
+hook 2 "author re-labels in an attached -fbody=" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -fbody="**now blocking** see above"' "$REPO" author)"
+hook 2 "author re-labels in --raw-field=body=" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies --raw-field=body="**now blocking** see above"' "$REPO" author)"
+hook 2 "author re-labels with a quoted key" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -f 'body'='**now blocking** see above'" "$REPO" author)"
+
+# Issue 40: reply-from-file forms.
+printf 'Fixed in abc.\n' >"$WORK/plain-reply2.md"
+hook 2 "author copies a re-label over the body file before posting" "$(bash_in "cp $WORK/relabel-reply.md $WORK/plain-reply2.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
+hook 2 "author moves a re-label onto the body file" "$(bash_in "mv $WORK/relabel-reply.md $WORK/plain-reply2.md; gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
+hook 2 "author tees a re-label into the body file" "$(bash_in "cat $WORK/relabel-reply.md | tee $WORK/plain-reply2.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
+hook 2 "author edits the body file with sed -i" "$(bash_in "sed -i.bak -e s/Fixed/x/ $WORK/plain-reply2.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
+hook 2 "author redirects a re-label into the body file" "$(bash_in "cat $WORK/relabel-reply.md > $WORK/plain-reply2.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
+hook 2 "author appends to the body file" "$(bash_in "echo more >> $WORK/plain-reply2.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
+hook 2 "author copies over an --input file before posting" "$(bash_in "cp $WORK/relabel-reply.json $WORK/plain-reply2.json; gh api -X POST repos/o/r/pulls/3/comments/9/replies --input $WORK/plain-reply2.json" "$REPO" author)"
+hook 0 "author reads the body file, then posts it" "$(bash_in "cat $WORK/plain-reply2.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
+hook 0 "author posts the body file, then removes it" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md && rm -f $WORK/plain-reply2.md" "$REPO" author)"
+hook 0 "author writes a new body file from a heredoc and posts it" "$(bash_in "cat > $WORK/fresh-reply.md <<'EOF'
+Fixed in abc. Isn't that neat?
+EOF
+gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
+hook 0 "author writes a new body file with echo and posts it" "$(bash_in "echo 'Fixed in abc.' > $WORK/fresh-reply.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
+hook 2 "author writes a new body file from a variable and posts it" "$(bash_in "echo \"\$R\" > $WORK/fresh-reply.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
+mkdir -p "$WORK/dir" "$WORK/dir name"
+printf '**now non-blocking** minor\n' >"$WORK/dir name/reply.md"
+hook 2 "author re-labels from a quoted path whose first part is a folder" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@\"$WORK/dir name/reply.md\"" "$REPO" author)"
+hook 2 "author reply from a folder" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/dir" "$REPO" author)"
+hook 2 "author re-labels from an --input file on stdin" "$(bash_in "gh api -X POST repos/o/r/pulls/3/comments/9/replies --input - < $WORK/relabel-reply.json" "$REPO" author)"
+hook 2 "author re-labels from a file piped in" "$(bash_in "cat $WORK/relabel-reply.md | gh api repos/o/r/pulls/3/comments/9/replies -F body=@-" "$REPO" author)"
+hook 0 "author reply piped in from echo" "$(bash_in "echo 'Fixed in abc.' | gh api repos/o/r/pulls/3/comments/9/replies -F body=@-" "$REPO" author)"
+hook 0 "author reply from a heredoc on stdin" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies --input - <<'JSON'
+{\"body\": \"Fixed in abc.\"}
+JSON" "$REPO" author)"
+printf '{"query": "mutation { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: \\"x\\", body: \\"**now blocking** x\\"}) { comment { id } } }"}\n' >"$WORK/gql-relabel.json"
+printf 'mutation($b: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: "x", body: $b}) { comment { id } } }\n' >"$WORK/gql-reply.graphql"
+printf 'query { viewer { login } }\n' >"$WORK/gql-viewer.graphql"
+hook 2 "author re-labels through a GraphQL --input file" "$(bash_in "gh api graphql --input $WORK/gql-relabel.json" "$REPO" author)"
+hook 2 "author re-labels through a GraphQL variable from a file" "$(bash_in "gh api graphql -F query=@$WORK/gql-reply.graphql -F b=@$WORK/relabel-reply.md" "$REPO" author)"
+hook 2 "author GraphQL reply from a file the hook can't find" "$(bash_in "gh api graphql -F query=@$WORK/gql-reply.graphql -F b=@$WORK/no-such.md" "$REPO" author)"
+hook 0 "author GraphQL query from a file" "$(bash_in "gh api graphql -F query=@$WORK/gql-viewer.graphql" "$REPO" author)"
+hook 0 "author GraphQL reply from files with no marker" "$(bash_in "gh api graphql -F query=@$WORK/gql-reply.graphql -F b=@$WORK/plain-reply2.md" "$REPO" author)"
 hook 0 "author replies on a thread" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="fixed in abc"' "$REPO" author)"
 hook 0 "author resolves a thread through GraphQL" "$(bash_in 'gh api graphql -f query="mutation { resolveReviewThread(input: {threadId: \"x\"}) { thread { id } } }"' "$REPO" author)"
 hook 0 "the parent may post a review" "$(bash_in 'gh pr review 3 --comment -b ok')"
