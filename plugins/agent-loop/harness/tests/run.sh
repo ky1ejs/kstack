@@ -266,6 +266,13 @@ hook 2 "copy a file named like pr-events into the workflows folder" "$(bash_in '
 hook 2 "copy a pattern into the workflows folder" "$(bash_in 'cp /tmp/x/*.yml .github/workflows/')"
 hook 0 "copy a workflows folder out" "$(bash_in 'cp -r .github/workflows /tmp/backup')"
 hook 0 "unpack an archive elsewhere" "$(bash_in 'tar -xf /tmp/x.tar -C /tmp/out')"
+hook 2 "unpack with tar's bare x into .github" "$(bash_in 'tar xzf /tmp/x.tgz -C .github')"
+hook 2 "copy a folder's contents into the gate script's folder" "$(bash_in 'cp -r src/. .github/scripts/')"
+hook 2 "rsync a folder's contents into the workflows folder" "$(bash_in 'rsync -a /tmp/x/ .github/workflows/')"
+hook 2 "curl into the gate script's folder with --output-dir" "$(bash_in 'curl --output-dir .github/scripts -O https://example.com/review-gate.cjs')"
+hook 0 "make an archive from .github" "$(bash_in 'tar -czf /tmp/out.tgz -C .github workflows')"
+hook 0 "make an archive from .github with bare c" "$(bash_in 'tar czf /tmp/out.tgz -C .github workflows')"
+hook 0 "copy a folder into .github by its own name" "$(bash_in 'cp -r /tmp/x/ISSUE_TEMPLATE .github/')"
 hook 0 "download an ordinary file" "$(bash_in 'curl -fsSL -o /tmp/x.json https://example.com/x')"
 hook 0 "read a download beside a gate file" "$(bash_in 'curl -fsSL https://example.com/x | diff - .github/scripts/review-gate.cjs')"
 out=$(printf '%s' "$(bash_in 'rm .github/scripts/review-gate.cjs')" | "$HARNESS/hard-stops.sh" 2>&1)
@@ -1210,7 +1217,7 @@ case "$*" in
   # main-rules-2.json is the second page.
   *"/rules/branches/"*) [ -f "$FAKE_GH/main-rules.json" ] || { echo '{"message":"Not Found"}'; exit 1; }; cat "$FAKE_GH/main-rules.json"
     case "$*" in *--paginate*) [ ! -f "$FAKE_GH/main-rules-2.json" ] || cat "$FAKE_GH/main-rules-2.json" ;; esac ;;
-  *"/commits/abc1234/pulls"*|*"/commits/def5678/pulls"*) all="$*"; sha=${all#*/commits/}; sha=${sha%%/*}; cat "$FAKE_GH/settings-pulls-$sha" 2>/dev/null || echo 'null null' ;;
+  *"/commits/abc1234/pulls"*|*"/commits/def5678/pulls"*) [ ! -f "$FAKE_GH/settings-pulls-fail" ] || exit 1; all="$*"; sha=${all#*/commits/}; sha=${sha%%/*}; cat "$FAKE_GH/settings-pulls-$sha" 2>/dev/null || echo 'null null' ;;
   *"/commits/"*"/pulls"*) [ ! -f "$FAKE_GH/merged-pr" ] || echo prhead ;;
   *"/commits/main "*) echo mainsha ;;
   *"/branches/"*"/protection"*) [ -f "$FAKE_GH/main-prot.json" ] || { echo '{"message":"Branch not protected"}'; exit 1; }; cat "$FAKE_GH/main-prot.json" ;;
@@ -1221,7 +1228,8 @@ case "$*" in
   *"pr list"*) : ;;
   *"repo view"*) echo main ;;
   # loop-settings.md: the repo's .loop/settings.md on main; missing means a 404.
-  *"commits?path=.loop/settings.md"*) cat "$FAKE_GH/settings-commits" 2>/dev/null || echo 'abc1234 2026-12-13T10:00:00Z loop: drop require-ci' ;;
+  *"commits?path=.loop/settings.md"*) if [ -f "$FAKE_GH/settings-commits-fail" ]; then echo 'gh: API rate limit exceeded (HTTP 403)' >&2; exit 1; fi
+    cat "$FAKE_GH/settings-commits" 2>/dev/null || echo 'abc1234 2026-12-13T10:00:00Z loop: drop require-ci' ;;
   *"/contents/.loop/settings.md"*) [ -f "$FAKE_GH/loop-settings.md" ] || { echo '{"message":"Not Found"}'; exit 1; }; cat "$FAKE_GH/loop-settings.md" ;;
   *"/contents/"*) cat "$FAKE_GH/content" ;;
   *) echo "fake gh: unhandled: $*" >&2; exit 1 ;;
@@ -1416,6 +1424,13 @@ if printf '%s' "$out" | grep -q '.loop/settings.md commits on main since the run
   && printf '%s' "$out" | grep -q 'abc1234 2026-12-13T10:00:00Z loop: drop require-ci (PR #40 from loop/abc-12, a loop branch)'; then ok; else bad "loop-status: every commit to .loop/settings.md since the run started is named, with loop branches marked" "$out"; fi
 rm -f "$FAKE/settings-pulls-def5678" "$FAKE/settings-pulls-abc1234"; settings_out
 if printf '%s' "$out" | grep -q 'abc1234 2026-12-13T10:00:00Z loop: drop require-ci (no PR found)'; then ok; else bad "loop-status: a settings commit with no PR says so" "$out"; fi
+touch "$FAKE/settings-pulls-fail"; settings_out; rm -f "$FAKE/settings-pulls-fail"
+if printf '%s' "$out" | grep -q "abc1234 2026-12-13T10:00:00Z loop: drop require-ci (couldn't read its PR)"; then ok; else bad "loop-status: a settings commit whose PR can't be read says so, not 'no PR found'" "$out"; fi
+touch "$FAKE/settings-commits-fail"; settings_out; rm -f "$FAKE/settings-commits-fail"
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q "couldn't read .loop/settings.md's commits on main since the run started .*unknown: gh: API rate limit exceeded" \
+  && ! printf '%s' "$out" | grep -q "hasn't changed on main"; then ok; else bad "loop-status: a failed read of the settings commits is said, never as 'hasn't changed' (exit $code)" "$out"; fi
+: > "$FAKE/settings-commits"; settings_out
+if printf '%s' "$out" | grep -q ".loop/settings.md hasn't changed on main since the run started"; then ok; else bad "loop-status: no settings commits since the run started is said" "$out"; fi
 sed -i.bak 's/merging-deploys: no/merging-deploys: yes/' "$RUN/GOAL.md"; printf -- '- reviewer-login: other-bot [given]\n- ignore-main-check: upload [given]\n' >> "$FAKE/loop-settings.md"; settings_out
 if printf '%s' "$out" | grep -q 'differs: merging-deploys: GOAL.md has "yes", .loop/settings.md on main has "no" (looser on main' \
   && printf '%s' "$out" | grep -q 'differs: reviewer-login: GOAL.md has "(none)", .loop/settings.md on main has "other-bot" (changes a name the hard stops guard' \

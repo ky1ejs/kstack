@@ -145,23 +145,33 @@ else
       if [ -z "${AGENT_LOOP_RUN_DIR:-}" ] && common=$(al_common_dir "$DIR") && [ -f "$common/loop/active" ]; then
         since=$(date -u -r "$common/loop/active" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) || since=""
       fi
+      # A failed read is said as one: an empty list would read as "nothing
+      # changed since the run started", which LOOP.md treats as an override.
+      jq_commit='.[] | "\(.sha) \(.commit.author.date) \(.commit.message | split("\n")[0])"'
       if [ -n "$since" ]; then
-        changes=$(gh api "repos/{owner}/{repo}/commits?path=.loop/settings.md&sha=$main&since=$since&per_page=30" \
-          --jq '.[] | "\(.sha) \(.commit.author.date) \(.commit.message | split("\n")[0])"' 2>/dev/null) || changes=""
-        if [ -z "$changes" ]; then
+        if ! changes=$(gh api "repos/{owner}/{repo}/commits?path=.loop/settings.md&sha=$main&since=$since&per_page=30" --jq "$jq_commit" 2>&1); then
+          echo "  couldn't read .loop/settings.md's commits on $main since the run started ($since), so whether these lines changed since then is unknown: $(printf '%s' "$changes" | head -n 1)"
+          changes=""
+        elif [ -z "$changes" ]; then
           echo "  .loop/settings.md hasn't changed on $main since the run started ($since)"
         else
           echo "  .loop/settings.md commits on $main since the run started ($since):"
         fi
       else
-        changes=$(gh api "repos/{owner}/{repo}/commits?path=.loop/settings.md&sha=$main&per_page=5" \
-          --jq '.[] | "\(.sha) \(.commit.author.date) \(.commit.message | split("\n")[0])"' 2>/dev/null) || changes=""
-        [ -z "$changes" ] || echo "  .loop/settings.md's newest commits on $main (couldn't read when the run started):"
+        if ! changes=$(gh api "repos/{owner}/{repo}/commits?path=.loop/settings.md&sha=$main&per_page=5" --jq "$jq_commit" 2>&1); then
+          echo "  couldn't read .loop/settings.md's commits on $main or when the run started: $(printf '%s' "$changes" | head -n 1)"
+          changes=""
+        elif [ -n "$changes" ]; then
+          echo "  .loop/settings.md's newest commits on $main (couldn't read when the run started):"
+        fi
       fi
       printf '%s\n' "$changes" | while read -r sha when subject; do
         [ -n "$sha" ] || continue
-        pr=$(gh api "repos/{owner}/{repo}/commits/$sha/pulls" --jq '.[0] | "\(.number) \(.head.ref)"' 2>/dev/null) || pr=""
+        if ! pr=$(gh api "repos/{owner}/{repo}/commits/$sha/pulls" --jq '.[0] | "\(.number) \(.head.ref)"' 2>/dev/null); then
+          pr="unread"
+        fi
         case "$pr" in
+          unread) from="couldn't read its PR" ;;
           ""|null*) from="no PR found" ;;
           *" $prefix"*) from="PR #${pr%% *} from ${pr#* }, a loop branch" ;;
           *) from="PR #${pr%% *} from ${pr#* }" ;;

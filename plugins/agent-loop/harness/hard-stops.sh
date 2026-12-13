@@ -2199,19 +2199,28 @@ GATE_NAMES_EOF
 # into_gate_folder <words>: the command copies or unpacks into a folder that
 # holds gate files in a way that can write one there: an archive unpacked
 # into it (its contents can't be read here), or a source whose name is a gate
-# file's, a pattern, or a whole workflows or scripts folder. Copying an
+# file's, a pattern, a whole workflows or scripts folder, or a folder's
+# contents (src/. or src/). Copying an
 # ordinary file in, or anything out, passes.
 into_gate_folder() {
-  local w prev="" dest="" target="" last="" srcs=""
+  local w prev="" dest="" target="" last="" srcs="" unpack=""
   if has_word 'tar|gtar|bsdtar|unzip' "$1"; then
+    # Only unpacking writes into -C's folder: making an archive from it reads.
+    has_word unzip "$1" && unpack=1
     for w in $1; do
       case "$w" in
         --directory=*) target=${w#*=} ;;
-        *) case "$prev" in -C|--directory|-d) target=$w ;; esac ;;
+        --extract|--get) unpack=1 ;;
+        --*) ;;
+        -*x*) unpack=1 ;;
+        *) case "$prev" in
+             -C|--directory|-d) target=$w ;;
+             tar|gtar|bsdtar|*/tar|*/gtar|*/bsdtar) case "$w" in *x*) unpack=1 ;; esac ;;
+           esac ;;
       esac
       prev=$w
     done
-    [ -n "$target" ] && is_gate_folder "$target" && return 0
+    [ -n "$unpack" ] && [ -n "$target" ] && is_gate_folder "$target" && return 0
     return 1
   fi
   if has_word 'cpio|pax|7z|7za' "$1"; then
@@ -2230,7 +2239,11 @@ into_gate_folder() {
   if [ -z "$dest" ]; then dest=$last; else srcs="$srcs $last"; fi
   is_gate_folder "$dest" || return 1
   for w in $srcs; do
-    case "$w" in cp|install|rsync|ln|scp|ditto|sudo|command) continue ;; esac
+    case "$w" in
+      cp|install|rsync|ln|scp|ditto|sudo|command) continue ;;
+      # A folder's contents (src/. for cp, src/ for rsync) can hold gate files.
+      .|*/.|*/) return 0 ;;
+    esac
     w=${w%/}
     is_gate_name "${w##*/}" && return 0
   done
@@ -2244,8 +2257,8 @@ download_to_gate() {
   for w in $1; do
     t=""
     case "$w" in
-      --output=*|--output-document=*|--directory-prefix=*) t=${w#*=} ;;
-      *) case "$prev" in --output|--output-document|--directory-prefix|-[oOP]|-[A-Za-z]*[oOP]) t=$w ;; esac ;;
+      --output=*|--output-document=*|--directory-prefix=*|--output-dir=*) t=${w#*=} ;;
+      *) case "$prev" in --output|--output-document|--directory-prefix|--output-dir|-[oOP]|-[A-Za-z]*[oOP]) t=$w ;; esac ;;
     esac
     if [ -n "$t" ] && { is_gate_folder "$t" || al_is_gate_path "$(abs_path "$t")"; }; then return 0; fi
     prev=$w
