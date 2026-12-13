@@ -420,6 +420,23 @@ EOF" "$REPO" author)"
 hook 2 "author re-labels from a file after a -i flag group" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -iF body=@$WORK/relabel-reply.md" "$REPO" author)"
 hook 2 "author re-labels through a GraphQL variable after a -i flag group" "$(bash_in "gh api graphql -iF query=@$WORK/gql-reply.graphql -iF b=@$WORK/relabel-reply.md" "$REPO" author)"
 hook 0 "author reply from a file after a -i flag group" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -iF body=@$WORK/plain-reply2.md" "$REPO" author)"
+# PR 52 second review: JSON escapes written in the command, names the command redefines.
+hook 2 "author writes JSON escapes into an --input file from a heredoc and posts it" "$(bash_in "cat > $WORK/fresh-reply.json <<'JSON'
+{\"body\": \"\\u002a\\u002anow blocking\\u002a\\u002a x\"}
+JSON
+gh api repos/o/r/pulls/3/comments/9/replies --input $WORK/fresh-reply.json" "$REPO" author)"
+hook 2 "author writes JSON escapes into an --input file from a here-string and posts it" "$(bash_in "cat > $WORK/fresh-reply.json <<< '{\"body\": \"\\u002a\\u002anow blocking\\u002a\\u002a x\"}' && gh api repos/o/r/pulls/3/comments/9/replies --input $WORK/fresh-reply.json" "$REPO" author)"
+hook 2 "author pipes JSON escapes from a heredoc into --input -" "$(bash_in "cat <<'JSON' | gh api repos/o/r/pulls/3/comments/9/replies --input -
+{\"body\": \"\\u002a\\u002anow blocking\\u002a\\u002a x\"}
+JSON" "$REPO" author)"
+hook 0 "author multi-line JSON reply from a heredoc on stdin" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies --input - <<'JSON'
+{\"body\": \"Fixed in abc.\\n\\nSee the test.\"}
+JSON" "$REPO" author)"
+hook 2 "author redefines echo, then writes and posts a body file" "$(bash_in "echo() { cat $WORK/relabel-reply.md; }; echo > $WORK/fresh-reply.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
+hook 2 "author sets PATH, then pipes a heredoc through cat" "$(bash_in "PATH=$WORK/bin:\$PATH cat <<'EOF' | gh api repos/o/r/pulls/3/comments/9/replies -F body=@-
+Fixed in abc.
+EOF" "$REPO" author)"
+hook 2 "author re-labels from a file after a -ii flag group" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -iiF body=@$WORK/relabel-reply.md" "$REPO" author)"
 hook 0 "author replies on a thread" "$(bash_in 'gh api repos/o/r/pulls/3/comments/9/replies -f body="fixed in abc"' "$REPO" author)"
 hook 0 "author resolves a thread through GraphQL" "$(bash_in 'gh api graphql -f query="mutation { resolveReviewThread(input: {threadId: \"x\"}) { thread { id } } }"' "$REPO" author)"
 hook 0 "the parent may post a review" "$(bash_in 'gh pr review 3 --comment -b ok')"

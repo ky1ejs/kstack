@@ -461,8 +461,8 @@ gh_api_parts() {
       -f|-F|--field|--raw-field|--input) input=1; skip=1 ;;
       -f*|-F*|--field=*|--raw-field=*|--input=*) input=1 ;;
       # -i, gh api's one short flag without a value, may lead a group.
-      -i[fF]) input=1; skip=1 ;;
-      -i[fF]*) input=1 ;;
+      -i*[fF]) case "$(printf '%s' "${w#-}" | tr -d i)" in f|F) input=1; skip=1 ;; esac ;;
+      -i*[fF]*) case "$(printf '%s' "${w#-}" | tr -d i)" in [fF]*) input=1 ;; esac ;;
       -H|--header|-q|--jq|-t|--template|-p|--preview|--hostname|--cache) skip=1 ;;
       -*) ;;
       *) if [ -z "$API_ENDPOINT" ]; then API_ENDPOINT=${w%%\?*}; API_ENDPOINT=${API_ENDPOINT#/}; fi ;;
@@ -489,8 +489,6 @@ gh_api_parts() {
 #                                 heredoc with $, a backtick or \ in its body,
 #                                 or a here-string with an expansion
 #   S <cmd> <flags> :<word>       a here-string's word
-#   B <cmd>                       a heredoc or here-string holds a \, which
-#                                 JSON on stdin (--input -) reads as an escape
 #   P <cmd>                       the command pipes into the next one
 #   F <cmd> <kind> <start> <end> <flags> :<key> :<value>
 #                                 a gh field: kind f (-f/--raw-field), F
@@ -579,7 +577,6 @@ function skip_heredocs(   k, j, line) {
       if (hdash[k]) sub(/^\t+/, "", line)
       if (line == hdel[k]) break
       if (!hq[k] && !hx[k] && line ~ /[$`\\]/) { print "X\t" hidx[k]; hx[k] = 1 }
-      if (!hb[k] && index(line, "\\")) { print "B\t" hidx[k]; hb[k] = 1 }
     }
   }
   nh = 0
@@ -622,7 +619,7 @@ END {
         if (substr(s, i, 1) == "-") { dash = 1; i++ }
         while (substr(s, i, 1) == " " || substr(s, i, 1) == "\t") i++
         if (!readword()) { print "ERR"; exit }
-        nh++; hdel[nh] = W_val; hdash[nh] = dash; hq[nh] = W_quoted; hidx[nh] = idx; hx[nh] = 0; hb[nh] = 0
+        nh++; hdel[nh] = W_val; hdash[nh] = dash; hq[nh] = W_quoted; hidx[nh] = idx; hx[nh] = 0
         continue
       }
       print "L\t" idx
@@ -640,12 +637,11 @@ END {
     if (expect == "S") {
       print "S\t" idx "\t" fl "\t:" esc(W_val)
       if (W_exp) print "X\t" idx
-      if (index(W_val, "\\")) print "B\t" idx
       expect = ""; continue
     }
     if (expect == "D") { expect = ""; continue }
     g = W_val
-    if (g ~ /^-i[fF]/) g = "-" substr(g, 3)
+    if (g ~ /^-i+[fF]/) sub(/^-i+/, "-", g)
     kind = ""; rest = g
     if (prev == "-f" || prev == "--raw-field") kind = "f"
     else if (prev == "-F" || prev == "--field") kind = "F"
@@ -718,6 +714,7 @@ marker_in_cmd() {
 # Nothing the shell expands, in any case.
 cmd_inline() {
   local k=$1 t c fl w v first="" ffl="" args=0
+  inline_redefined && return 1
   scan_has L "$k" && return 1
   scan_has X "$k" && return 1
   while IFS=$TAB read -r t c fl w; do
@@ -743,6 +740,17 @@ WORDS_EOF
     *) return 1 ;;
   esac
 }
+
+# inline_redefined: the command may change what echo, printf or cat run: it
+# defines a function or alias by one of those names, sets PATH, or turns a
+# builtin off with enable.
+inline_redefined() {
+  printf '%s\n' "$CMD" | grep -Eq '(^|[^[:alnum:]_./-])((function[[:space:]]+)?(echo|printf|cat)[[:space:]]*\(|function[[:space:]]+(echo|printf|cat)([[:space:]{]|$)|alias([[:space:]]|$)|enable([[:space:]]|$)|PATH=)'
+}
+
+# json_escapes: the command holds a JSON \u escape, which gh reads in an
+# --input body as another character: \u002a is a *.
+json_escapes() { printf '%s\n' "$CMD" | grep -q '\\u'; }
 
 # names_file <flags> <word> <file name>: the word may name the file. A word
 # the shell may change could name anything.
@@ -835,7 +843,7 @@ path_usable() {
 check_source() {
   local kind=$1 k=$2 fl=$5 val=$6 any=$7 path body
   case "$kind:$val" in
-    I:-) if stdin_in_cmd "$k" && ! scan_has B "$k"; then return 1; fi; return 2 ;;
+    I:-) stdin_in_cmd "$k" || return 2; json_escapes && return 4; return 1 ;;
     F:@-) stdin_in_cmd "$k" || return 2; return 1 ;;
     I:*) path=$val ;;
     F:@*) path=${val#@} ;;
@@ -847,6 +855,7 @@ check_source() {
       return 1 ;;
   esac
   file_rewritten "$path" && return 3
+  [ "$kind" = I ] && written_inline "$path" && json_escapes && return 4
   if ! path_usable "$fl" "$path"; then
     # A file the command writes from its own text, and that isn't there yet:
     # what gh posts is in the command, which marker_in_cmd read.
@@ -882,6 +891,7 @@ check_source() {
 #      that the command doesn't write from its own text, or stdin that isn't
 #      a heredoc or a pipe from echo or printf
 #   3  the command also changes the body file (file_rewritten)
+#   4  its JSON (--input) is written in the command with a \u escape
 # The body comes from the one -f body=, -F body= or --input in the command,
 # read as the shell splits it, so a body that mentions -f body= or holds a
 # code span stays one body. An inline body is checked at its start, and cut
@@ -945,6 +955,7 @@ relabel_reason() {
     0) al_add_reason "Only the cold reviewer re-labels a finding (**now non-blocking** or **now blocking**)." ;;
     2) al_add_reason "The hard stops can't read this reply's body. Post it inline, from a heredoc, or from a file named by its full path with no spaces." ;;
     3) al_add_reason "This command also changes the reply's body file, so the hard stops can't check what it posts. Write the file in one command and post it in the next." ;;
+    4) al_add_reason "This reply's JSON is written in the command with a \\u escape, which the hard stops can't read. Write the JSON file in one command and post it in the next." ;;
   esac
 }
 
