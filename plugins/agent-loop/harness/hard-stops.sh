@@ -493,6 +493,9 @@ gh_api_parts() {
 #                                 delimiter) or a here-string's word
 #   Q <cmd> <start> <end>         a word with quotes in it (W lines only)
 #   P <cmd>                       the command pipes into the next one
+#   U <cmd>                       a word holds a brace expansion ({a,b},
+#                                 {1..3}) outside quotes and backslashes, or
+#                                 a heredoc body holds one anywhere
 #   F <cmd> <kind> <start> <end> <flags> :<key> :<value>
 #                                 a gh field: kind f (-f/--raw-field), F
 #                                 (-F/--field) or I (--input <path>, no key);
@@ -539,8 +542,8 @@ function subst(   ch, depth, j) {
   W_val = W_val "$"; i++; return 1
 }
 # readword: read the word at i into W_val, W_start, W_end, W_exp, W_quoted.
-function readword(   ch, nx, q) {
-  W_start = i; W_val = ""; W_exp = 0; W_quoted = 0; q = 0
+function readword(   ch, nx, q, m) {
+  W_start = i; W_val = ""; W_uq = ""; W_exp = 0; W_quoted = 0; q = 0
   while (i <= n) {
     ch = substr(s, i, 1)
     if (q == 0) {
@@ -548,24 +551,24 @@ function readword(   ch, nx, q) {
       if (ch == "\\") {
         nx = substr(s, i + 1, 1)
         if (nx == "\n") { i += 2; continue }
-        W_quoted = 1; W_val = W_val nx; i += 2; continue
+        W_quoted = 1; W_val = W_val nx; W_uq = W_uq "q"; i += 2; continue
       }
       if (ch == "\047") { q = 1; W_quoted = 1; i++; continue }
       if (ch == "\"") { q = 2; W_quoted = 1; i++; continue }
-      if (ch == "$" || ch == "`") { W_exp = 1; if (!subst()) return 0; continue }
+      if (ch == "$" || ch == "`") { W_exp = 1; m = length(W_val); if (!subst()) return 0; W_uq = W_uq substr(W_val, m + 1); continue }
       if (ch == "*" || ch == "?" || ch == "[" || ch == "{") W_exp = 1
-      W_val = W_val ch; i++; continue
+      W_val = W_val ch; W_uq = W_uq ch; i++; continue
     }
-    if (q == 1) { if (ch == "\047") q = 0; else W_val = W_val ch; i++; continue }
+    if (q == 1) { if (ch == "\047") q = 0; else { W_val = W_val ch; W_uq = W_uq "q" } i++; continue }
     if (ch == "\"") { q = 0; i++; continue }
     if (ch == "\\") {
       nx = substr(s, i + 1, 1)
       if (nx == "\n") { i += 2; continue }
-      if (nx == "$" || nx == "`" || nx == "\"" || nx == "\\") { W_val = W_val nx; i += 2; continue }
-      W_val = W_val ch; i++; continue
+      if (nx == "$" || nx == "`" || nx == "\"" || nx == "\\") { W_val = W_val nx; W_uq = W_uq "q"; i += 2; continue }
+      W_val = W_val ch; W_uq = W_uq "q"; i++; continue
     }
-    if (ch == "$" || ch == "`") { W_exp = 1; if (!subst()) return 0; continue }
-    W_val = W_val ch; i++
+    if (ch == "$" || ch == "`") { W_exp = 1; m = length(W_val); if (!subst()) return 0; W_uq = W_uq substr(W_val, m + 1); continue }
+    W_val = W_val ch; W_uq = W_uq "q"; i++
   }
   if (q != 0) return 0
   W_end = i - 1
@@ -583,6 +586,7 @@ function skip_heredocs(   k, j, line, b, e) {
       if (line == hdel[k]) break
       e = i - 1
       if (!hq[k] && !hx[k] && line ~ /[$`\\]/) { print "X\t" hidx[k]; hx[k] = 1 }
+      if (line ~ BRACE) print "U\t" hidx[k]
     }
     if (e >= b) print "B\t" hidx[k] "\t" b "\t" e
   }
@@ -590,6 +594,8 @@ function skip_heredocs(   k, j, line, b, e) {
 }
 { s = s $0 "\n" }
 END {
+  # A brace expansion; ${x,} changes case and is not one.
+  BRACE = "(^|[^$])[{][^{}]*(,|[.][.])[^{}]*[}]"
   n = length(s); i = 1; idx = 0; prev = ""; expect = ""; nh = 0
   while (i <= n) {
     c = substr(s, i, 1)
@@ -638,6 +644,7 @@ END {
     }
     if (!readword()) { print "ERR"; exit }
     if (W_end < W_start) continue
+    if (W_uq ~ BRACE) print "U\t" idx
     # The 2 in 2>file is a descriptor, not a word.
     if (!W_quoted && W_val ~ /^[0-9]+$/ && (substr(s, i, 1) == ">" || substr(s, i, 1) == "<")) continue
     fl = W_exp "" W_quoted
@@ -717,7 +724,8 @@ cut_spans() {
 # that is plain but for -f values whose substitutions the hook accepts
 # (no_file_from_expansions), such as -f body="Fixed in $(git rev-parse
 # HEAD)": those are cut too, but each $(...), ${...} or backtick in them is
-# kept, since the shell runs it. Otherwise it is REST.
+# kept, since the shell runs it. A heredoc body's last newline is kept, so
+# its delimiter line still reads as one. Otherwise it is REST.
 # shellcheck disable=SC2016 # awk conditions, not shell
 gh_data_text() {
   local k spans="" plain=1
@@ -727,10 +735,10 @@ gh_data_text() {
     plain=0
   fi
   for k in $(scan_lines '$1 == "W" && !($2 in seen) { seen[$2] = 1; if ($4 == ":gh") print $2 }'); do
-    spans="$spans$(scan_lines "\$2 == \"$k\" && (\$1 == \"F\" || \$1 == \"B\" || \$1 == \"Q\") { print (\$1 == \"F\") ? \$4 \" \" \$5 : \$3 \" \" \$4 }")
+    spans="$spans$(scan_lines "\$2 == \"$k\" && (\$1 == \"F\" || \$1 == \"B\" || \$1 == \"Q\") { print (\$1 == \"F\") ? \$4 \" \" \$5 : \$3 \" \" (\$4 - (\$1 == \"B\")) }")
 "
     if [ "$k" -gt 0 ] && scan_has P "$((k - 1))" && cmd_inline_words "$((k - 1))"; then
-      spans="$spans$(scan_lines "\$2 == \"$((k - 1))\" && (\$1 == \"B\" || \$1 == \"Q\") { print \$3, \$4 }")
+      spans="$spans$(scan_lines "\$2 == \"$((k - 1))\" && (\$1 == \"B\" || \$1 == \"Q\") { print \$3, \$4 - (\$1 == \"B\") }")
 "
     fi
   done
@@ -751,6 +759,21 @@ opens_with_relabel() {
 # has_marker: true when the text on stdin carries a re-label marker anywhere.
 has_marker() { grep -Fq -e '**now non-blocking**' -e '**now blocking**'; }
 
+# braces_unquoted <text>: true when the text holds a brace expansion the shell
+# runs: a word with {a,b} or {1..3} outside quotes and backslashes (U lines of
+# SCAN_AWK), so jq '{id,url}' or grep -E 'a{1,3}' doesn't count. A heredoc
+# body counts anywhere, since a shell may read it as commands. When a quote
+# or $( ) is never closed, any brace expansion in the text counts.
+braces_unquoted() {
+  local scan
+  scan=$(printf '%s\n' "$1" | LC_ALL=C awk "$SCAN_AWK")
+  if printf '%s\n' "$scan" | grep -qx ERR; then
+    segments "$1" | grep -Eq '(^|[^$])[{][^{} ]*(,|[.][.])[^{} ]*[}]'
+    return
+  fi
+  printf '%s\n' "$scan" | grep -q '^U'
+}
+
 # uses_history <text>: true when the text turns on bash's history list or
 # history expansion, or reruns a line from it. Then a later line such as
 # ^old^new^, !!:s/old/new/ or fc -s old=new runs a command the hook never
@@ -760,7 +783,8 @@ has_marker() { grep -Fq -e '**now non-blocking**' -e '**now blocking**'; }
 # shopt naming history; any word naming histchars, histexpand or SHELLOPTS;
 # fc or history as a command; a flag or -o name the shell expands ($ or
 # a backtick); and words the shell builds: a brace expansion ({set,},
-# -{H,}, {hist,}chars) anywhere, or a pattern (* ? [) as a command word. A
+# -{H,}, {hist,}chars) outside quotes anywhere (braces_unquoted), or a
+# pattern (* ? [) as a command word. A
 # command word is the first in a segment, or the one after a variable
 # assignment, a redirect and its target, a keyword (if, elif, while, until,
 # then, do, else, !, {), a word that runs the next one (env, command, eval,
@@ -771,14 +795,13 @@ has_marker() { grep -Fq -e '**now non-blocking**' -e '**now blocking**'; }
 # would read as a plain word.
 # shellcheck disable=SC2016 # awk program, not shell
 uses_history() {
+  braces_unquoted "$1" && return 0
   segments "$(printf '%s\n' "$1" | sed -E 's/>&([[:space:]]*[^0-9[:space:]-])/>\1/g')" | LC_ALL=C awk '
     {
       gsub(/[<>]+/, " < "); n = split($0, w, " "); mode = ""; arg = 0; cmd = 1; wrap = 0; tgt = 0
       for (k = 1; k <= n; k++) {
         x = w[k]
         if (x ~ /histchars|histexpand|SHELLOPTS/) found = 1
-        # ${x,} changes case: it is not a brace expansion.
-        if (x ~ /(^|[^$])[{][^{}]*(,|[.][.])[^{}]*[}]/) found = 1
         # A redirect and its target leave the command word where it was.
         if (x == "<") { tgt = 1; continue }
         if (tgt) { tgt = 0; continue }
@@ -1671,7 +1694,7 @@ check_gh_api() {
           # variable's -f/-F value, the call is most likely a query whose
           # variables come from the shell in a form gql_vars_plain can't
           # clear, so the fix is in its variables, not a reply's body.
-          if [ "$r" = 2 ] && printf '%s\n' "$CMD" | grep -q '[$`]' && ! printf '%s\n' "$CMD" | grep -qi mutation && gql_vars_hold_shell; then
+          if [ "$r" = 2 ] && printf '%s\n' "$CMD" | grep -q '[$`]' && ! printf '%s\n' "$CMD" | grep -qi mutation && ! gql_vars_plain && gql_vars_hold_shell; then
             al_add_reason "The hard stops can't read this GraphQL call's variables. Write each value out (-F n=74), or give a shell variable whole, in double quotes (-F n=\"\$PR\")."
           else
             relabel_reason "$r"
