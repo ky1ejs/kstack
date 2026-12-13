@@ -482,7 +482,7 @@ gh_api_parts() {
 # and heredocs. Commands are numbered from 0, split at ; & | ( ) and newlines.
 # It prints one line per item, fields cut by tabs, words escaped (see esc):
 #   W <cmd> <flags> :<word>       a word
-#   R <cmd> <flags> :<path>       the target of > (A: of >>)
+#   R <cmd> <flags> :<path>       the target of >, >|, &>, >&file or <> (A: of >>)
 #   L <cmd>                       the command reads a file through < or <(...)
 #   H <cmd>                       the command has a heredoc or a here-string
 #   X <cmd>                       one of them the shell expands: an unquoted
@@ -608,7 +608,7 @@ END {
       i++; d = substr(s, i, 1); expect = "R"
       if (d == ">") { i++; expect = "A" }
       else if (d == "|") i++
-      else if (d == "&") { i++; expect = "D" }
+      else if (d == "&") { i++; expect = "G" }
       continue
     }
     if (c == "<") {
@@ -625,7 +625,8 @@ END {
       print "L\t" idx
       i++; d = substr(s, i, 1)
       if (d == "(") continue
-      if (d == "&" || d == ">") i++
+      if (d == ">") { i++; expect = "R"; continue }
+      if (d == "&") i++
       expect = "D"; continue
     }
     if (!readword()) { print "ERR"; exit }
@@ -640,6 +641,8 @@ END {
       expect = ""; continue
     }
     if (expect == "D") { expect = ""; continue }
+    # >&word: a descriptor (2, -) or, like &>, a file.
+    if (expect == "G") { expect = ""; if (W_val !~ /^([0-9]+|-)$/) print "R\t" idx "\t" fl "\t:" esc(W_val); continue }
     g = W_val
     if (g ~ /^-i+[fF]/) sub(/^-i+/, "-", g)
     kind = ""; rest = g
@@ -779,39 +782,32 @@ names_file() {
   return 1
 }
 
-# cmd_writes <cmd>: the command has a word that can write a file, other than
-# one that only deletes it (a deleted file can't be posted), or is a gh
-# command, which can download to one.
-cmd_writes() {
-  local t c fl w
-  while IFS=$TAB read -r t c fl w; do
-    [ -n "$t" ] || continue
-    w=$(unesc "$w")
-    case "$w" in rm|rmdir|unlink|*/rm|*/unlink) continue ;; gh|*/gh) return 0 ;; esac
-    has_word "$WRITE_WORDS_RE" "${w##*/}" && return 0
-  done <<WORDS_EOF
-$(scan_lines "\$1 == \"W\" && \$2 == \"$1\"")
-WORDS_EOF
-  return 1
-}
-
-# file_rewritten <path>: some command in this one may change the file, so what
-# the hook reads now may not be what gh posts: a command that writes files and
-# names it (cp, mv, tee, sed -i, another gh command...), a > or >> into it, or
-# a $(...), backtick or <(...) anywhere, which runs before gh reads the file.
-# Order doesn't matter: a loop can run a later command first.
+# file_rewritten <path> <cmd>: some command in this one may change the file,
+# so what the hook reads now may not be what gh posts. Beside the gh call
+# <cmd>, only commands that read or delete files are trusted (READ_ONLY_CMDS);
+# any other (cp, sed -i, curl -o, another gh command...) counts, and so do a
+# redirect into the file and a $(...), backtick or <(...) anywhere, which runs
+# before gh reads it. Order doesn't matter: a loop can run a later command
+# first.
+READ_ONLY_CMDS=" cat head tail wc ls grep jq diff test [ true echo printf pwd date rm rmdir unlink "
 # shellcheck disable=SC2016 # awk conditions, not shell
 file_rewritten() {
-  local base=${1##*/} t c fl w
+  local base=${1##*/} t c fl w first
   printf '%s\n' "$CMD" | grep -Eq '\$\(|`|[<>]\(' && return 0
   while IFS=$TAB read -r t c fl w; do
     [ -n "$t" ] || continue
-    names_file "$fl" "$(unesc "$w")" "$base" || continue
-    if [ "$t" = W ]; then cmd_writes "$c" || continue; fi
-    return 0
+    names_file "$fl" "$(unesc "$w")" "$base" && return 0
   done <<NAMES_EOF
-$(scan_lines '$1 == "W" || $1 == "R" || $1 == "A"')
+$(scan_lines '$1 == "R" || $1 == "A"')
 NAMES_EOF
+  while IFS=$TAB read -r c fl w; do
+    [ -n "$c" ] && [ "$c" != "$2" ] || continue
+    case "$fl" in 1?) return 0 ;; esac
+    first=$(unesc "$w")
+    case "$READ_ONLY_CMDS" in *" $first "*) ;; *) return 0 ;; esac
+  done <<FIRST_EOF
+$(scan_lines '$1 == "W" && !($2 in seen) { seen[$2] = 1; print $2 "\t" $3 "\t" $4 }')
+FIRST_EOF
   return 1
 }
 
@@ -858,7 +854,7 @@ check_source() {
       READ_BODY="$3 $4"
       return 1 ;;
   esac
-  file_rewritten "$path" && return 3
+  file_rewritten "$path" "$k" && return 3
   path_usable "$fl" "$path" || return 2
   path=$(abs_path "$path")
   if [ "$kind" = I ]; then
