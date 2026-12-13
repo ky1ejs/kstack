@@ -724,7 +724,8 @@ cut_spans() {
 # that is plain but for -f values whose substitutions the hook accepts
 # (no_file_from_expansions), such as -f body="Fixed in $(git rev-parse
 # HEAD)": those are cut too, but each $(...), ${...} or backtick in them is
-# kept, since the shell runs it. Otherwise it is REST.
+# kept, since the shell runs it. A heredoc body's last newline is kept, so
+# its delimiter line still reads as one. Otherwise it is REST.
 # shellcheck disable=SC2016 # awk conditions, not shell
 gh_data_text() {
   local k spans="" plain=1
@@ -734,10 +735,10 @@ gh_data_text() {
     plain=0
   fi
   for k in $(scan_lines '$1 == "W" && !($2 in seen) { seen[$2] = 1; if ($4 == ":gh") print $2 }'); do
-    spans="$spans$(scan_lines "\$2 == \"$k\" && (\$1 == \"F\" || \$1 == \"B\" || \$1 == \"Q\") { print (\$1 == \"F\") ? \$4 \" \" \$5 : \$3 \" \" \$4 }")
+    spans="$spans$(scan_lines "\$2 == \"$k\" && (\$1 == \"F\" || \$1 == \"B\" || \$1 == \"Q\") { print (\$1 == \"F\") ? \$4 \" \" \$5 : \$3 \" \" (\$4 - (\$1 == \"B\")) }")
 "
     if [ "$k" -gt 0 ] && scan_has P "$((k - 1))" && cmd_inline_words "$((k - 1))"; then
-      spans="$spans$(scan_lines "\$2 == \"$((k - 1))\" && (\$1 == \"B\" || \$1 == \"Q\") { print \$3, \$4 }")
+      spans="$spans$(scan_lines "\$2 == \"$((k - 1))\" && (\$1 == \"B\" || \$1 == \"Q\") { print \$3, \$4 - (\$1 == \"B\") }")
 "
     fi
   done

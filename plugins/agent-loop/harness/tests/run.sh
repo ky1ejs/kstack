@@ -866,6 +866,17 @@ hook 0 "author reply beside a brace with its comma quoted" "$(bash_in "echo {set
 for r59_on in '{set,} -o history -H' 'set {-H,}' 'export {hist,}chars=%^#' "{'set',} -H" "set {\"-H\",}" "echo '{a,b}'; {set,} -H"; do
   hook_says "author posts a reply piped to jq '{id,url}' beside $r59_on" "$r59_why" "$(bash_in "$r59_on; gh api $r59 -f body='Fixed.' | jq '{id,url}'" "$REPO" author)"
 done
+# A gh heredoc's delimiter still ends its body once the body is cut, a brace
+# in a heredoc a shell runs counts, and so does any brace when the scan fails.
+hook 0 "author heredoc reply then echo '{a,b}'" "$(bash_in "gh api $r59 -F body=@- <<'EOF'
+Fixed.
+EOF
+echo '{a,b}'" "$REPO" author)"
+hook_says "author runs {set,} -H from a bash heredoc beside a reply" "$r59_why" "$(bash_in "bash <<'X'
+{set,} -o history -H
+gh api $r59 -f body='Fixed.'
+X" "$REPO" author)"
+hook_says "author runs {set,} -H beside a reply the scan can't read" "$r59_why" "$(bash_in "echo \$(echo ')'); {set,} -o history -H; gh api $r59 -f body='Fixed.'" "$REPO" author)"
 # Under a wrapper the body gh gets isn't the word the hook read, so it isn't cut.
 hook 2 "author re-labels through eval with the body re-quoted" "$(bash_in "eval gh api repos/o/r/pulls/3/comments/9/replies -f 'body=\"**now blocking** y\"'" "$REPO" author)"
 hook 2 "author re-labels through bash -c with the body re-quoted" "$(bash_in "bash -c 'gh api repos/o/r/pulls/3/comments/9/replies -f body=\"**now blocking** y\"'" "$REPO" author)"
