@@ -439,6 +439,19 @@ hook 2 "author GraphQL query on stdin after a sourced file" "$(bash_in "source $
 hook 2 "author pipes a query into env gh with a reply mutation" "$(bash_in "gh api graphql -f query='query{viewer{login}}' | env gh api graphql -F query=@$WORK/gql-reply.graphql -F b=@$WORK/relabel-reply.md" "$REPO" author)"
 hook 2 "author pipes a query into xargs gh with a reply mutation" "$(bash_in "gh api graphql -f query='query{viewer{login}}' | xargs gh api graphql -F query=@$WORK/gql-reply.graphql -F b=@$WORK/relabel-reply.md -f t=x" "$REPO" author)"
 hook 2 "author pipes a query into a quoted gh path with a reply mutation" "$(bash_in "gh api graphql -f query='query{viewer{login}}' | time /usr/bin/'g'h api graphql --input $WORK/gql-reply.graphql -F b=@$WORK/relabel-reply.md" "$REPO" author)"
+# Issue 71: only a word that can run gh counts as a second gh call, so a
+# read-only query under a gh folder, or with gh in its --jq, keeps the shortcut.
+mkdir -p "$WORK/gh"
+cp "$WORK/gql-viewer.graphql" "$WORK/gql-reply.graphql" "$WORK/gh/"
+hook 0 "author GraphQL query from a gh folder piped into sort" "$(bash_in "gh api graphql -F query=@$WORK/gh/gql-viewer.graphql -f o=x | sort" "$REPO" author)"
+hook 0 "author GraphQL query from a gh folder after cd" "$(bash_in "cd $WORK/gh && gh api graphql -F query=@gql-viewer.graphql -f o=x | sort" "$REPO" author)"
+hook 0 "author GraphQL query on stdin from a gh folder" "$(bash_in "cat $WORK/gh/gql-viewer.graphql | gh api graphql -F query=@- -f o=x | sort" "$REPO" author)"
+hook 0 "author GraphQL query with gh in its --jq, piped" "$(bash_in "gh api graphql -F query=@$WORK/gql-viewer.graphql -f o=x --jq .data.gh | sort" "$REPO" author)"
+hook 2 "author GraphQL reply mutation from a gh folder piped into sort" "$(bash_in "gh api graphql -F query=@$WORK/gh/gql-reply.graphql -F b=@$WORK/relabel-reply.md | sort" "$REPO" author)"
+hook 2 "author GraphQL reply mutation from a gh folder after cd" "$(bash_in "cd $WORK/gh && gh api graphql -F query=@gql-reply.graphql -F b=@$WORK/relabel-reply.md" "$REPO" author)"
+hook 2 "author pipes a query into xargs on a gh path with a reply mutation" "$(bash_in "gh api graphql -f query='query{viewer{login}}' | xargs $WORK/bin/gh api graphql -F query=@$WORK/gql-reply.graphql -F b=@$WORK/relabel-reply.md -f t=x" "$REPO" author)"
+hook 2 "author hides a second gh behind xargs -E cd" "$(bash_in "cd $WORK/gh && gh api graphql -f query='query{viewer{login}}' | xargs -E cd /usr/bin/gh api graphql -F query=@$WORK/gql-reply.graphql -F b=@$WORK/relabel-reply.md -f t=x" "$REPO" author)"
+hook 2 "author runs a second gh at the path the cd names" "$(bash_in "cd /usr/bin/gh; gh api graphql -f query='query{viewer{login}}' | xargs /usr/bin/gh api graphql -F query=@$WORK/gql-reply.graphql -F b=@$WORK/relabel-reply.md -f t=x" "$REPO" author)"
 # PR 52 review: text that becomes a marker only when the shell or gh reads it.
 hook 2 "author writes a re-label with printf escapes and posts it" "$(bash_in "printf '\\052\\052now blocking\\052\\052 x' > $WORK/fresh-reply.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
 hook 2 "author writes a re-label with printf arguments and posts it" "$(bash_in "printf '%s blocking**' '**now' > $WORK/fresh-reply.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
