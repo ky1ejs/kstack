@@ -28,9 +28,11 @@ engineering/
     github.md                       GitHub: settings, rulesets, review gate and approver app, pull request labels, Actions, environments, Dependabot
     github-setup.md                 the commands that apply github.md to a repo, in order
     apple.md                        iOS and macOS: project, signing, release, platform services
+    apple-modules.md                iOS and macOS modules: one local Swift package, splitting, access control, extension-safe code, targets that link a subset, resources, tests and previews
   checks/                           optional scripts a repo copies in or a person runs (below)
     verify-release-artifacts.sh     every expected artifact exists; Apple ones signed, stapled, accepted
     check-apple-project.sh          no committed .xcodeproj, explicit deployment target, Xcode version pinned in CI
+    check-swift-modules.sh          a local Swift package's modules: the extension-safe chain, no module on a feature or Testing module, extensions link only extension-safe products
     check-actions-pinned.sh         every GitHub Actions reference pinned to a commit SHA
     check-github-repo.sh            a GitHub repo's settings against github.md; read-only, prints fixes with --plan
     check-dead-code.sh              every TypeScript, JavaScript, Swift and Go part has a dead code checker, and a workflow runs one per stack
@@ -125,7 +127,7 @@ The repo keeps its own copy, so the checks change only when someone copies them 
 bash scripts/engineering/check-copies.sh
 ```
 
-It prints `current`, `differs` or `can't read` for each file with a `Source:` line, and the command that shows a copy's diff. It refuses a `Source:` line that isn't a plain address on kstack's `main` (`bad source`), and also checks the `Engineering rules:` line in each `AGENTS.md` and `CLAUDE.md`. Keep the line when you copy a file, and refresh a copy by copying it again. Action pins (`@<commit sha> # v…`) don't count as a difference. A copy you changed on purpose, such as `review-gate.cjs` with its merge method set, `pr-events.yml` with another default branch, or `labeler.yml` and `dependabot.yml` with the repo's own entries, always shows as differing, so read its diff for upstream changes. Don't make it a required check: a new plugin version would fail every pull request. Nothing here needs the agent loop or its harness. The scripts need bash, git, grep and awk, `check-copies.sh` also needs curl, and artifact verification also needs unzip. Apple artifacts need a macOS runner; elsewhere the check fails rather than skips. A `.zip` with no app inside is a plain artifact and passes on any runner.
+It prints `current`, `differs` or `can't read` for each file with a `Source:` line, and the command that shows a copy's diff. It refuses a `Source:` line that isn't a plain address on kstack's `main` (`bad source`), and also checks the `Engineering rules:` line in each `AGENTS.md` and `CLAUDE.md`. Keep the line when you copy a file, and refresh a copy by copying it again. Action pins (`@<commit sha> # v…`) don't count as a difference. A copy you changed on purpose, such as `review-gate.cjs` with its merge method set, `pr-events.yml` with another default branch, or `labeler.yml` and `dependabot.yml` with the repo's own entries, always shows as differing, so read its diff for upstream changes. Don't make it a required check: a new plugin version would fail every pull request. Nothing here needs the agent loop or its harness. The scripts need bash, git, grep and awk, `check-copies.sh` also needs curl, `check-swift-modules.sh` also needs swift and jq (GitHub's Ubuntu runners have both), and artifact verification also needs unzip. Apple artifacts need a macOS runner; elsewhere the check fails rather than skips. A `.zip` with no app inside is a plain artifact and passes on any runner.
 
 | Rule | Check |
 |---|---|
@@ -134,6 +136,8 @@ It prints `current`, `differs` or `can't read` for each file with a `Source:` li
 | Generate the Xcode project; don't commit `.xcodeproj` | `check-apple-project.sh` |
 | Set the deployment target explicitly | `check-apple-project.sh`: `deploymentTarget(s)` or an `*_DEPLOYMENT_TARGET` setting in the spec, a YAML file it includes, or a Tuist helper |
 | Pin the Xcode version in CI | `check-apple-project.sh`: every job on a macOS runner, including a matrix that lists one, selects a versioned Xcode (not bare `Xcode.app` or `latest-stable`) |
+| An extension-safe module depends only on extension-safe modules, and an app extension links only extension-safe ones | `check-swift-modules.sh`: reads each local package's manifest with `swift package dump-package`, and each XcodeGen `project.yml`'s app extension targets. Tuist projects and other packages' products are left to review |
+| A feature never depends on another feature; only tests depend on a `Testing` module | `check-swift-modules.sh`, by the `Feature`, `Root` and `Testing` name suffixes `apple-modules.md` sets |
 | Pin each dependency to an exact version or revision | `check-actions-pinned.sh` for GitHub Actions (commit SHA) and `docker://` images (`@sha256:` digest); package managers' own lockfile checks for the rest |
 | Required: CI fails on dead code in every app, service and package | `check-dead-code.sh`: each `package.json`, `go.mod`, XcodeGen, Tuist or Swift package project and committed `.xcodeproj` has its checker set up, and a workflow runs a checker for each of those stacks. Other stacks are printed as notes, not failures. The checkers themselves run in `templates/dead-code/dead-code.yml` |
 

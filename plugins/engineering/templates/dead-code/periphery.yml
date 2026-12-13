@@ -22,3 +22,6 @@ report_exclude:
   - 'AppTests/**'
 # A framework that other code imports also needs retain_public: true, or its
 # public API reads as unused. An app doesn't: public there is only a habit.
+# Modules in the app's own Swift package are scanned with it when these schemes
+# build them, so keep retain_public false there too: public API no module calls
+# is then reported (apple-modules.md). Exclude each <Name>Testing module.

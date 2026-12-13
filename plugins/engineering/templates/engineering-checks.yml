@@ -7,8 +7,8 @@
 # again.
 #
 # Delete the jobs whose rules the repo doesn't follow, for example
-# apple-project in a repo with no iOS or macOS app. Nothing here needs the
-# agent loop or its harness.
+# apple-project and swift-modules in a repo with no iOS or macOS app. Nothing
+# here needs the agent loop or its harness.
 #
 # Replace each <commit sha> with the full commit SHA of the action's release
 # you want (the tag it belongs to goes in the comment after it).
@@ -49,6 +49,13 @@ jobs:
       - uses: actions/checkout@<commit sha> # v4
       - name: Generated project, deployment target, Xcode selected
         run: bash scripts/engineering/check-apple-project.sh
+
+  swift-modules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@<commit sha> # v4
+      - name: Extension-safe modules, feature and Testing directions
+        run: bash scripts/engineering/check-swift-modules.sh
 
   dead-code-setup:
     runs-on: ubuntu-latest
