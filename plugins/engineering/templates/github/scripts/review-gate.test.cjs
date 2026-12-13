@@ -1,3 +1,4 @@
+// Source: https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/templates/github/scripts/review-gate.test.cjs. check-copies.sh compares a repo's copy with it.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const gate = require("./review-gate.cjs");

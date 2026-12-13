@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Source: https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/checks/check-apple-project.sh. check-copies.sh compares a repo's copy with it.
 # Checks an iOS or macOS repo against the apple.md Project rules that a
 # script can see:
 #   - no committed .xcodeproj: the project is generated (XcodeGen or Tuist)

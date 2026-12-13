@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Source: https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/checks/check-github-repo.sh. check-copies.sh compares a repo's copy with it.
 # Audits a GitHub repository's settings against the GitHub rules (github.md in
 # the engineering skill). Read-only: it never changes a setting.
 #

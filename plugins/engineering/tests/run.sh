@@ -399,6 +399,33 @@ commit_all "$R"
 expect "repo with no code" 0 "$D" "$R"
 expect "dead code check outside a git checkout" 2 "$D" "$WORK/artifacts"
 
+# check-copies.sh, with a stub fetch that serves this plugin's own files by
+# their path under plugins/engineering/, and fails for any other address.
+C="$CHECKS/check-copies.sh"
+FETCH="$WORK/fetch"
+cat >"$FETCH" <<STUB
+#!/usr/bin/env bash
+p=\${1#https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/}
+[ "\$p" != "\$1" ] && [ -f "$HERE/../\$p" ] && cat "$HERE/../\$p"
+STUB
+chmod +x "$FETCH"
+R="$WORK/copies"
+git init -q "$R"
+mkdir -p "$R/scripts/engineering" "$R/.github/scripts"
+cp "$CHECKS/check-actions-pinned.sh" "$R/scripts/engineering/"
+cp "$HERE/../templates/github/scripts/review-gate.cjs" "$R/.github/scripts/"
+printf '#!/usr/bin/env bash\n# The repo'"'"'s own check.\n' >"$R/scripts/engineering/check-lfs.sh"
+expect "copies that match their source pass" 0 env CHECK_COPIES_FETCH="$FETCH" bash "$C" "$R"
+grep -q '^current: .github/scripts/review-gate.cjs' "$WORK/out" && ! grep -q 'check-lfs' "$WORK/out" \
+  && PASS=$((PASS + 1)) || { FAILS=$((FAILS + 1)); echo "FAIL: check-copies lists copies and skips the repo's own files"; sed 's/^/    /' "$WORK/out"; }
+sed -i.bak 's/^const STATUS_CONTEXT = .*/const STATUS_CONTEXT = "x";/' "$R/.github/scripts/review-gate.cjs"
+expect "a copy that differs from its source fails" 1 env CHECK_COPIES_FETCH="$FETCH" bash "$C" "$R"
+grep -q '^differs: .github/scripts/review-gate.cjs (2 lines' "$WORK/out" \
+  && PASS=$((PASS + 1)) || { FAILS=$((FAILS + 1)); echo "FAIL: check-copies names the differing copy"; sed 's/^/    /' "$WORK/out"; }
+sed -i.bak 's#checks/check-actions-pinned.sh#checks/gone.sh#' "$R/scripts/engineering/check-actions-pinned.sh"
+expect "a source that can't be read fails with 2" 2 env CHECK_COPIES_FETCH="$FETCH" bash "$C" "$R"
+expect "a folder outside git fails with 2" 2 bash "$C" "$WORK/bin"
+
 # check-github-repo.sh, with a stub gh that serves fixture files. A path the
 # fixture has no file for answers 404; a file named <key>.403 answers 403.
 G="$CHECKS/check-github-repo.sh"
@@ -750,6 +777,11 @@ check "Cursor rule always applies" grep -qx 'alwaysApply: true' "$PLUGIN/cursor/
 check "Cursor rule says what the hook says" cursor_rule_matches_hook
 check "skill description triggers on writing or changing code" \
   grep -Eq '^description:.*writing or changing code' "$PLUGIN/skills/engineering/SKILL.md"
+
+for f in "$CHECKS"/*.sh "$HERE"/../templates/github/scripts/*.cjs; do
+  n=${f#"$HERE/../"}
+  check "$n names its own source" grep -q "Source: https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/$n\\." "$f"
+done
 
 echo
 echo "$PASS passed, $FAILS failed"
