@@ -1,0 +1,19 @@
+{
+  "number": 52,
+  "title": "agent-loop: read a re-label reply's body the way the shell does (#40)",
+  "body": "",
+  "state": "closed",
+  "draft": false,
+  "merged": true,
+  "html_url": "https://github.com/ky1ejs/kstack/pull/52",
+  "base": {
+    "ref": "main"
+  },
+  "head": {
+    "ref": "claude/project-thread-aqzpkm",
+    "sha": "ee0991430ac1f66595a68e8df51e7fac9ff737f6"
+  },
+  "changed_files": 9,
+  "additions": 883,
+  "deletions": 63
+}

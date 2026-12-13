@@ -1,3 +1,5 @@
 settings.local.json
 # cold-review eval artifacts (local only)
 cold-review-workspace/
+# eval recordings: the untrimmed responses evals/record.sh keeps
+evals/**/.raw/

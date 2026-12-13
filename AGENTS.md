@@ -14,10 +14,10 @@ This repo holds plugins for coding agents. Each plugin works in several agents, 
 1. Bump the plugin's version in `plugin.json`, every other manifest it has, and its entry in each catalog: `.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json`, `.cursor-plugin/marketplace.json`.
 2. If a catalog's own fields change, bump its `metadata.version` too.
 3. Run `scripts/validate.sh`.
-4. If you changed a plugin's `harness/`, run its tests and `shellcheck -x` on the scripts. Keep scripts working on bash 3.2: no `mapfile`, no associative arrays, and guard empty arrays under `set -u`.
+4. If you changed a plugin's `harness/`, its hooks or its scripts, run its tests, `evals/run.sh` and `shellcheck -x` on the scripts. A known gap in `evals/` that your change fixes fails until you make it a plain `expect`. Keep scripts working on bash 3.2: no `mapfile`, no associative arrays, and guard empty arrays under `set -u`.
 5. In `concise`, `skills/concise/rules.md` and the body of `claude/output-styles/concise.md` are the same text. Change both together.
 
-CI runs the version check, `scripts/validate.sh`, shellcheck, the harness, cold-review and engineering tests, and the action pin check on every pull request.
+CI runs the version check, `scripts/validate.sh`, shellcheck, the harness, cold-review and engineering tests, the evals in `evals/`, and the action pin check on every pull request.
 
 ## Reviewing a harness change
 

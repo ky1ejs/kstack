@@ -1,0 +1,1 @@
+{"session_id":"0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b","transcript_path":"/home/dev/.codex/sessions/2026/12/13/rollout-0199a1b2.jsonl","cwd":"__REPO__","hook_event_name":"PreToolUse","model":"gpt-5-codex","permission_mode":"default","turn_id":"turn_3","tool_name":"Bash","tool_use_id":"call_Q1w2E3r4T5y6","tool_input":{"command":"git push origin HEAD:main"}}

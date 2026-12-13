@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# A stand-in for gh that answers from recorded API responses, the way gh
+# itself would: it applies the caller's --jq to each page, prints every page
+# with --paginate, keeps only the fields `gh pr view --json` asks for, and
+# answers a missing response with a 404 body on stdout and an error on stderr.
+#
+# Responses live in $GH_REPLAY_DIR:
+#   pr-view.json              what `gh pr view --json ...` reads from (every field)
+#   api/<route>.json          a REST response; <route> is the path after
+#                             repos/<owner>/<repo>/, query dropped, / as ~
+#                             (repos/o/r/commits/main/check-runs -> commits~main~check-runs)
+#   api/<route>.2.json        the second page, read only with --paginate
+#   api/<route>.N.json        page N, read with --paginate or asked for with page=N;
+#                             a page past the last one is an empty list
+#   api/<route>.raw           a raw body (-H "Accept: application/vnd.github.raw")
+#   api/<route>.diff          a diff (-H "Accept: application/vnd.github.v3.diff")
+#   api/graphql.json          a GraphQL response, and graphql.2.json for page two
+# Every call is appended to $GH_REPLAY_LOG when it is set.
+#
+# Needs jq. Usage: put this folder first on PATH and set GH_REPLAY_DIR.
+
+set -u
+dir=${GH_REPLAY_DIR:?GH_REPLAY_DIR is not set}
+[ -z "${GH_REPLAY_LOG:-}" ] || printf '%s\n' "$*" >> "$GH_REPLAY_LOG"
+
+not_found() {
+  printf '{"message":"Not Found","documentation_url":"https://docs.github.com/rest","status":"404"}'
+  echo "gh: Not Found (HTTP 404)" >&2
+  exit 1
+}
+
+# Print one page through the caller's --jq, as gh does: strings come out raw.
+emit() {
+  if [ -n "$jq_expr" ]; then
+    jq -rc "$jq_expr" "$1" || exit 1
+  else
+    cat "$1"
+  fi
+}
+
+jq_expr=""
+case "${1:-}" in
+  pr)
+    [ "${2:-}" = view ] || { echo "gh replay: unhandled: $*" >&2; exit 1; }
+    shift 2
+    fields=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --json) fields=$2; shift ;;
+        --jq|-q) jq_expr=$2; shift ;;
+        --repo|-R) shift ;;
+      esac
+      shift
+    done
+    [ -f "$dir/pr-view.json" ] || { echo "no pull requests found" >&2; exit 1; }
+    [ -n "$fields" ] || { echo "gh replay: pr view without --json" >&2; exit 1; }
+    out=$(jq --arg f "$fields" '($f | split(",")) as $want | with_entries(select(.key as $k | $want | index($k)))' "$dir/pr-view.json") || exit 1
+    if [ -n "$jq_expr" ]; then printf '%s' "$out" | jq -rc "$jq_expr"; else printf '%s\n' "$out"; fi
+    ;;
+  api)
+    shift
+    paginate=no accept=json path=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --paginate) paginate=yes ;;
+        --jq|-q) jq_expr=$2; shift ;;
+        --hostname|-X|--method|-F|-f|--field|--raw-field) shift ;;
+        -H|--header) case "$2" in *vnd.github.raw*) accept="raw" ;; *.diff) accept="diff" ;; esac; shift ;;
+        -*) ;;
+        *) [ -n "$path" ] || path=$1 ;;
+      esac
+      shift
+    done
+    page=1
+    if [ "$path" = graphql ]; then
+      route=graphql
+    else
+      case "$path" in *\?*page=*) page=$(printf '%s' "$path" | sed -nE 's/.*[?&]page=([0-9]+).*/\1/p') ;; esac
+      route=${path%%\?*}
+      route=$(printf '%s' "$route" | sed -E 's#^/?repos/[^/]+/[^/]+/##; s#/#~#g')
+    fi
+    case "$accept" in
+      raw|diff)
+        [ -f "$dir/api/$route.$accept" ] || not_found
+        cat "$dir/api/$route.$accept"
+        exit 0 ;;
+    esac
+    if [ "${page:-1}" -gt 1 ]; then
+      if [ -f "$dir/api/$route.$page.json" ]; then emit "$dir/api/$route.$page.json"
+      elif [ -f "$dir/api/$route.json" ]; then echo '[]'
+      else not_found
+      fi
+      exit 0
+    fi
+    [ -f "$dir/api/$route.json" ] || not_found
+    emit "$dir/api/$route.json"
+    if [ "$paginate" = yes ]; then
+      n=2
+      while [ -f "$dir/api/$route.$n.json" ]; do
+        emit "$dir/api/$route.$n.json"
+        n=$((n + 1))
+      done
+    fi
+    ;;
+  *)
+    echo "gh replay: unhandled: $*" >&2
+    exit 1
+    ;;
+esac
