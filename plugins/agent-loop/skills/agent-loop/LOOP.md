@@ -337,7 +337,7 @@ A run can end at any moment: compaction, a crash, a timeout, a self-stop. So:
 - keep no plan, decision or result only in your context
 - on startup, make the startup check before anything else ("Starting a run"). A start on a `Stopped: done` entry, or on a `Stopped: waiting` entry with nothing new, stops right there, without writing anything; a restart with work in flight finds its round comment newest and carries on
 - on startup, reconcile every in-flight task against the tracker and repo host, and check its worktree still exists, before acting
-- on startup, once the startup check has let the run go on, if the goal item's status or stop line says the run stopped (waiting, failing, blocked or over budget), set it back to its working status, as the tracker guide says, before the first round (after its comment, when the run starts on a `Stopped: waiting` entry)
+- on startup, once the startup check has let the run go on, if the goal item's status or stop line says the run stopped (done, waiting, failing, blocked or over budget), set it back to its working status, as the tracker guide says, before the first round (after its comment, when the run starts on a `Stopped: done` or `Stopped: waiting` entry). A done goal item is reopened this way too, such as a closed goal issue on GitHub Issues
 - never redo a merged task, and never retry an approach a task's comments already record as failed
 
 ## Keeping your context small

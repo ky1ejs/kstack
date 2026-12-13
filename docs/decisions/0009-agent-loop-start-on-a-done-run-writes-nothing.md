@@ -11,7 +11,7 @@ After 0006, a start whose round log's newest loop entry was a stop other than `S
 ## Choice
 
 - A start whose newest loop entry, pasted under its `STARTUP CHECK` heading, is `Stopped: done` stops there: it makes no check for answers and writes nothing, as a start on a waiting run with nothing new does. It says in the session that the run has stopped and that any schedule that starts the loop can be ended. The start condition gains a clause that ends the run on exactly that entry, read only from under the heading.
-- `Take a round even with no new answer.` in the prompt takes a round on a done run too, for a person who added a task or changed a **Done when** check after it stopped.
+- `Take a round even with no new answer.` in the prompt takes a round on a done run too, for a person who added a task or changed a **Done when** check after it stopped. That start sets the goal item back to its working status before its first round (on GitHub Issues, reopens the issue), as a start after any other stop does.
 - A start on a `failing`, `blocked` or `over budget` stop still takes a round, as 0006 had it.
 
 ## Reason

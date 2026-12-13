@@ -28,7 +28,7 @@ Create the labels if they don't exist (`gh label create <name> -R <owner>/<repo>
 
 ## The goal
 
-An issue labelled `goal` and the goal's slug, titled `Goal: <the goal>`. Its description holds the goal statement and the **Done when** checks, and the human edits them there. Its comments are the round log. Its state is the run's state: open while the run works, closed as completed once done. For any other stop reason, post the stop comment (`LOOP.md`, "When to stop") as a comment of its own after that round's comment.
+An issue labelled `goal` and the goal's slug, titled `Goal: <the goal>`. Its description holds the goal statement and the **Done when** checks, and the human edits them there. Its comments are the round log. Its state is the run's state: open while the run works, closed as completed once done. For every stop reason, done included, post the stop comment (`LOOP.md`, "When to stop") as a comment of its own after that round's comment; on a done stop, post it before you close the issue. A start that goes on past a done stop reopens the issue.
 
 ## Task items
 
