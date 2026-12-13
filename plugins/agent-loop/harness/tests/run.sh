@@ -1189,6 +1189,24 @@ in_wt 2 "in a loop worktree, empty cwd, the main checkout as root: push a workfl
 in_wt 2 "in a loop worktree, empty cwd, CLAUDE_PROJECT_DIR the main checkout: the same push" \
   "$(cur 'git push origin HEAD:loop/goal/task-3' '' '')" "CLAUDE_PROJECT_DIR=$REPO"
 git -C "$REPO" worktree remove --force "$WORK/wt-task-3"
+# A run named by AGENT_LOOP_RUN_DIR from a repo with no marker keeps the hook
+# on that repo: a root whose repo has a marker doesn't take its place.
+git clone -q "$REPO" "$WORK/env-run"
+git -C "$WORK/env-run" checkout -q -b loop/goal/task-4 origin/main
+mkdir -p "$WORK/env-run/.github/workflows"
+printf 'on: [pull_request]\npermissions: read-all\njobs:\n  t: {runs-on: ubuntu-latest, steps: [{run: echo ${{ secrets.DEPLOY_KEY }}}]}\n' > "$WORK/env-run/.github/workflows/d.yml"
+git -C "$WORK/env-run" add .github && git -C "$WORK/env-run" -c user.name=t -c user.email=t@example.com commit -q -m "ci: d"
+env_run() {
+  local want=$1 desc=$2 json=$3 out code
+  out=$(cd "$WORK/env-run" && printf '%s' "$json" | env -u CURSOR_PROJECT_DIR -u CLAUDE_PROJECT_DIR AGENT_LOOP_RUN_DIR="$RUN" "$HARNESS/hard-stops.sh" --cursor 2>&1)
+  code=$?
+  if [ "$code" = "$want" ]; then ok; else bad "$desc (exit $code, want $want)" "$out"; fi
+}
+env_run 2 "AGENT_LOOP_RUN_DIR set in a repo with no marker, empty cwd, a root with a loop: push a workflow that reads a secret" \
+  "$(cur 'git push -u origin loop/goal/task-4' '' "$REPO")"
+env_run 2 "the same, with the hook's repo as the first of two roots" \
+  "$(two 'git push -u origin loop/goal/task-4' "$WORK/env-run" "$REPO")"
+rm -rf "$WORK/env-run"
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

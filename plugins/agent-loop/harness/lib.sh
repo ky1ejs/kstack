@@ -41,13 +41,12 @@ al_json() {
 # al_cwd: the folder the agent works in. The hook's own cwd is that folder
 # whenever it names one. Cursor can send an empty cwd and name the folder only
 # in workspace_roots, and cursor-agent does the same for Claude Code hooks it
-# imports. Then the first of these whose repo has an active loop marker is
-# taken: the hook's own working folder, each workspace root, and the project
-# folder that Cursor or Claude Code puts in the environment. The working folder
-# comes first, so a hook started in a loop worktree keeps checking that
-# worktree, as it did before; the others only fill in when it has no loop. A
-# folder with no loop never wins over one that has one, so a guess can only add
-# a refusal, never lift one.
+# imports. Then the hook's own working folder is kept whenever it finds a run,
+# as it was before, including a run named by AGENT_LOOP_RUN_DIR. Only when it
+# finds none is the first of these taken whose repo has an active loop marker:
+# each workspace root, then the project folder that Cursor or Claude Code puts
+# in the environment. So a hook started in a loop worktree keeps checking that
+# worktree, and a guess can only add a refusal, never lift one.
 al_cwd() {
   local cwd="" roots="" list dir
   if al_has_jq; then
@@ -70,6 +69,12 @@ al_cwd() {
     printf '%s' "$cwd"
     return 0
   fi
+  # The hook's own folder keeps the run it finds today, AGENT_LOOP_RUN_DIR
+  # included, so no guess below can take a refusal away from it.
+  if al_find_run_dir "$PWD"; then
+    printf '%s' "$PWD"
+    return 0
+  fi
   while IFS= read -r dir; do
     # The folder's own loop marker, not al_find_run_dir: with AGENT_LOOP_RUN_DIR
     # set, that finds a run from any folder, and the checks that read the repo
@@ -79,7 +84,6 @@ al_cwd() {
       return 0
     fi
   done <<EOF
-$PWD
 $roots
 ${CURSOR_PROJECT_DIR:-}
 ${CLAUDE_PROJECT_DIR:-}
