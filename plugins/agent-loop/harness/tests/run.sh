@@ -404,7 +404,12 @@ cp "$WORK/gql-viewer.graphql" "$WORK/gql-reply.graphql" "$WORK/dir name/"
 hook 0 "author GraphQL query piped into sort" "$(bash_in "gh api graphql -F query=@$WORK/gql-viewer.graphql -f o=x | sort" "$REPO" author)"
 hook 0 "author GraphQL query piped into sed" "$(bash_in "gh api graphql -F query=@$WORK/gql-viewer.graphql -f o=x | sed s/a/b/" "$REPO" author)"
 hook 0 "author GraphQL query piped into tr" "$(bash_in "gh api graphql -F query=@$WORK/gql-viewer.graphql -f o=x --jq .data | tr -d ' '" "$REPO" author)"
-hook 0 "author GraphQL query piped into python3" "$(bash_in "gh api graphql -F query=@$WORK/gql-viewer.graphql -f o=x | python3 -c 'import sys; print(sys.stdin.read())'" "$REPO" author)"
+# Issue 68: an interpreter after gh could swap the query's folder, so a query
+# file piped into one gets the reply checks, with a reason that names the pipe.
+out=$(bash_in "gh api graphql -F query=@$WORK/gql-viewer.graphql -f o=x | python3 -c 'import sys; print(sys.stdin.read())'" "$REPO" author | "$HARNESS/hard-stops.sh" 2>&1)
+code=$?
+if [ "$code" = 2 ] && printf '%s' "$out" | grep -q 'A command after gh in its pipe runs while gh reads the query file'; then ok; else bad "author GraphQL query piped into python3 (exit $code)" "$out"; fi
+hook 0 "author inline GraphQL query piped into python3" "$(bash_in "gh api graphql -f query='query{viewer{login}}' | python3 -c 'import sys; print(sys.stdin.read())'" "$REPO" author)"
 hook 0 "author GraphQL query from a file after cd" "$(bash_in "cd $WORK && gh api graphql -F query=@gql-viewer.graphql -f o=x" "$REPO" author)"
 hook 0 "author GraphQL query from a path with a space" "$(bash_in "gh api graphql -F query=@\"$WORK/dir name/gql-viewer.graphql\" -f o=x" "$REPO" author)"
 hook 0 "author GraphQL query on stdin from cat" "$(bash_in "cat $WORK/gql-viewer.graphql | gh api graphql -F query=@- -f o=x" "$REPO" author)"
@@ -429,6 +434,19 @@ hook 0 "author GraphQL query on stdin from jq with an array of values" "$(bash_i
 cp "$WORK/gql-viewer.graphql" "$WORK/gql-swap.graphql"
 hook 2 "author copies a mutation over a query file, then queries" "$(bash_in "cp $WORK/gql-reply.graphql $WORK/gql-swap.graphql && gh api graphql -F query=@$WORK/gql-swap.graphql -F b=@$WORK/relabel-reply.md | sort" "$REPO" author)"
 hook 2 "author pipes gh into a command that names the query file" "$(bash_in "gh api graphql -F query=@$WORK/gql-swap.graphql -F b=@$WORK/relabel-reply.md | tee $WORK/gql-swap.graphql" "$REPO" author)"
+# Issue 68: a command reading gh's output runs while gh starts, so one that
+# can move or link files could swap a folder on the query file's path. A
+# filter is fine, also when the query's folder is a link (/tmp on macOS).
+mkdir -p "$WORK/gql-A" "$WORK/gql-B"
+cp "$WORK/gql-viewer.graphql" "$WORK/gql-A/q.graphql"
+cp "$WORK/gql-reply.graphql" "$WORK/gql-B/q.graphql"
+ln -sfn "$WORK/gql-A" "$WORK/gql-link"
+hook 2 "author pipes gh into ln that swaps the query's folder" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | ln -sfn $WORK/gql-B $WORK/gql-link" "$REPO" author)"
+hook 2 "author pipes gh into mv that moves the query's folder" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | mv $WORK/gql-B $WORK/gql-A" "$REPO" author)"
+hook 2 "author pipes gh into an interpreter that could swap the folder" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | python3 -c 'import sys; sys.stdin.read()'" "$REPO" author)"
+hook 2 "author pipes gh into a filter, then into ln" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | sort | ln -sfn $WORK/gql-B $WORK/gql-link" "$REPO" author)"
+hook 0 "author GraphQL query through a linked folder piped into sort" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | sort" "$REPO" author)"
+hook 0 "author GraphQL query through a linked folder piped into jq and grep" "$(bash_in "gh api graphql -F query=@$WORK/gql-link/q.graphql -F b=@$WORK/relabel-reply.md | jq .data | grep login" "$REPO" author)"
 hook 2 "author redirects into the query file" "$(bash_in "gh api graphql -F query=@$WORK/gql-swap.graphql -F b=@$WORK/relabel-reply.md > $WORK/gql-swap.graphql" "$REPO" author)"
 printf '{"query": "mu\\u0074ation { x }"}\n' >"$WORK/gql-escaped.json"
 hook 2 "author GraphQL --input file that spells mutation with an escape" "$(bash_in "gh api graphql --input $WORK/gql-escaped.json -F b=@$WORK/relabel-reply.md | sort" "$REPO" author)"
