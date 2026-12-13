@@ -122,6 +122,31 @@ expect "cursor-agent: an imported Claude Code hook with an empty cwd" \
   "$(claude_answer "$(run "$ELSEWHERE" "$CLAUDE_PRE" "$(payload cursor-agent-imported-claude-hook-push-main)" "CLAUDE_PLUGIN_ROOT=$LOOP")")" \
   "refused: Push to main. Merge through a PR."
 
+# A session that names its run with AGENT_LOOP_RUN_DIR, started outside the
+# repository with an empty cwd. The hook keeps its own folder, so it checks the
+# push again from the workspace root or project folder that holds the run. The
+# repository here has an origin and no loop marker, and the loop branch
+# changes another CI system, which a push from inside the repo is refused for.
+ORIGIN="$T/origin.git"
+RUNREPO="$T/run repo"
+git init -q --bare -b main "$ORIGIN"
+git -C "$REPO" push -q "$ORIGIN" HEAD:main
+git clone -q "$ORIGIN" "$RUNREPO"
+git -C "$RUNREPO" checkout -q -b loop/goal/task-1
+printf 'test: {script: make}\n' > "$RUNREPO/.gitlab-ci.yml"
+git -C "$RUNREPO" add .gitlab-ci.yml
+git -C "$RUNREPO" -c user.name=t -c user.email=t@example.com commit -q -m "ci: gitlab"
+mkdir -p "$RUNREPO/.git/loop/runs/goal"
+printf '# Goal: test\n' > "$RUNREPO/.git/loop/runs/goal/GOAL.md"
+R="AGENT_LOOP_RUN_DIR=$RUNREPO/.git/loop/runs/goal"
+CI_WHY="refused: The push changes .gitlab-ci.yml, another CI system's config. Only the human changes it."
+cursor_run=$(payload cursor-shell-push-main-empty-cwd | jq -c --arg r "$RUNREPO" '.workspace_roots = [$r] | .command = "git push -u origin loop/goal/task-1"')
+expect "Cursor: AGENT_LOOP_RUN_DIR, an empty cwd, the repo only in workspace_roots" \
+  "$(cursor_answer "$(run "$ELSEWHERE" "$CURSOR_SHELL" "$cursor_run" "$K" "$R")")" "$CI_WHY"
+claude_run=$(payload claude-bash-push-main | jq -c '.cwd = "" | .tool_input.command = "git push -u origin loop/goal/task-1"')
+expect "Claude Code: AGENT_LOOP_RUN_DIR, an empty cwd, the repo in CLAUDE_PROJECT_DIR" \
+  "$(claude_answer "$(run "$ELSEWHERE" "$CLAUDE_PRE" "$claude_run" "$C" "$R" "CLAUDE_PROJECT_DIR=$RUNREPO")")" "$CI_WHY"
+
 # --- Session start: the engineering pointer --------------------------------------------
 pointer_ok() { # <jq path to the context>: "pointer" when it parses and names the installed index
   local text

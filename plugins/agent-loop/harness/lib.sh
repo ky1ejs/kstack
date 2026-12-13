@@ -38,6 +38,36 @@ al_json() {
   printf '%s' "$AL_INPUT" | jq -r "($1) // empty" 2>/dev/null
 }
 
+# al_cwd_given: the cwd the hook input names, which may be empty.
+al_cwd_given() {
+  if al_has_jq; then
+    al_json '.cwd'
+  else
+    # Rough read so that a missing jq still finds the run and fails closed.
+    printf '%s' "$AL_INPUT" | sed -nE 's/.*"cwd"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p' | head -n 1
+  fi
+}
+
+# al_cwd_candidates: the folders the input or environment names when the cwd
+# is empty, one a line: each workspace root, then the project folder that
+# Cursor or Claude Code puts in the environment.
+al_cwd_candidates() {
+  local list
+  if al_has_jq; then
+    printf '%s' "$AL_INPUT" | jq -r '(.workspace_roots // [])[] | strings' 2>/dev/null
+  else
+    list=$(printf '%s' "$AL_INPUT" | sed -nE 's/.*"workspace_roots"[[:space:]]*:[[:space:]]*\[([^]]*)\].*/\1/p' | head -n 1)
+    # Each quoted string in the list, one a line, with nothing but bash.
+    while :; do
+      case "$list" in *\"*\"*) ;; *) break ;; esac
+      list=${list#*\"}
+      printf '%s\n' "${list%%\"*}"
+      list=${list#*\"}
+    done
+  fi
+  printf '%s\n%s\n' "${CURSOR_PROJECT_DIR:-}" "${CLAUDE_PROJECT_DIR:-}"
+}
+
 # al_cwd: the folder the agent works in. The hook's own cwd is that folder
 # whenever it names one. Cursor can send an empty cwd and name the folder only
 # in workspace_roots, and cursor-agent does the same for Claude Code hooks it
@@ -46,25 +76,12 @@ al_json() {
 # finds none is the first of these taken whose repo has an active loop marker:
 # each workspace root, then the project folder that Cursor or Claude Code puts
 # in the environment. So a hook started in a loop worktree keeps checking that
-# worktree, and a guess can only add a refusal, never lift one.
+# worktree, and a guess can only add a refusal, never lift one. al_cwd_others
+# names the folders that hard-stops.sh also checks when AGENT_LOOP_RUN_DIR
+# keeps the hook's own folder.
 al_cwd() {
-  local cwd="" roots="" list dir
-  if al_has_jq; then
-    cwd=$(al_json '.cwd')
-    roots=$(printf '%s' "$AL_INPUT" | jq -r '(.workspace_roots // [])[] | strings' 2>/dev/null)
-  else
-    # Rough read so that a missing jq still finds the run and fails closed.
-    cwd=$(printf '%s' "$AL_INPUT" | sed -nE 's/.*"cwd"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p' | head -n 1)
-    list=$(printf '%s' "$AL_INPUT" | sed -nE 's/.*"workspace_roots"[[:space:]]*:[[:space:]]*\[([^]]*)\].*/\1/p' | head -n 1)
-    # Each quoted string in the list, one a line, with nothing but bash.
-    while :; do
-      case "$list" in *\"*\"*) ;; *) break ;; esac
-      list=${list#*\"}
-      roots="$roots${list%%\"*}
-"
-      list=${list#*\"}
-    done
-  fi
+  local cwd dir
+  cwd=$(al_cwd_given)
   if [ -n "$cwd" ] && [ -d "$cwd" ]; then
     printf '%s' "$cwd"
     return 0
@@ -84,11 +101,44 @@ al_cwd() {
       return 0
     fi
   done <<EOF
-$roots
-${CURSOR_PROJECT_DIR:-}
-${CLAUDE_PROJECT_DIR:-}
+$(al_cwd_candidates)
 EOF
   printf '%s' "$PWD"
+}
+
+# al_cwd_others: the other folders to check, one a line, when the cwd is empty
+# and the hook's own folder was kept only because AGENT_LOOP_RUN_DIR names the
+# run. That folder may be outside the repo the agent works in, so the checks
+# that read the repo would find nothing there. Each workspace root or project
+# folder whose repo holds the run folder or has an active loop marker is named
+# here, and hard-stops.sh refuses if the check from any of them refuses. Prints
+# nothing in every other case, where al_cwd already found the repo.
+al_cwd_others() {
+  local cwd dir common run seen="
+"
+  [ -n "${AGENT_LOOP_RUN_DIR:-}" ] || return 0
+  run=$(cd "$AGENT_LOOP_RUN_DIR" 2>/dev/null && pwd -P) || run=$AGENT_LOOP_RUN_DIR
+  cwd=$(al_cwd_given)
+  if [ -n "$cwd" ] && [ -d "$cwd" ]; then return 0; fi
+  al_has_loop_marker "$PWD" && return 0
+  while IFS= read -r dir; do
+    [ -n "$dir" ] && [ -d "$dir" ] || continue
+    dir=$(cd "$dir" && pwd -P) || continue
+    case "$seen" in *"
+$dir
+"*) continue ;; esac
+    seen="$seen$dir
+"
+    common=$(al_common_dir "$dir") && [ -n "$common" ] || continue
+    if [ -f "$common/loop/active" ]; then
+      printf '%s\n' "$dir"
+      continue
+    fi
+    common=$(cd "$common" && pwd -P) || continue
+    case "$run/" in "$common"/*) printf '%s\n' "$dir" ;; esac
+  done <<EOF
+$(al_cwd_candidates)
+EOF
 }
 
 # al_has_loop_marker <dir>: the repo that holds <dir> has an active loop marker.

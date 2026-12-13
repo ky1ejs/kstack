@@ -1632,6 +1632,28 @@ env_run 2 "AGENT_LOOP_RUN_DIR set in a repo with no marker, empty cwd, a root wi
 env_run 2 "the same, with the hook's repo as the first of two roots" \
   "$(two 'git push -u origin loop/goal/task-4' "$WORK/env-run" "$REPO")"
 rm -rf "$WORK/env-run"
+# A run named by AGENT_LOOP_RUN_DIR keeps the hook's own folder. Started
+# outside the repo with an empty cwd, the hook checks the step again from each
+# workspace root or project folder that holds the run, and refuses if any does.
+wf_reset; wf_commit .gitlab-ci.yml 'test: {script: make}'
+away 2 "AGENT_LOOP_RUN_DIR set, outside the repo, empty cwd, the repo as root: push a branch that changes another CI system" \
+  "$(cur 'git push -u origin loop/goal/task-1' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
+away 2 "the same, with the repo as the second of two roots" \
+  "$(two 'git push -u origin loop/goal/task-1' "$WORK/plain" "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
+away 2 "the same, with no roots and CLAUDE_PROJECT_DIR naming the repo" \
+  "$(cur 'git push -u origin loop/goal/task-1' '' '')" "AGENT_LOOP_RUN_DIR=$RUN" "CLAUDE_PROJECT_DIR=$REPO"
+away 2 "the same through cursor-agent's imported Claude Code hook" \
+  "$(jq -cn --arg r "$REPO" '{hook_event_name:"PreToolUse", tool_name:"Shell", tool_input:{command:"git push -u origin loop/goal/task-1", cwd:""}, cwd:"", workspace_roots:[$r]}')" "AGENT_LOOP_RUN_DIR=$RUN"
+mv "$REPO/.git/loop/active" "$WORK/active.kept"
+away 2 "the same with no loop marker, the repo holding the run folder" \
+  "$(cur 'git push -u origin loop/goal/task-1' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
+mv "$WORK/active.kept" "$REPO/.git/loop/active"
+away 0 "the same with a plain folder as the only root: nothing more to check" \
+  "$(cur 'git push -u origin loop/goal/task-1' '' "$WORK/plain")" "AGENT_LOOP_RUN_DIR=$RUN"
+wf_reset
+away 0 "AGENT_LOOP_RUN_DIR set, outside the repo, empty cwd, the repo as root: a plain loop branch push is still allowed" \
+  "$(cur 'git push -u origin loop/goal/task-1' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
+away 0 "the same: ls" "$(cur 'ls' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
