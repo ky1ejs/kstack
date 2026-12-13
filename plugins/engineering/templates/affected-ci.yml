@@ -1,3 +1,4 @@
+# Source: https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/templates/affected-ci.yml. check-copies.sh compares a repo's copy with it.
 # CI that builds and tests only the targets a pull request affects, and every
 # target on a push to the default branch. See any-tech.md in the engineering
 # rules (CI) and github.md (GitHub Actions).

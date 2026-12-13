@@ -1,3 +1,4 @@
+# Source: https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/templates/dead-code/dead-code.yml. check-copies.sh compares a repo's copy with it.
 # CI jobs that fail on dead code, one per stack. Copy the jobs this repo needs
 # into its CI workflow, or copy this file to .github/workflows/dead-code.yml and
 # delete the rest. See any-tech.md in the engineering rules (Dead code).

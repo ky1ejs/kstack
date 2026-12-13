@@ -440,11 +440,38 @@ grep -q '^current: .github/scripts/review-gate.cjs' "$WORK/out" && ! grep -q 'ch
   && PASS=$((PASS + 1)) || { FAILS=$((FAILS + 1)); echo "FAIL: check-copies lists copies and skips the repo's own files"; sed 's/^/    /' "$WORK/out"; }
 sed -i.bak 's/^const STATUS_CONTEXT = .*/const STATUS_CONTEXT = "x";/' "$R/.github/scripts/review-gate.cjs"
 expect "a copy that differs from its source fails" 1 env CHECK_COPIES_FETCH="$FETCH" bash "$C" "$R"
-grep -q '^differs: .github/scripts/review-gate.cjs (2 lines' "$WORK/out" \
+grep -q '^differs: .github/scripts/review-gate.cjs (-1 +1 lines; see them with: curl -fsSL https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/templates/github/scripts/review-gate.cjs | diff - .github/scripts/review-gate.cjs)' "$WORK/out" \
   && PASS=$((PASS + 1)) || { FAILS=$((FAILS + 1)); echo "FAIL: check-copies names the differing copy"; sed 's/^/    /' "$WORK/out"; }
 sed -i.bak 's#checks/check-actions-pinned.sh#checks/gone.sh#' "$R/scripts/engineering/check-actions-pinned.sh"
 expect "a source that can't be read fails with 2" 2 env CHECK_COPIES_FETCH="$FETCH" bash "$C" "$R"
 expect "a folder outside git fails with 2" 2 bash "$C" "$WORK/bin"
+cp "$CHECKS/check-actions-pinned.sh" "$R/scripts/engineering/"
+# A Source: line can't name other content, or carry anything a pasted
+# command would run.
+for bad in \
+  'https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/checks/check-actions-pinned.sh#;touch${IFS}'"$WORK"'/PWNED' \
+  'https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/../../../other/repo/main/x.sh' \
+  'https://raw.githubusercontent.com/ky1ejs/kstack/0123abc/plugins/engineering/checks/check-actions-pinned.sh' \
+  'https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/checks/x.sh;id'; do
+  sed -i.bak "2s|.*|# Source: $bad. check-copies.sh compares a repo's copy with it.|" "$R/scripts/engineering/check-actions-pinned.sh"
+  expect "a Source: line that isn't a plain address on main fails with 2 ($bad)" 2 env CHECK_COPIES_FETCH="$FETCH" bash "$C" "$R"
+  grep -q '^bad source: scripts/engineering/check-actions-pinned.sh' "$WORK/out" && [ ! -e "$WORK/PWNED" ] \
+    && PASS=$((PASS + 1)) || { FAILS=$((FAILS + 1)); echo "FAIL: check-copies refuses $bad"; sed 's/^/    /' "$WORK/out"; }
+done
+cp "$CHECKS/check-actions-pinned.sh" "$R/scripts/engineering/"
+cp "$HERE/../templates/github/scripts/review-gate.cjs" "$R/.github/scripts/"
+rm -f "$R"/scripts/engineering/*.bak "$R"/.github/scripts/*.bak
+# The Engineering rules line in the repo's agent guidance.
+grep -E '^- Engineering rules:' "$HERE/../README.md" | head -n 1 >"$R/AGENTS.md"
+expect "a current Engineering rules line passes" 0 env CHECK_COPIES_FETCH="$FETCH" bash "$C" "$R"
+grep -q '^current: AGENTS.md (Engineering rules line)' "$WORK/out" \
+  && PASS=$((PASS + 1)) || { FAILS=$((FAILS + 1)); echo "FAIL: check-copies reports a current Engineering rules line"; sed 's/^/    /' "$WORK/out"; }
+printf -- '- Engineering rules: before you start a project, write or change code, or review a pull request, read the `engineering` skill.\n' >"$R/AGENTS.md"
+mkdir -p "$R/app"; cp "$R/AGENTS.md" "$R/app/CLAUDE.md"
+expect "an old Engineering rules line fails" 1 env CHECK_COPIES_FETCH="$FETCH" bash "$C" "$R"
+grep -q '^differs: AGENTS.md (Engineering rules line' "$WORK/out" && grep -q '^differs: app/CLAUDE.md (Engineering rules line' "$WORK/out" \
+  && PASS=$((PASS + 1)) || { FAILS=$((FAILS + 1)); echo "FAIL: check-copies names each old Engineering rules line"; sed 's/^/    /' "$WORK/out"; }
+rm -rf "$R/AGENTS.md" "$R/app"
 
 # check-github-repo.sh, with a stub gh that serves fixture files. A path the
 # fixture has no file for answers 404; a file named <key>.403 answers 403.
@@ -798,10 +825,16 @@ check "Cursor rule says what the hook says" cursor_rule_matches_hook
 check "skill description triggers on writing or changing code" \
   grep -Eq '^description:.*writing or changing code' "$PLUGIN/skills/engineering/SKILL.md"
 
-for f in "$CHECKS"/*.sh "$HERE"/../templates/github/scripts/*.cjs; do
+# Every file a repo copies names its own source in its first five lines,
+# where check-copies.sh reads it. The JSON rulesets are applied through the
+# API, not copied, and JSON can't hold a comment.
+first_five_name() { head -n 5 "$2" | grep -q "Source: https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/$1\\."; }
+while IFS= read -r f; do
   n=${f#"$HERE/../"}
-  check "$n names its own source" grep -q "Source: https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/$n\\." "$f"
-done
+  check "$n names its own source" first_five_name "$n" "$f"
+done <<COPIED_EOF
+$(find "$CHECKS" "$HERE/../templates" -type f ! -name '*.json' | sort)
+COPIED_EOF
 
 echo
 echo "$PASS passed, $FAILS failed"

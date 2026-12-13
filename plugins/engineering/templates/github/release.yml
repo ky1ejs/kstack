@@ -1,3 +1,4 @@
+# Source: https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/templates/github/release.yml. check-copies.sh compares a repo's copy with it.
 changelog:
   exclude:
     labels:

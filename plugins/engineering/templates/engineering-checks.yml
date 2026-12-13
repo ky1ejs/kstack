@@ -1,3 +1,4 @@
+# Source: https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/templates/engineering-checks.yml. check-copies.sh compares a repo's copy with it.
 # Optional checks for the engineering rules that a script can see. A repo opts
 # in by copying this file to .github/workflows/engineering-checks.yml and the
 # scripts it runs from this plugin's checks/ folder into scripts/engineering/.
