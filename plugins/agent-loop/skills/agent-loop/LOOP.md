@@ -53,13 +53,19 @@ Where the tracker has no command-line client, the raw result of the tracker tool
 
 Any other agent harness needs an equivalent: something that restarts the parent with the same prompt until the STATUS block shows done.
 
-**A scheduled restart** is the start command run on a schedule so that answers given after a `Stopped: waiting` stop are still read (the plugin README shows how). Its prompt adds `This is a scheduled restart.` after the goal, and its condition adds:
+**A scheduled restart** is the start command run on a schedule so that answers given after a `Stopped: waiting` stop are still read (the plugin README shows how). Its prompt adds `This is a scheduled restart, started <date and time>.` after the goal, with the time the schedule fired it filled in by the scheduler. The harness restarts the parent with that same prompt, so the line stays the same for the whole run and differs from the next scheduled restart's. Its condition adds:
 
 ```
-Also stop when this scheduled restart has pasted, from command output, a newest round-log entry that isn't a Stopped: waiting comment, or a check for answers that lists nothing.
+Also stop when this scheduled restart, under its SCHEDULED RESTART CHECK heading and from command output, has pasted a newest round-log entry that is neither a Stopped: waiting comment nor a round comment naming this restart's start time, or a Stopped: waiting comment and then a check for answers that lists nothing. Nothing outside that heading counts, and a stop comment pasted under it is an earlier run's, not this run's stop.
 ```
 
-Such a run writes nothing until it has an answer to act on. Before anything else, it reads the round log's newest loop entry (the newest that starts `Round` or `Stopped:`, so a person's comment doesn't count) and pastes it as returned. If that entry isn't a `Stopped: waiting` stop comment ("When to stop"), it stops there: a parent may still be running, or the run stopped for a reason an answer alone doesn't fix. If it is, the run makes the one list call from "Checking for answers" and pastes its result. If that lists nothing, it stops there. Either way it stops without writing to the tracker or the repo host and without notifying anyone: no status change, no round comment, no stop comment and no STATUS block, so the earlier stop comment stays the newest entry. If the check lists a decision, the run carries on from "Surviving restarts" like any other start.
+Such a run writes nothing until it has an answer to act on. On every startup, before anything else, it reads the round log's newest loop entry (the newest that starts `Round` or `Stopped:`, so a person's comment doesn't count) and pastes it as returned under the heading `SCHEDULED RESTART CHECK`. Then:
+
+- **If that entry is a round comment whose first line names this restart's start time,** this run already took the goal up and has work in flight; it is being restarted, or is starting again after compaction. It carries on from "Surviving restarts" like any other restart, with no further check.
+- **If that entry is any other round comment, or a stop comment for any reason but waiting,** it stops there: another parent may still be running, or the run stopped for a reason an answer alone doesn't fix.
+- **If it is a `Stopped: waiting` stop comment,** the run makes the one list call from "Checking for answers" and pastes its result under the same heading. If that lists nothing, it stops there.
+
+Those stops write nothing to the tracker or the repo host and notify no one: no status change, no round comment, no stop comment and no STATUS block, so the earlier stop comment stays the newest entry. If the check lists a decision, the run takes the goal up. Its first write, before it changes any status or starts any work, is its first round comment, posted when that round starts rather than when it ends, naming the decisions the check listed; the round's results go in the next round's comment. From then on, the first line of every round comment it posts names this restart's start time (`Round 8 (2026-12-07 03:12, scheduled restart started 2026-12-07 03:00)`), so a restart of this parent finds its own comment newest and carries on, while the next scheduled restart, with a different start time, stops. Mid-run checks for answers are never pasted under the `SCHEDULED RESTART CHECK` heading, so an empty one doesn't meet the clause above. A prompt without the start time can't tell its own round comments from another parent's, so a restart of it stops while its work is in flight: always include the time.
 
 ## Hard stops
 
@@ -331,7 +337,7 @@ Before stopping, post a stop comment that names the stop reason and what the nex
 
 A run can end at any moment: compaction, a crash, a timeout, a self-stop. So:
 
-- on startup, read the round log's newest loop entry before anything else. A scheduled restart may stop right there, or after one check for answers, without writing anything ("Starting a run"), and "Checking for answers" needs to know whether the entry is a `Stopped: waiting` comment
+- on startup, read the round log's newest loop entry before anything else. "Checking for answers" needs to know whether it is a `Stopped: waiting` comment. A scheduled restart may stop right there, or after one check for answers, without writing anything; a restart of a scheduled restart that has already posted a round comment finds that comment, which names its start time, and carries on ("Starting a run")
 - assign each task and write your part of its loop state before starting its author. The author updates the status, stage and comments at every stage change, so the tracker is never more than one step behind.
 - keep no plan, decision or result only in your context
 - on startup, reconcile every in-flight task against the tracker and repo host, and check its worktree still exists, before acting
@@ -408,7 +414,7 @@ You write your fields before starting an author or after it reports back, never 
 
 **Decisions.** `DECISIONS.md` gives the fields and the rules; the tracker guide says which item, links and states hold them. The goal item and decisions aren't tasks: never assign one to an author, and leave them out wherever this file says "the goal's tasks".
 
-**Round comments.** One comment per round on the goal item. Never edit an old one.
+**Round comments.** One comment per round on the goal item. Never edit an old one. In a run taken up by a scheduled restart, the first line also names the restart's start time, and the first round's comment is posted when that round starts ("Starting a run").
 
 ```
 Round 7 (2026-12-06 09:10)
