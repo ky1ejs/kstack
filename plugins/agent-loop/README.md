@@ -61,7 +61,7 @@ To end a run's enforcement, remove the marker yourself:
 rm "$(git rev-parse --path-format=absolute --git-common-dir)/loop/active"
 ```
 
-Setting `AGENT_LOOP_RUN_DIR` to a run folder also turns the hooks on, for a session that starts with it. When such a session's hook starts outside the repo with no working folder, as Cursor can, the hooks also check each step from the workspace root or project folder that holds the run, and refuse if either check does.
+Setting `AGENT_LOOP_RUN_DIR` to a run folder also turns the hooks on, for a session that starts with it. When such a session's hook starts outside the repo with no working folder, as Cursor can, the hooks also check each step from every workspace root or project folder that is inside a git repo, and refuse if any of those checks does. A hook that starts inside the repo that holds the run checks only that repo. A hook that starts in another repo can't tell which repo the step runs in, so it checks both.
 
 Codex runs a plugin's hooks only after you trust them, and Cursor may not load them at all (see "Not yet verified"). So intake checks: right after writing the marker, the parent runs `git push --dry-run origin HEAD:<main>`. The hook must refuse it. If the command runs, the hooks aren't active, and the parent tells you and follows the hard stops itself until you fix it.
 

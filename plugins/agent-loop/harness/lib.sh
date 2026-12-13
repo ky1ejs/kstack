@@ -106,23 +106,37 @@ EOF
   printf '%s' "$PWD"
 }
 
-# al_cwd_others: the other folders to check, one a line, when the cwd is empty
-# and the hook's own folder was kept only because AGENT_LOOP_RUN_DIR names the
-# run. That folder may be outside the repo the agent works in, so the checks
-# that read the repo would find nothing there. Each workspace root or project
-# folder that is inside a git repo is named here, wherever the run folder is,
-# and hard-stops.sh refuses if the check from any of them refuses. A check from
-# an extra folder can only add a refusal. Prints nothing in every other case,
-# where al_cwd already found the repo, and in the second check itself
+# al_cwd_others: the other folders to check, one a line, when AGENT_LOOP_RUN_DIR
+# names the run and the cwd is empty. al_cwd keeps the hook's own folder
+# because the variable names the run, but that folder may be outside the repo
+# the agent works in, so the checks that read the repo would find nothing or
+# the wrong repo there. Each workspace root or project folder that is inside a
+# git repo is named here, wherever the run folder is, and hard-stops.sh refuses
+# if the check from any of them refuses. A check from an extra folder can only
+# add a refusal.
+# Prints nothing when the hook's own repo is the loop's: it has a marker, or
+# its git common dir holds the run folder, as for a loop worktree. That repo
+# is already checked from the more specific folder. Otherwise it skips a
+# candidate in the hook's own repo, for the same reason. A hook started in
+# another repo can't tell which repo the step runs in, so it checks both.
+# Prints nothing when the cwd is given, or in the second check itself
 # (AL_RECHECK), so the hook never calls itself more than once a folder.
 al_cwd_others() {
-  local cwd dir seen="
+  local cwd dir own common run seen="
 "
   [ -n "${AGENT_LOOP_RUN_DIR:-}" ] || return 0
   [ -z "${AL_RECHECK:-}" ] || return 0
   cwd=$(al_cwd_given)
   if [ -n "$cwd" ] && [ -d "$cwd" ]; then return 0; fi
   al_has_loop_marker "$PWD" && return 0
+  own=$(al_common_dir "$PWD")
+  if [ -n "$own" ]; then
+    own=$(cd "$own" && pwd -P) || own=
+    run=$(cd "$AGENT_LOOP_RUN_DIR" 2>/dev/null && pwd -P) || run=
+    if [ -n "$own" ] && [ -n "$run" ]; then
+      case "$run/" in "$own"/*) return 0 ;; esac
+    fi
+  fi
   while IFS= read -r dir; do
     [ -n "$dir" ] && [ -d "$dir" ] || continue
     dir=$(cd "$dir" && pwd -P) || continue
@@ -131,7 +145,11 @@ $dir
 "*) continue ;; esac
     seen="$seen$dir
 "
-    [ -n "$(al_common_dir "$dir")" ] && printf '%s\n' "$dir"
+    common=$(al_common_dir "$dir")
+    [ -n "$common" ] || continue
+    common=$(cd "$common" && pwd -P) || continue
+    [ "$common" = "$own" ] && continue
+    printf '%s\n' "$dir"
   done <<EOF
 $(al_cwd_candidates)
 EOF

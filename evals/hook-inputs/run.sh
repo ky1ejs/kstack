@@ -124,7 +124,7 @@ expect "cursor-agent: an imported Claude Code hook with an empty cwd" \
 
 # A session that names its run with AGENT_LOOP_RUN_DIR, started outside the
 # repository with an empty cwd. The hook keeps its own folder, so it checks the
-# push again from the workspace root or project folder that holds the run. The
+# push again from each workspace root or project folder inside a git repo. The
 # repository here has an origin and no loop marker, and the loop branch
 # changes another CI system, which a push from inside the repo is refused for.
 ORIGIN="$T/origin.git"

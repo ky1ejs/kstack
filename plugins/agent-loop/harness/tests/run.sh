@@ -1634,7 +1634,7 @@ env_run 2 "the same, with the hook's repo as the first of two roots" \
 rm -rf "$WORK/env-run"
 # A run named by AGENT_LOOP_RUN_DIR keeps the hook's own folder. Started
 # outside the repo with an empty cwd, the hook checks the step again from each
-# workspace root or project folder that holds the run, and refuses if any does.
+# workspace root or project folder inside a git repo, and refuses if any does.
 wf_reset; wf_commit .gitlab-ci.yml 'test: {script: make}'
 away 2 "AGENT_LOOP_RUN_DIR set, outside the repo, empty cwd, the repo as root: push a branch that changes another CI system" \
   "$(cur 'git push -u origin loop/goal/task-1' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
@@ -1672,6 +1672,46 @@ wf_reset
 away 0 "AGENT_LOOP_RUN_DIR set, outside the repo, empty cwd, the repo as root: a plain loop branch push is still allowed" \
   "$(cur 'git push -u origin loop/goal/task-1' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
 away 0 "the same: ls" "$(cur 'ls' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
+# Started inside the loop's own repo, the hook checks only that repo: the main
+# checkout on main as a root doesn't refuse a push from a loop worktree.
+# from <dir> <expected-exit> <description> <json> [VAR=value...]: hard-stops.sh run from <dir>.
+from() {
+  local dir=$1 want=$2 desc=$3 json=$4 out code
+  shift 4
+  out=$(cd "$dir" && printf '%s' "$json" | env -u CURSOR_PROJECT_DIR -u CLAUDE_PROJECT_DIR "$@" "$HARNESS/hard-stops.sh" --cursor 2>&1)
+  code=$?
+  if [ "$code" = "$want" ]; then ok; else bad "$desc (exit $code, want $want)" "$out"; fi
+}
+was=$(git -C "$REPO" symbolic-ref --short HEAD)
+git -C "$REPO" checkout -q main
+git -C "$REPO" worktree add -q -B loop/goal/task-5 "$WORK/wt-task-5" origin/main
+mv "$REPO/.git/loop/active" "$WORK/active.kept"
+from "$WORK/wt-task-5" 0 "AGENT_LOOP_RUN_DIR set, in a loop worktree with no marker, empty cwd, the main checkout on main as root: push HEAD" \
+  "$(cur 'git push -u origin HEAD' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
+from "$WORK/wt-task-5" 0 "the same: a bare push" "$(cur 'git push' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
+from "$WORK/wt-task-5" 0 "the same with CLAUDE_PROJECT_DIR the main checkout" \
+  "$(cur 'git push -u origin HEAD' '' '')" "AGENT_LOOP_RUN_DIR=$RUN" "CLAUDE_PROJECT_DIR=$REPO"
+mv "$WORK/active.kept" "$REPO/.git/loop/active"
+git -C "$REPO" worktree remove --force "$WORK/wt-task-5"
+git -C "$REPO" checkout -q "$was"
+# Repo A holds the run, so a hook started there checks A alone, and repo B on
+# main as a root doesn't refuse A's push. Started in a repo that doesn't hold
+# the run, the hook can't tell which repo the step runs in, so it checks both.
+git clone -q "$REPO" "$WORK/repo-a"
+git -C "$WORK/repo-a" checkout -q -b loop/goal/task-6 origin/main
+mkdir -p "$WORK/repo-a/.git/loop/runs/goal" && cp "$RUN/GOAL.md" "$WORK/repo-a/.git/loop/runs/goal/"
+git clone -q "$REPO" "$WORK/repo-b"
+git -C "$WORK/repo-b" checkout -q main
+A_RUN="AGENT_LOOP_RUN_DIR=$WORK/repo-a/.git/loop/runs/goal"
+from "$WORK/repo-a" 0 "the run in repo A, hook in A on a loop branch, empty cwd, repo B on main as root: push HEAD" \
+  "$(cur 'git push -u origin HEAD' '' "$WORK/repo-b")" "$A_RUN"
+from "$WORK/repo-a" 0 "the same with B as CLAUDE_PROJECT_DIR: a bare push" \
+  "$(cur 'git push' '' '')" "$A_RUN" "CLAUDE_PROJECT_DIR=$WORK/repo-b"
+from "$WORK/repo-a" 2 "the same: push to main is still refused from repo A" \
+  "$(cur 'git push origin HEAD:main' '' "$WORK/repo-b")" "$A_RUN"
+from "$WORK/repo-b" 2 "the run in repo A, hook in repo B on main, A as root: push HEAD is refused" \
+  "$(cur 'git push origin HEAD' '' "$WORK/repo-a")" "$A_RUN"
+rm -rf "$WORK/repo-a" "$WORK/repo-b"
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

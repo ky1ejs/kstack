@@ -47,9 +47,10 @@ if ! al_has_jq; then
 fi
 
 # With an empty cwd and a run named by AGENT_LOOP_RUN_DIR, al_cwd keeps the
-# hook's own folder, which may be outside the repo the agent works in. Check
-# the step again from each workspace root or project folder that holds the run
-# (al_cwd_others), and refuse if any of those checks refuses. The second check
+# hook's own folder, which may be outside the repo the agent works in. Unless
+# that folder's repo holds the run, check the step again from each workspace
+# root or project folder in another git repo (al_cwd_others), and refuse if any
+# of those checks refuses. The second check
 # names its folder as the cwd and runs with AL_RECHECK set, so it doesn't come
 # back here. Input that isn't a JSON object names no folder, so it gets no
 # second check, as before.
