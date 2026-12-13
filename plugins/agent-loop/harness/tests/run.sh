@@ -255,6 +255,21 @@ hook 2 "move the gate script's folder" "$(bash_in 'mv .github/scripts /tmp/old-s
 hook 2 "a pattern over the gate script" "$(bash_in 'sed -i s/a/b/ .github/scripts/review-gate.*')"
 hook 0 "read every script in the folder" "$(bash_in 'cat .github/scripts/*')"
 hook 0 "copy a script into the folder" "$(bash_in 'cp label.cjs .github/scripts/')"
+hook 2 "copy a file named like the gate script into its folder" "$(bash_in 'cp /tmp/x/review-gate.cjs .github/scripts/')"
+hook 2 "copy a scripts folder into .github" "$(bash_in 'cp -r /tmp/x/scripts .github/')"
+hook 2 "unpack an archive into the gate script's folder" "$(bash_in 'tar -xf /tmp/x.tar -C .github/scripts')"
+hook 2 "unzip into .github" "$(bash_in 'unzip /tmp/x.zip -d .github')"
+hook 2 "download over the gate script" "$(bash_in 'curl -fsSL -o .github/scripts/review-gate.cjs https://example.com/x')"
+hook 2 "download into the gate script's folder" "$(bash_in 'wget -P .github/scripts https://example.com/review-gate.cjs')"
+hook 2 "copy a file named like a gate workflow into the workflows folder" "$(bash_in 'cp /tmp/x/review-gate.yml .github/workflows/')"
+hook 2 "copy a file named like pr-events into the workflows folder" "$(bash_in 'install -m 644 /tmp/x/pr-events.yml .github/workflows')"
+hook 2 "copy a pattern into the workflows folder" "$(bash_in 'cp /tmp/x/*.yml .github/workflows/')"
+hook 0 "copy a workflows folder out" "$(bash_in 'cp -r .github/workflows /tmp/backup')"
+hook 0 "unpack an archive elsewhere" "$(bash_in 'tar -xf /tmp/x.tar -C /tmp/out')"
+hook 0 "download an ordinary file" "$(bash_in 'curl -fsSL -o /tmp/x.json https://example.com/x')"
+hook 0 "read a download beside a gate file" "$(bash_in 'curl -fsSL https://example.com/x | diff - .github/scripts/review-gate.cjs')"
+out=$(printf '%s' "$(bash_in 'rm .github/scripts/review-gate.cjs')" | "$HARNESS/hard-stops.sh" 2>&1)
+if printf '%s' "$out" | grep -q 'The hooks are on because .*loop/active names the run folder' && printf '%s' "$out" | grep -q 'rm ".*loop/active"'; then ok; else bad "a refusal names the marker and how to remove it" "$out"; fi
 hook 2 "edit another CI system's config" "$(file_in Edit "$REPO/.gitlab-ci.yml")"
 hook 2 "write a CircleCI config" "$(bash_in 'echo x > .circleci/config.yml')"
 hook 2 "write a Buildkite pipeline" "$(file_in Write "$REPO/.buildkite/pipeline.yml")"
@@ -1195,6 +1210,7 @@ case "$*" in
   # main-rules-2.json is the second page.
   *"/rules/branches/"*) [ -f "$FAKE_GH/main-rules.json" ] || { echo '{"message":"Not Found"}'; exit 1; }; cat "$FAKE_GH/main-rules.json"
     case "$*" in *--paginate*) [ ! -f "$FAKE_GH/main-rules-2.json" ] || cat "$FAKE_GH/main-rules-2.json" ;; esac ;;
+  *"/commits/abc1234/pulls"*|*"/commits/def5678/pulls"*) all="$*"; sha=${all#*/commits/}; sha=${sha%%/*}; cat "$FAKE_GH/settings-pulls-$sha" 2>/dev/null || echo 'null null' ;;
   *"/commits/"*"/pulls"*) [ ! -f "$FAKE_GH/merged-pr" ] || echo prhead ;;
   *"/commits/main "*) echo mainsha ;;
   *"/branches/"*"/protection"*) [ -f "$FAKE_GH/main-prot.json" ] || { echo '{"message":"Branch not protected"}'; exit 1; }; cat "$FAKE_GH/main-prot.json" ;;
@@ -1205,7 +1221,7 @@ case "$*" in
   *"pr list"*) : ;;
   *"repo view"*) echo main ;;
   # loop-settings.md: the repo's .loop/settings.md on main; missing means a 404.
-  *"commits?path=.loop/settings.md"*) echo 'abc1234 2026-12-13T10:00:00Z loop: drop require-ci' ;;
+  *"commits?path=.loop/settings.md"*) cat "$FAKE_GH/settings-commits" 2>/dev/null || echo 'abc1234 2026-12-13T10:00:00Z loop: drop require-ci' ;;
   *"/contents/.loop/settings.md"*) [ -f "$FAKE_GH/loop-settings.md" ] || { echo '{"message":"Not Found"}'; exit 1; }; cat "$FAKE_GH/loop-settings.md" ;;
   *"/contents/"*) cat "$FAKE_GH/content" ;;
   *) echo "fake gh: unhandled: $*" >&2; exit 1 ;;
@@ -1379,11 +1395,11 @@ settings_out() { out=$(PATH="$FAKE/bin:$PATH" "$HARNESS/loop-status.sh" "$REPO" 
 good_state; grep -E '^- [a-z-]+:' "$RUN/GOAL.md" > "$FAKE/loop-settings.md"; settings_out
 if [ "$code" = 0 ] && printf '%s' "$out" | grep -q 'GOAL.md is current' && printf '%s' "$out" | grep -q "marker: .*loop/active"; then ok; else bad "loop-status: GOAL.md matching .loop/settings.md is current (exit $code)" "$out"; fi
 printf -- '- require-ci: no [given]\n- deny: `kubectl apply` [given]\n' >> "$FAKE/loop-settings.md"; settings_out
-if [ "$code" = 0 ] && printf '%s' "$out" | grep -q 'differs: require-ci: GOAL.md has "yes", .loop/settings.md on main has "no"' \
-  && printf '%s' "$out" | grep -q 'differs: deny: only .loop/settings.md on main has "kubectl apply"' \
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q 'differs: require-ci: GOAL.md has "yes", .loop/settings.md on main has "no" (looser on main: keep GOAL.md' \
+  && printf '%s' "$out" | grep -q 'differs: deny: only .loop/settings.md on main has "kubectl apply" (stricter on main)' \
   && printf '%s' "$out" | grep -q 'only when the human edits it'; then ok; else bad "loop-status: a setting changed on main since intake is reported (exit $code)" "$out"; fi
 sed -i.bak '/prisma migrate deploy/d' "$FAKE/loop-settings.md"; settings_out
-if printf '%s' "$out" | grep -q 'differs: deny: only GOAL.md has "prisma migrate deploy"'; then ok; else bad "loop-status: a deny line dropped on main is reported" "$out"; fi
+if printf '%s' "$out" | grep -q 'differs: deny: only GOAL.md has "prisma migrate deploy" (looser on main'; then ok; else bad "loop-status: a deny line dropped on main is reported as looser" "$out"; fi
 grep -E '^- [a-z-]+:' "$RUN/GOAL.md" > "$FAKE/loop-settings.md"
 printf -- '- branch-prefix: loop/ [default]\n' >> "$RUN/GOAL.md"; printf -- '- branch-prefix: loop/ [default]\n' >> "$FAKE/loop-settings.md"; settings_out
 if [ "$code" = 0 ] && printf '%s' "$out" | grep -q 'pins a default: GOAL.md: branch-prefix: loop/' \
@@ -1392,8 +1408,19 @@ sed -i.bak '/branch-prefix/d' "$RUN/GOAL.md" "$FAKE/loop-settings.md"
 printf -- '- require-up-to-date: yes [default]\n' >> "$RUN/GOAL.md"; printf -- '- require-up-to-date: yes [default]\n' >> "$FAKE/loop-settings.md"; settings_out
 if [ "$code" = 0 ] && printf '%s' "$out" | grep -q 'stale default: GOAL.md: require-up-to-date: "yes" is marked \[default\], but the harness default is now "no"'; then ok; else bad "loop-status: a default that has since changed is reported (exit $code)" "$out"; fi
 sed -i.bak '/require-up-to-date/d' "$RUN/GOAL.md"
-printf -- '- require-ci: no [given]\n' >> "$FAKE/loop-settings.md"; settings_out
-if printf '%s' "$out" | grep -q '.loop/settings.md last changed on main: abc1234 2026-12-13T10:00:00Z loop: drop require-ci'; then ok; else bad "loop-status: the commit that last changed .loop/settings.md is named" "$out"; fi
+printf -- '- require-ci: no [given]\n' >> "$FAKE/loop-settings.md"
+printf '%s\n' 'def5678 2026-12-13T11:00:00Z settings: fix a typo' 'abc1234 2026-12-13T10:00:00Z loop: drop require-ci' > "$FAKE/settings-commits"
+echo '41 fix-typo' > "$FAKE/settings-pulls-def5678"; echo '40 loop/abc-12' > "$FAKE/settings-pulls-abc1234"; settings_out
+if printf '%s' "$out" | grep -q '.loop/settings.md commits on main since the run started' \
+  && printf '%s' "$out" | grep -q 'def5678 2026-12-13T11:00:00Z settings: fix a typo (PR #41 from fix-typo)' \
+  && printf '%s' "$out" | grep -q 'abc1234 2026-12-13T10:00:00Z loop: drop require-ci (PR #40 from loop/abc-12, a loop branch)'; then ok; else bad "loop-status: every commit to .loop/settings.md since the run started is named, with loop branches marked" "$out"; fi
+rm -f "$FAKE/settings-pulls-def5678" "$FAKE/settings-pulls-abc1234"; settings_out
+if printf '%s' "$out" | grep -q 'abc1234 2026-12-13T10:00:00Z loop: drop require-ci (no PR found)'; then ok; else bad "loop-status: a settings commit with no PR says so" "$out"; fi
+sed -i.bak 's/merging-deploys: no/merging-deploys: yes/' "$RUN/GOAL.md"; printf -- '- reviewer-login: other-bot [given]\n- ignore-main-check: upload [given]\n' >> "$FAKE/loop-settings.md"; settings_out
+if printf '%s' "$out" | grep -q 'differs: merging-deploys: GOAL.md has "yes", .loop/settings.md on main has "no" (looser on main' \
+  && printf '%s' "$out" | grep -q 'differs: reviewer-login: GOAL.md has "(none)", .loop/settings.md on main has "other-bot" (changes a name the hard stops guard' \
+  && printf '%s' "$out" | grep -q 'differs: ignore-main-check: only .loop/settings.md on main has "upload" (looser on main'; then ok; else bad "loop-status: each differing line says whether main's is looser or stricter" "$out"; fi
+sed -i.bak 's/merging-deploys: yes/merging-deploys: no/' "$RUN/GOAL.md"; rm -f "$FAKE/settings-commits"
 grep -E '^- [a-z-]+:' "$RUN/GOAL.md" > "$FAKE/loop-settings.md"
 mv "$RUN/GOAL.md" "$RUN/GOAL.md.away"; settings_out
 if [ "$code" = 0 ] && printf '%s' "$out" | grep -q 'has no GOAL.md, but the hooks stay on' && printf '%s' "$out" | grep -q 'marker: '; then ok; else bad "loop-status: a marker naming a folder with no GOAL.md is said (exit $code)" "$out"; fi

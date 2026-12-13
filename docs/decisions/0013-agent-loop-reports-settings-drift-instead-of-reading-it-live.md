@@ -15,10 +15,10 @@ The human asked for an audit so that consuming repos don't keep stale or orphane
 ## Choice
 
 - The harness keeps reading only the locked `GOAL.md`.
-- `loop-status.sh` prints a `run settings` section in every STATUS block: the run folder, the marker, each harness key where `GOAL.md` and `.loop/settings.md` on main differ (a missing line counts as the default), each `[default]` line in either file, whether it pins today's default or holds one that has since changed, and the commit that last changed `.loop/settings.md` on main. None of it counts against done.
-- The loop raises one decision for drift that isn't this goal's own override, with the edit to `GOAL.md`. The human makes the edit. Where a loop PR changed `.loop/settings.md` to loosen a rule, the decision says so and recommends nothing.
+- `loop-status.sh` prints a `run settings` section in every STATUS block: the run folder, the marker, each harness key where `GOAL.md` and `.loop/settings.md` on main differ (a missing line counts as the default), whether main's line is looser or stricter as the merge gate and hook read it, each `[default]` line in either file, whether it pins today's default or holds one that has since changed, and every commit to `.loop/settings.md` on main since the run started (the marker's time), each with its PR and whether that PR's branch is a loop branch. None of it counts against done.
+- The loop raises one decision for drift that isn't this goal's own override, with the edit to `GOAL.md`. The human makes the edit. The decision recommends copying a stricter line, and recommends keeping `GOAL.md`'s line against a looser one or a changed name, saying first whether a loop branch's PR made the change.
 - Intake leaves out harness lines whose value is the default, in `GOAL.md` and `.loop/settings.md`.
-- The done stop comment gives the command that removes the marker, and the agent-loop skill tells a new goal's start to ask for a done run's marker to be removed before intake.
+- Every hook refusal names the marker and the run folder it points at, and gives the command that removes it, so a session outside the loop sees why it is refused. The done stop comment gives the same command, and the agent-loop skill tells a new goal's start to ask for a done run's marker to be removed before intake.
 
 ## Reason
 
@@ -31,7 +31,7 @@ The human asked for an audit so that consuming repos don't keep stale or orphane
 
 - A settings fix still needs the human to edit `GOAL.md` for the running goal. The decision says exactly what to change.
 - An intended per-goal override shows as `differs` in every STATUS block. The loop raises it only once.
-- Nothing guards `.loop/settings.md` itself, so a loop PR can still change it. The report names the commit, and the decision flags a loosening, but the human's judgement is the guard.
+- Nothing guards `.loop/settings.md` itself, so a loop PR can still change it. The report names every commit since the run started and marks a loosening, but the human's judgement is the guard.
 - Removing the marker stays a manual step, since the run can't be allowed to turn its own hard stops off.
 
 ## What would reopen it

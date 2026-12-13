@@ -136,12 +136,38 @@ else
     echo "  GOAL.md is current"
   else
     printf '%s\n' "$report" | sed 's/^/  /'
-    # Who last changed the repo's settings, so a change a loop PR made is
-    # seen as one before the human copies it into GOAL.md.
+    # Every commit to .loop/settings.md on main since the run started (the
+    # marker's time), each with the PR it came from and whether that PR's
+    # branch is a loop branch, so a loosening a loop PR merged is seen as one
+    # before the human copies it into GOAL.md. A later commit can't hide it.
     if [ -n "$settings_seen" ]; then
-      last=$(gh api "repos/{owner}/{repo}/commits?path=.loop/settings.md&sha=$main&per_page=1" \
-        --jq '.[0] | "\(.sha[0:7]) \(.commit.author.date) \(.commit.message | split("\n")[0])"' 2>/dev/null)
-      [ -z "$last" ] || echo "  .loop/settings.md last changed on $main: $last"
+      since=""
+      if [ -z "${AGENT_LOOP_RUN_DIR:-}" ] && common=$(al_common_dir "$DIR") && [ -f "$common/loop/active" ]; then
+        since=$(date -u -r "$common/loop/active" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) || since=""
+      fi
+      if [ -n "$since" ]; then
+        changes=$(gh api "repos/{owner}/{repo}/commits?path=.loop/settings.md&sha=$main&since=$since&per_page=30" \
+          --jq '.[] | "\(.sha) \(.commit.author.date) \(.commit.message | split("\n")[0])"' 2>/dev/null) || changes=""
+        if [ -z "$changes" ]; then
+          echo "  .loop/settings.md hasn't changed on $main since the run started ($since)"
+        else
+          echo "  .loop/settings.md commits on $main since the run started ($since):"
+        fi
+      else
+        changes=$(gh api "repos/{owner}/{repo}/commits?path=.loop/settings.md&sha=$main&per_page=5" \
+          --jq '.[] | "\(.sha) \(.commit.author.date) \(.commit.message | split("\n")[0])"' 2>/dev/null) || changes=""
+        [ -z "$changes" ] || echo "  .loop/settings.md's newest commits on $main (couldn't read when the run started):"
+      fi
+      printf '%s\n' "$changes" | while read -r sha when subject; do
+        [ -n "$sha" ] || continue
+        pr=$(gh api "repos/{owner}/{repo}/commits/$sha/pulls" --jq '.[0] | "\(.number) \(.head.ref)"' 2>/dev/null) || pr=""
+        case "$pr" in
+          ""|null*) from="no PR found" ;;
+          *" $prefix"*) from="PR #${pr%% *} from ${pr#* }, a loop branch" ;;
+          *) from="PR #${pr%% *} from ${pr#* }" ;;
+        esac
+        echo "    ${sha:0:7} $when $subject ($from)"
+      done
     fi
     echo "  GOAL.md is locked: these reach the run only when the human edits it"
   fi

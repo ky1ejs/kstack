@@ -172,7 +172,9 @@ al_common_dir() {
   git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null
 }
 
-# al_find_run_dir <cwd>: sets AL_RUN_DIR; returns 1 when no loop run is active.
+AL_MARKER=""
+
+# al_find_run_dir <cwd>: sets AL_RUN_DIR and AL_MARKER; returns 1 when no loop run is active.
 al_find_run_dir() {
   local cwd=$1 common marker
   if [ -n "${AGENT_LOOP_RUN_DIR:-}" ]; then
@@ -183,6 +185,7 @@ al_find_run_dir() {
   [ -n "$common" ] || return 1
   marker="$common/loop/active"
   [ -f "$marker" ] || return 1
+  AL_MARKER=$marker
   AL_RUN_DIR=$(head -n 1 "$marker")
   [ -n "$AL_RUN_DIR" ] || AL_RUN_DIR="$common/loop"
   return 0
@@ -429,6 +432,15 @@ al_deny() {
   msg="agent-loop harness $version blocked this step.
 $1
 If the step is needed, stop and ask the human (LOOP.md: When to ask)."
+  # Name the run that turned the hooks on, since its marker outlives it: a
+  # session outside the loop, or one after a done run, sees the cause.
+  if [ -n "${AL_MARKER:-}" ]; then
+    msg="$msg
+The hooks are on because $AL_MARKER names the run folder $AL_RUN_DIR. The marker stays after a run stops: if the round log's newest entry says the run stopped as done, or no loop run should be going on in this clone, the human removes it: rm \"$AL_MARKER\""
+  elif [ -n "${AGENT_LOOP_RUN_DIR:-}" ]; then
+    msg="$msg
+The hooks are on because AGENT_LOOP_RUN_DIR names the run folder $AGENT_LOOP_RUN_DIR."
+  fi
   if [ "$AL_CURSOR" = 1 ] && al_has_jq; then
     jq -cn --arg m "$msg" '{permission:"deny", user_message:$m, agent_message:$m}'
   fi
@@ -591,6 +603,48 @@ al_default_pins() {
   fi
 }
 
+# al_setting_direction <key> <goal-value> <repo-value>, or <key> added|dropped
+# for a list key's line that only .loop/settings.md on main has (added) or
+# only GOAL.md has (dropped): says whether main's line would loosen the run's
+# rules if copied into GOAL.md, so the loop never recommends a loosening that
+# a loop PR may have merged (LOOP.md: Keeping settings current).
+AL_LOOSER=' (looser on main: keep GOAL.md'"'"'s line unless the human meant the change)'
+AL_STRICTER=' (stricter on main)'
+AL_NAMES=' (changes a name the hard stops guard: the human decides)'
+al_setting_direction() {
+  local key=$1 g r gy ry
+  case "$key:$2" in
+    deny:added|gate-workflow:added|gate-main-check:added|ignore-main-check:dropped)
+      printf '%s' "$AL_STRICTER"; return 0 ;;
+    deny:dropped|gate-workflow:dropped|gate-main-check:dropped|ignore-main-check:added)
+      printf '%s' "$AL_LOOSER"; return 0 ;;
+  esac
+  g=$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')
+  r=$(printf '%s' "${3:-}" | tr '[:upper:]' '[:lower:]')
+  # Each rule as on or off, the way the merge gate reads it; on is stricter,
+  # except may-merge-deploys, where on lets a deploy merge.
+  case "$key" in
+    require-ci|merging-deploys)
+      gy=yes; [ "$g" != no ] || gy=no
+      ry=yes; [ "$r" != no ] || ry=no ;;
+    require-up-to-date)
+      gy=no; [ "$g" != yes ] || gy=yes
+      ry=no; [ "$r" != yes ] || ry=yes ;;
+    may-merge-deploys)
+      gy=yes; [ "$g" != yes ] || gy=no
+      ry=yes; [ "$r" != yes ] || ry=no ;;
+    *)
+      printf '%s' "$AL_NAMES"; return 0 ;;
+  esac
+  if [ "$gy" = "$ry" ]; then
+    printf ' (same effect)'
+  elif [ "$gy" = yes ]; then
+    printf '%s' "$AL_LOOSER"
+  else
+    printf '%s' "$AL_STRICTER"
+  fi
+}
+
 # al_settings_report <goal-file> [<repo-settings-file>]: one line per finding,
 # nothing when GOAL.md is current. Findings:
 #   differs: a harness key whose value in GOAL.md isn't the one in the repo's
@@ -611,10 +665,10 @@ al_settings_report() {
         al_file_settings "$goal" "$key" | sort -u > "$tmp/g"
         al_file_settings "$repo" "$key" | sort -u > "$tmp/r"
         comm -23 "$tmp/g" "$tmp/r" | while IFS= read -r g; do
-          printf 'differs: %s: only GOAL.md has "%s"\n' "$key" "$g"
+          printf 'differs: %s: only GOAL.md has "%s"%s\n' "$key" "$g" "$(al_setting_direction "$key" dropped)"
         done
         comm -13 "$tmp/g" "$tmp/r" | while IFS= read -r r; do
-          printf 'differs: %s: only .loop/settings.md on main has "%s"\n' "$key" "$r"
+          printf 'differs: %s: only .loop/settings.md on main has "%s"%s\n' "$key" "$r" "$(al_setting_direction "$key" added)"
         done
         continue
         ;;
@@ -625,7 +679,7 @@ al_settings_report() {
       r=$(al_file_settings "$repo" "$key" | head -n 1)
       [ -n "$r" ] || r=$def
       if [ "$g" != "$r" ]; then
-        printf 'differs: %s: GOAL.md has "%s", .loop/settings.md on main has "%s"\n' "$key" "${g:-(none)}" "${r:-(none)}"
+        printf 'differs: %s: GOAL.md has "%s", .loop/settings.md on main has "%s"%s\n' "$key" "${g:-(none)}" "${r:-(none)}" "$(al_setting_direction "$key" "$g" "$r")"
       fi
     fi
     [ -z "$def" ] || al_default_pins "$goal" GOAL.md "$key" "$def"
