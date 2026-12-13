@@ -1166,8 +1166,10 @@ PATHS_EOF
 }
 
 # gql_stdin_read_only <cmd> <kind>: gh's stdin is text written in the command
-# (a heredoc, echo or printf, or jq -n with a literal filter) or files cat
-# reads, and holds no mutation.
+# (a heredoc, echo or printf, or jq -n with a literal filter) or one file cat
+# reads, and holds no mutation. The hook reads each piece alone, so a query
+# gh reads joined from pieces (several cat files, several jq outputs) could
+# spell mutation across them: that counts as not read-only.
 gql_stdin_read_only() {
   local k=$1 u t fl w first="" args=0
   scan_has L "$k" && return 1
@@ -1201,15 +1203,16 @@ gql_stdin_read_only() {
 $(scan_lines "\$1 == \"W\" && \$2 == \"$u\"")
 WORDS_EOF
   case "$first" in
-    cat) [ "$args" -gt 0 ] ;;
+    cat) [ "$args" = 1 ] ;;
     jq) [ "$args" = 1 ] && scan_lines "\$1 == \"W\" && \$2 == \"$u\" { print \$4 }" | grep -Eq '^:(-[ncrMj]*n[ncrMj]*|--null-input)$' ;;
     *) return 1 ;;
   esac
 }
 
-# jq_literal <filter>: a jq filter that only writes out its own text: objects,
-# arrays, keys, numbers, true, false, null and strings with no backslash. No
-# operator, function, variable or interpolation that could build other text.
+# jq_literal <filter>: a jq filter that only writes out its own text, as one
+# value: objects, arrays, keys, numbers, true, false, null and strings with no
+# backslash. No operator, function, variable or interpolation that could build
+# other text, and no , outside brackets or braces (jq -j joins outputs).
 jq_literal() {
   printf '%s' "$1" | LC_ALL=C awk '
     { s = s $0 "\n" }
@@ -1232,6 +1235,9 @@ jq_literal() {
           if (substr(rest, 1, 1) != ":") exit 1
           continue
         }
+        if (c == "{" || c == "[") d++
+        if (c == "}" || c == "]") d--
+        if (c == "," && d <= 0) exit 1
         if (c ~ /[0-9{}\[\]:, \t\n-]/) { i++; continue }
         exit 1
       }

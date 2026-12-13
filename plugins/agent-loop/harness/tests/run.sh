@@ -421,6 +421,11 @@ hook 2 "author GraphQL reply mutation on stdin from jq" "$(bash_in "jq -n --rawf
 # first, or that the hook reads differently from gh, still gets the checks.
 hook 2 "author spells mutation in a jq filter" "$(bash_in "jq -n '{query: (\"mut\" + \"ation { x }\")}' | gh api graphql --input - -F b=@$WORK/relabel-reply.md" "$REPO" author)"
 hook 2 "author spells mutation with a JSON escape in a jq string" "$(bash_in "jq -n '{query: \"mu\\u0074ation { x }\"}' | gh api graphql --input - -F b=@$WORK/relabel-reply.md" "$REPO" author)"
+printf 'mut' >"$WORK/gql-half1.graphql"
+printf 'ation($b: String!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: "x", body: $b}) { comment { id } } }\n' >"$WORK/gql-half2.graphql"
+hook 2 "author spells mutation across two files cat joins" "$(bash_in "cat $WORK/gql-half1.graphql $WORK/gql-half2.graphql | gh api graphql -F query=@- -F b=@$WORK/relabel-reply.md" "$REPO" author)"
+hook 2 "author spells mutation across jq outputs joined by -j" "$(bash_in "jq -nj '\"mut\", \"ation(\$b: String!, \$t: ID!) { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: \$t, body: \$b}) { comment { id } } }\"' | gh api graphql -F query=@- -f t=PRRT_x -F b=@$WORK/relabel-reply.md" "$REPO" author)"
+hook 0 "author GraphQL query on stdin from jq with an array of values" "$(bash_in "jq -nc '{query: \"query{viewer{login}}\", variables: {a: [1, 2]}}' | gh api graphql --input -" "$REPO" author)"
 cp "$WORK/gql-viewer.graphql" "$WORK/gql-swap.graphql"
 hook 2 "author copies a mutation over a query file, then queries" "$(bash_in "cp $WORK/gql-reply.graphql $WORK/gql-swap.graphql && gh api graphql -F query=@$WORK/gql-swap.graphql -F b=@$WORK/relabel-reply.md | sort" "$REPO" author)"
 hook 2 "author pipes gh into a command that names the query file" "$(bash_in "gh api graphql -F query=@$WORK/gql-swap.graphql -F b=@$WORK/relabel-reply.md | tee $WORK/gql-swap.graphql" "$REPO" author)"
