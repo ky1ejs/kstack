@@ -1175,54 +1175,53 @@ no_file_from_expansions() {
   plain_text "$(printf '%s\n' "$rest" | sed -E 's/[{](owner|repo|branch)[}]/x/g')"
 }
 
-# endpoint_expands: a gh api endpoint (the first endpoint word of a gh api
-# command) in the text holds a $ or backtick.
+# ep_cmds <endpoint>: the scan index of each gh api command whose first
+# endpoint word, read as segments() reads it (quotes and backslashes out, cut
+# at a backtick, ; & | or a bracket), starts with <endpoint>, the one
+# check_gh_api is checking. So one call's checks look only at that call, not at
+# a read beside it (#101). An empty endpoint matches every command.
+# shellcheck disable=SC2016 # awk conditions, not shell
+ep_cmds() {
+  scan_text || return 0
+  printf '%s\n' "$TEXT" | LC_ALL=C awk -v ep="$1" -v spans="$(scan_lines '$1 == "N" && $5 == 1 { print $2, $3, $4 }')" '{ s = s $0 "\n" } END {
+      n = split(spans, p, /[ \n]+/)
+      for (k = 1; k + 2 <= n; k += 3) {
+        w = substr(s, p[k + 1], p[k + 2] - p[k + 1] + 1)
+        gsub(/["\047\\]/, "", w); sub(/^\//, "", w)
+        if (index(w, ep) == 1) print p[k]
+      } }'
+}
+
+# endpoint_expands [<endpoint>]: the first endpoint word of a gh api command
+# for that endpoint (any, with none given) holds a $ or backtick.
 # A backtick splits the segment check_gh_api reads, so its endpoint can look
 # written out (repl`echo i`es reads as .../repl).
 # shellcheck disable=SC2016 # awk conditions, not shell
 endpoint_expands() {
+  local cmds
   scan_text || return 1
-  printf '%s\n' "$TEXT" | LC_ALL=C awk -v spans="$(scan_lines '$1 == "N" && $5 == 1 { print $3, $4 }')" '{ s = s $0 "\n" } END {
+  cmds=" $(ep_cmds "${1:-}" | tr '\n' ' ') "
+  printf '%s\n' "$TEXT" | LC_ALL=C awk -v cmds="$cmds" -v spans="$(scan_lines '$1 == "N" && $5 == 1 { print $2, $3, $4 }')" '{ s = s $0 "\n" } END {
       n = split(spans, p, /[ \n]+/)
-      for (k = 1; k < n; k += 2) if (substr(s, p[k], p[k + 1] - p[k] + 1) ~ /[$`]/) exit 0
+      for (k = 1; k + 2 <= n; k += 3)
+        if (index(cmds, " " p[k] " ") && substr(s, p[k + 1], p[k + 2] - p[k + 1] + 1) ~ /[$`]/) exit 0
       exit 1 }'
 }
 
-# endpoint_hidden: a gh api call in the text may not go where the hook reads
-# it going, so a GET guess can't be trusted (#84). Either a gh api command has
-# a second endpoint word beside a $ or backtick, which can make a word a flag
-# (gh api $X <file> repos/.../replies), or an endpoint word holds a $ or
-# backtick and, with every endpoint word taken out, the text still holds an
-# expansion no_file_from_expansions doesn't clear (repl$'i'es $'--inp\x75t').
-# A read such as gh api repos/o/r/issues/$N --jq .id passes. The answer is
-# kept in HIDDEN_EP.
-HIDDEN_EP=""
+# endpoint_hidden [<endpoint>]: a gh api call for that endpoint may not go
+# where the hook reads it going, so a GET guess can't be trusted (#84): it has
+# a second endpoint word while the text holds a $ or backtick, which can make
+# a word a flag (gh api $X <file> repos/.../replies). An endpoint word with a
+# $ or backtick is endpoint_expands.
 # shellcheck disable=SC2016 # awk conditions, not shell
 endpoint_hidden() {
-  local spans text scan scanned
-  if [ -z "$HIDDEN_EP" ]; then
-    HIDDEN_EP=0
-    if scan_text; then
-      spans=$(scan_lines '$1 == "N" { print $3, $4 }')
-      if [ -n "$(scan_lines '$1 == "N" && $5 > 1')" ] && printf '%s\n' "$TEXT" | grep -q '[$`]'; then
-        HIDDEN_EP=1
-      elif endpoint_expands; then
-        text=$TEXT scan=$SCAN scanned=$SCANNED
-        # Each endpoint word becomes x's, so the places SCAN_AWK counts stay.
-        TEXT=$(printf '%s\n' "$TEXT" | LC_ALL=C awk -v spans="$spans" '{ s = s $0 "\n" } END {
-            n = split(spans, p, /[ \n]+/)
-            for (k = 1; k < n; k += 2) {
-              x = ""; for (j = p[k]; j <= p[k + 1]; j++) x = x "x"
-              s = substr(s, 1, p[k] - 1) x substr(s, p[k + 1] + 1)
-            }
-            printf "%s", s }')
-        SCANNED=0
-        no_file_from_expansions || HIDDEN_EP=1
-        TEXT=$text SCAN=$scan SCANNED=$scanned
-      fi
-    fi
-  fi
-  [ "$HIDDEN_EP" = 1 ]
+  local c
+  scan_text || return 1
+  printf '%s\n' "$TEXT" | grep -q '[$`]' || return 1
+  for c in $(ep_cmds "${1:-}"); do
+    [ -n "$(scan_lines "\$1 == \"N\" && \$2 == \"$c\" && \$5 > 1")" ] && return 0
+  done
+  return 1
 }
 
 # fvals_cut <spans> [<starts>]: TEXT with each -f value (its start and end,
@@ -2053,7 +2052,7 @@ check_gh_api() {
         al_add_reason "Only the cold reviewer posts PR reviews. Reply on the review's threads instead." ;;
       */pulls/[0-9]*/comments|*/pulls/[0-9]*/comments/[0-9]*/replies|*/pulls/comments/[0-9]*|*'$'*)
         api_reply "$ep" ;;
-      *) if endpoint_expands || endpoint_hidden; then api_reply "$ep" hidden; fi ;;
+      *) if endpoint_expands "$ep" || endpoint_hidden "$ep"; then api_reply "$ep" hidden; fi ;;
     esac
   fi
 }
@@ -2071,7 +2070,7 @@ api_reply() {
   # as written out may still be hidden (endpoint_hidden).
   case "$r:$1" in
     2:*'$'*) al_add_reason "Write the endpoint's numbers out; the hard stops can't read an endpoint built from a variable ($API_METHOD $1)." ;;
-    2:*) if endpoint_expands; then
+    2:*) if endpoint_expands "$1"; then
            al_add_reason "Write the endpoint's numbers out; the hard stops can't read an endpoint built from a substitution ($API_METHOD $1)."
          elif [ "${2:-}" = hidden ]; then
            al_add_reason "Write the endpoint out, and keep every expansion in a -f value; the hard stops can't read where this call goes ($API_METHOD $1)."

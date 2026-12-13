@@ -738,6 +738,9 @@ hook_says "author issue close with a variable in its endpoint is refused" "$r57_
 hook_says "author re-label with a variable in its endpoint gets the re-label reason" "Only the cold reviewer re-labels a finding" "$(bash_in 'gh api repos/o/r/pulls/$PR/comments/9/replies -f body="**now blocking** x"' "$REPO" author)" "$r57_ep"
 hook 0 "author issue comment with its numbers written out" "$(bash_in 'gh api repos/o/r/issues/12/comments -f body="Handed on."' "$REPO" author)"
 hook 0 "author reads an issue with a variable in its endpoint" "$(bash_in 'gh api repos/o/r/issues/$N --jq .id' "$REPO" author)"
+hook 0 "author labels an issue, then reads one with a variable in its endpoint" "$(bash_in 'gh api -X POST repos/o/r/issues/1/labels -f "labels[]=bug" && gh api repos/o/r/issues/$N --jq .id' "$REPO" author)"
+hook 0 "author reads an issue with a variable in its endpoint, then labels one" "$(bash_in 'gh api repos/o/r/issues/$N --jq .id; gh api -X POST repos/o/r/issues/1/labels -f "labels[]=bug"' "$REPO" author)"
+hook 2 "author labels an issue beside a write to a substituted endpoint" "$(bash_in 'gh api -X POST repos/o/r/issues/1/labels -f "labels[]=bug" && gh api -X POST repos/o/r/pulls/1/comments/2/repl`echo i`es -f body=x' "$REPO" author)"
 hook 0 "author reply with a variable inside a -f value" "$(bash_in 'gh api '"$r57"' -f body="Fixed on $BRANCH in $(git rev-parse --short HEAD)."' "$REPO" author)"
 # A GraphQL query may take a variable from the shell as a written-out key and
 # a double-quoted "$NAME", which can't make it a mutation or a flag. Other
