@@ -295,7 +295,9 @@ A round reads answered decisions in its reconcile, but rounds start when a subag
 
 ## Watching main
 
-Check main's CI at the start of every round and after every merge. **Main's CI** means the checks on main's latest commit that speak for main's own code: the same ones the merge gate and `loop-status.sh` count. A GitHub Actions run counts only when a push, a schedule or a dispatch started it. Runs that other events started, such as a review gate or labeller on `workflow_run` or `pull_request_target`, also show on main's latest commit, whichever PR started them, and often cancelled by their own concurrency group; they don't count. Nor does a cancelled run when the same check passed later on the same commit, or a check or commit status that a `- ignore-main-check:` line in `GOAL.md` names. Every other check from another CI app, and every other commit status, counts. Telling the events apart needs the token to read Actions; if it can't, every run counts and the gate says so. If main's CI is red:
+Check main's CI at the start of every round and after every merge. **Main's CI** means the checks on main's latest commit that speak for main's own code: the same ones the merge gate and `loop-status.sh` count. A GitHub Actions run counts only when a push, a schedule or a dispatch started it. Runs that other events started, such as a review gate or labeller on `workflow_run` or `pull_request_target`, also show on main's latest commit, whichever PR started them, and often cancelled by their own concurrency group; they don't count. Nor does a cancelled run when the same check passed later on the same commit, or a check or commit status that a `- ignore-main-check:` line in `GOAL.md` names. Every other check from another CI app, and every other commit status, counts. Telling the events apart needs the token to read Actions; if it can't, every run counts and the gate says so.
+
+Of main's CI, only the checks a pull request could have caught hold merges. These are the **gating** checks: those main's ruleset or branch protection requires on pull requests, those that also ran on the PR being merged or on the PR whose merge made main's latest commit, and those a `- gate-main-check:` line in `GOAL.md` names. A check skipped on a PR didn't run there. `loop-status.sh` counts the checks of the merged PR and of every open PR on a loop branch. Every other check is **report-only**: a job that runs only after a merge, such as a TestFlight upload, a deploy or a release, can fail for reasons no PR can show, like an expired signing key. The merge gate prints a failed report-only check as `main: report-only check failing: <name>` and doesn't refuse, and `loop-status.sh` lists it apart. If the gate can't read which checks main's rules require (no ruleset or protection names any, or the token can't read them), every failed check gates, and the gate says so. Main is **red** when a gating check fails. If main's CI is red:
 
 1. Stop starting new tasks. In-flight tasks may keep working but none merge.
 2. Find the cause: the failing job, and the commit that broke it.
@@ -305,6 +307,8 @@ Check main's CI at the start of every round and after every merge. **Main's CI**
 6. If a red main has nothing to do with the goal's tasks, still fix it if it is quick and in scope, otherwise ask the human.
 
 New work resumes once main is green again.
+
+A failed report-only check isn't a red main: merging and new tasks carry on, and no `main-fix` task starts. Raise one decision for it (kind do, `DECISIONS.md`), naming the check, the job's error and what the human has to fix, such as a secret or a store key. Raise it once per failing check, and update it when the error changes. If a **Done when** check depends on that job, such as a build reaching TestFlight, block that check on the decision. If the check should hold merges after all, the human adds a `- gate-main-check:` line for it.
 
 ## When to ask the human
 

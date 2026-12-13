@@ -3,8 +3,11 @@
 # from live data, and exits 0 when that side is done.
 #
 # Done here means: no open PR on a loop branch, and the main branch's latest
-# commit has no failed or running checks among those that speak for its own
-# code (lib.sh: al_main_check_runs). The tracker's side (every task
+# commit has no running checks and no failed checks that hold merges among
+# those that speak for its own code (lib.sh: al_main_check_runs,
+# al_main_split). A failed report-only check, such as a release job, is
+# printed apart and doesn't count against done: the loop raises a decision for
+# it (LOOP.md: Watching main). The tracker's side (every task
 # merged or cancelled by a decision, no decision open, none in flight) and
 # the goal's "Done when" checks stay with the agent, which adds them to the
 # STATUS block.
@@ -31,6 +34,9 @@ if [ -z "$main" ]; then
 fi
 
 done=1
+# Failed checks and statuses on main, one name per line, sorted below into
+# those that hold merges and those that are only reported (issue 95).
+failed=""
 
 echo "STATUS $(date -u +%Y-%m-%dT%H:%M:%SZ) agent-loop $(al_version)"
 echo
@@ -42,28 +48,57 @@ if al_main_check_runs "" "{owner}/{repo}" "$main"; then
     echo "  (no checks)"
   else
     printf '%s\n' "$runs" | sed 's/^/  /'
-    if printf '%s\n' "$runs" | awk -F'\t' '$2 != "completed" || ($3 != "success" && $3 != "neutral" && $3 != "skipped") { bad = 1 } END { exit !bad }'; then
+    # A check still running means main isn't done, whichever group it is in.
+    if printf '%s\n' "$runs" | awk -F'\t' 'NF && $2 != "completed" { bad = 1 } END { exit !bad }'; then
       done=0
     fi
+    failed=$(printf '%s\n' "$runs" | awk -F'\t' 'NF && $2 == "completed" && $3 != "success" && $3 != "neutral" && $3 != "skipped" { print $1 }')
   fi
   [ "$AL_MAIN_EVENTS_READ" = yes ] || echo "  (couldn't read the workflow runs, so checks that other events started count too)"
 else
   echo "  error: couldn't read $main's check runs"
   exit 2
 fi
-# Commit statuses count too, as in the merge gate: a failed or pending one
-# means main isn't done.
+# Commit statuses count too, as in the merge gate: a pending one means main
+# isn't done, and a failed one is sorted with the failed checks.
 if al_main_statuses "" "{owner}/{repo}" "$main"; then
   if [ -n "$AL_MAIN_STATUSES" ]; then
     echo "  statuses:"
     printf '%s\n' "$AL_MAIN_STATUSES" | sed 's/^/    /'
-    if printf '%s\n' "$AL_MAIN_STATUSES" | awk -F'\t' '$2 != "success" { bad = 1 } END { exit !bad }'; then
+    if printf '%s\n' "$AL_MAIN_STATUSES" | awk -F'\t' 'NF && $2 != "success" && $2 != "failure" && $2 != "error" { bad = 1 } END { exit !bad }'; then
       done=0
     fi
+    failed=$(printf '%s\n%s\n' "$failed" "$(printf '%s\n' "$AL_MAIN_STATUSES" | awk -F'\t' '$2 == "failure" || $2 == "error" { print $1 }')" | awk 'NF')
   fi
 else
   echo "  error: couldn't read $main's commit statuses"
   exit 2
+fi
+# The merge gate's split: a failed check main's rules require on pull
+# requests, one that ran on the PR whose merge made main's latest commit or on
+# an open PR on a loop branch, or one a "- gate-main-check:" line names, makes
+# main red. Any other is report-only: printed apart, raised as a decision by
+# the loop, and not a red main (LOOP.md: Watching main).
+if [ -n "$failed" ]; then
+  rules_read=yes
+  al_main_required "" "{owner}/{repo}" "$main" || rules_read=no
+  on_prs=""
+  ! al_main_merged_checks "" "{owner}/{repo}" "$main" || on_prs=$AL_MAIN_MERGED_CHECKS
+  # A check skipped on a PR didn't run there.
+  open_checks=$(gh pr list --state open --limit 100 --json headRefName,statusCheckRollup 2>/dev/null \
+    | jq -r --arg p "$prefix" '.[] | select(.headRefName | startswith($p)) | (.statusCheckRollup // [])[]
+        | if .__typename == "StatusContext" then .context
+          elif .conclusion == "SKIPPED" then empty else .name end' 2>/dev/null)
+  al_main_split "$failed" "$(printf '%s\n%s\n' "$on_prs" "$open_checks")"
+  join_lines() { awk 'NF { printf "%s%s", (n++ ? ", " : ""), $0 } END { if (n) print "" }'; }
+  if [ -n "$AL_MAIN_GATING" ]; then
+    echo "  $main is red: $(printf '%s\n' "$AL_MAIN_GATING" | join_lines)"
+    done=0
+  fi
+  if [ -n "$AL_MAIN_REPORT" ]; then
+    echo "  report-only, failing (not required on PRs, doesn't hold merges): $(printf '%s\n' "$AL_MAIN_REPORT" | join_lines)"
+  fi
+  [ "$rules_read" = yes ] || echo "  (couldn't read the checks $main's rules require on pull requests, or they require none, so every failed check makes main red)"
 fi
 
 echo

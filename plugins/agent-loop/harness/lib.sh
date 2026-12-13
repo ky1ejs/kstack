@@ -229,6 +229,95 @@ al_main_statuses() {
     NF && !($1 in skip)')
 }
 
+# al_main_required <host> <owner/repo> <branch>: the checks that <branch>'s
+# rules require on pull requests, in AL_MAIN_REQUIRED, one name per line, read
+# from the rulesets that apply to the branch and from classic branch
+# protection where the token can see it (only admins can). Call it directly,
+# not in $(...). Returns 1, with AL_MAIN_REQUIRED empty, when the rules can't
+# be read or require no check: the caller then counts every failed check on
+# the branch, as before issue 95, and says so.
+AL_MAIN_REQUIRED=""
+al_main_required() {
+  local host=$1 repo=$2 branch=$3 rules prot req
+  local host_args=()
+  [ -z "$host" ] || host_args=(--hostname "$host")
+  AL_MAIN_REQUIRED=""
+  # The list is paged (30 rules a page by default), so read every page and
+  # join them; a page that isn't a list means the read can't be trusted.
+  rules=$(gh api ${host_args[@]+"${host_args[@]}"} --paginate "repos/$repo/rules/branches/$branch?per_page=100" 2>/dev/null) || return 1
+  rules=$(printf '%s' "$rules" | jq -sce 'if length > 0 and all(.[]; type == "array") then add else error("not a rule list") end' 2>/dev/null) || return 1
+  # GitHub answers 404 when there is no classic protection, and hides it from
+  # anyone but an admin, so a failed read adds nothing.
+  prot=$(gh api ${host_args[@]+"${host_args[@]}"} "repos/$repo/branches/$branch/protection" 2>/dev/null) || prot='{}'
+  printf '%s' "$prot" | jq -e 'type == "object"' >/dev/null 2>&1 || prot='{}'
+  req=$( { printf '%s' "$rules" | jq -r '.[] | select(.type == "required_status_checks") | (.parameters.required_status_checks // [])[] | .context // empty'
+    printf '%s' "$prot" | jq -r '.required_status_checks | objects | (.contexts // [])[], ((.checks // [])[] | .context // empty)'
+  } 2>/dev/null | awk 'NF && !seen[$0]++')
+  [ -n "$req" ] || return 1
+  # shellcheck disable=SC2034 # read by the scripts that source lib.sh
+  AL_MAIN_REQUIRED=$req
+}
+
+# al_main_merged_checks <host> <owner/repo> <branch>: the checks and commit
+# statuses that ran on the pull request whose merge made <branch>'s latest
+# commit, in AL_MAIN_MERGED_CHECKS, one name per line. A skipped check didn't
+# run, so it isn't listed. These are checks a pull request runs, so the same
+# check failing on <branch> is one a pull request could have caught (issue
+# 95). Call it directly, not in $(...). Returns 1, with the list empty, when
+# the commit came from no merged pull request or the reads fail.
+AL_MAIN_MERGED_CHECKS=""
+al_main_merged_checks() {
+  local host=$1 repo=$2 branch=$3 sha head runs statuses
+  local host_args=()
+  [ -z "$host" ] || host_args=(--hostname "$host")
+  AL_MAIN_MERGED_CHECKS=""
+  sha=$(gh api ${host_args[@]+"${host_args[@]}"} "repos/$repo/commits/$branch" --jq '.sha' 2>/dev/null) || return 1
+  [ -n "$sha" ] || return 1
+  head=$(gh api ${host_args[@]+"${host_args[@]}"} "repos/$repo/commits/$sha/pulls" \
+    --jq '[.[] | select(.merged_at != null) | .head.sha][0] // empty' 2>/dev/null) || return 1
+  [ -n "$head" ] || return 1
+  runs=$(gh api ${host_args[@]+"${host_args[@]}"} --paginate "repos/$repo/commits/$head/check-runs?per_page=100" \
+    --jq '.check_runs[] | select(.conclusion != "skipped") | .name' 2>/dev/null) || return 1
+  statuses=$(gh api ${host_args[@]+"${host_args[@]}"} --paginate "repos/$repo/commits/$head/status?per_page=100" \
+    --jq '.statuses[] | .context' 2>/dev/null) || statuses=""
+  # shellcheck disable=SC2034 # read by the scripts that source lib.sh
+  AL_MAIN_MERGED_CHECKS=$(printf '%s\n%s\n' "$runs" "$statuses" | awk 'NF && !seen[$0]++')
+  [ -n "$AL_MAIN_MERGED_CHECKS" ]
+}
+
+# al_main_split <failed names> [names on the PR]: sorts the failed checks and
+# statuses on main into two lists, one name per line (issue 95):
+#   AL_MAIN_GATING: checks a pull request could have caught, which hold
+#     merges. These are the ones main's rules require on pull requests
+#     (AL_MAIN_REQUIRED, from al_main_required), those whose name also shows
+#     on the PR being merged, and those a "- gate-main-check: <name>" line in
+#     GOAL.md names.
+#   AL_MAIN_REPORT: every other failed check, such as a release, deploy or
+#     upload job that runs only after a merge. These are reported, not gated.
+# With AL_MAIN_REQUIRED empty (the rules couldn't be read, or require no
+# check), every failed check gates, as before.
+AL_MAIN_GATING=""
+AL_MAIN_REPORT=""
+al_main_split() {
+  local bad=$1 on_pr=${2:-} gating
+  AL_MAIN_GATING=""
+  AL_MAIN_REPORT=""
+  if [ -z "$AL_MAIN_REQUIRED" ]; then
+    AL_MAIN_GATING=$(printf '%s\n' "$bad" | awk 'NF')
+    return 0
+  fi
+  gating=$(printf '%s\n%s\n%s\n' "$AL_MAIN_REQUIRED" "$on_pr" "$(al_settings gate-main-check)")
+  # The names go through the environment: some awks refuse a newline in -v.
+  # shellcheck disable=SC2034 # read by the scripts that source lib.sh
+  AL_MAIN_GATING=$(printf '%s\n' "$bad" | AL_GATING="$gating" awk '
+    BEGIN { n = split(ENVIRON["AL_GATING"], names, "\n"); for (i = 1; i <= n; i++) if (names[i] != "") g[names[i]] = 1 }
+    NF && ($0 in g)')
+  # shellcheck disable=SC2034 # read by the scripts that source lib.sh
+  AL_MAIN_REPORT=$(printf '%s\n' "$bad" | AL_GATING="$gating" awk '
+    BEGIN { n = split(ENVIRON["AL_GATING"], names, "\n"); for (i = 1; i <= n; i++) if (names[i] != "") g[names[i]] = 1 }
+    NF && !($0 in g)')
+}
+
 al_add_reason() {
   # The same reason once, though more than one check may find it.
   case "

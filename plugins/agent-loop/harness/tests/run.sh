@@ -962,6 +962,14 @@ case "$*" in
   *"/reviews"*) cat "$FAKE_GH/reviews.json" ;;
   *compare*behind_by*) cat "$FAKE_GH/behind" ;;
   *compare*) all="$*"; sha=${all##*...}; sha=${sha%% *}; cat "$FAKE_GH/changes-$sha" 2>/dev/null || echo "[\"$sha\"]" ;;
+  # The PR whose merge made main's latest commit: merged-pr says there is one,
+  # and pr-runs.json holds its check runs (head sha "prhead").
+  *"commits/prhead/check-runs"*)
+    expr=""; prev=""
+    for a in "$@"; do [ "$prev" != --jq ] || expr=$a; prev=$a; done
+    [ -f "$FAKE_GH/pr-runs.json" ] || exit 1
+    jq -rc "${expr:-.}" "$FAKE_GH/pr-runs.json" ;;
+  *"commits/prhead/status"*) : ;;
   *check-runs*|*actions/runs*)
     # Applies the caller's --jq to each page, as gh does.
     expr=""; prev=""
@@ -978,8 +986,18 @@ case "$*" in
     { cat "$FAKE_GH/main-status"
       case "$*" in *--paginate*) [ ! -f "$FAKE_GH/main-status-2" ] || cat "$FAKE_GH/main-status-2" ;; esac
     } | awk -F'\t' 'NF { print (NF > 1 ? $0 : $1 "\tfailure") }' ;;
+  # main-rules.json and main-prot.json answer the rules and classic protection
+  # reads; missing means the read fails, as a 404 or a refused token does.
+  # main-rules-2.json is the second page.
+  *"/rules/branches/"*) [ -f "$FAKE_GH/main-rules.json" ] || { echo '{"message":"Not Found"}'; exit 1; }; cat "$FAKE_GH/main-rules.json"
+    case "$*" in *--paginate*) [ ! -f "$FAKE_GH/main-rules-2.json" ] || cat "$FAKE_GH/main-rules-2.json" ;; esac ;;
+  *"/commits/"*"/pulls"*) [ ! -f "$FAKE_GH/merged-pr" ] || echo prhead ;;
+  *"/commits/main "*) echo mainsha ;;
+  *"/branches/"*"/protection"*) [ -f "$FAKE_GH/main-prot.json" ] || { echo '{"message":"Branch not protected"}'; exit 1; }; cat "$FAKE_GH/main-prot.json" ;;
   *graphql*) cat "$FAKE_GH/threads" ;;
   *"/files"*) cat "$FAKE_GH/files.json" ;;
+  # pr-list.json: the open PRs with their checks; missing means none.
+  *"pr list"*statusCheckRollup*) cat "$FAKE_GH/pr-list.json" 2>/dev/null || echo '[]' ;;
   *"pr list"*) : ;;
   *"repo view"*) echo main ;;
   *"/contents/"*) cat "$FAKE_GH/content" ;;
@@ -1006,6 +1024,8 @@ J
   : > "$FAKE/main-status"
   echo '{"workflow_runs":[]}' > "$FAKE/main-workflow-runs.json"
   rm -f "$FAKE/main-runs-2.json" "$FAKE/main-workflow-runs-2.json" "$FAKE/main-status-2"
+  rm -f "$FAKE/main-rules.json" "$FAKE/main-rules-2.json" "$FAKE/main-prot.json" "$FAKE/merged-pr" "$FAKE/pr-runs.json" "$FAKE/pr-list.json"
+  sed -i.bak '/gate-main-check/d' "$RUN/GOAL.md"
   echo 0 > "$FAKE/threads"
   printf '%s' '[{"filename":"src/a.ts","status":"modified","changes":2,"patch":"@@ -1 +1 @@\n-a\n+b"}]' > "$FAKE/files.json"
 }
@@ -1096,6 +1116,98 @@ good_state; printf 'ci/external\tsuccess\n' > "$FAKE/main-status"; status_run 0 
 good_state; echo ci/external > "$FAKE/main-status"; printf -- '- ignore-main-check: ci/external [given]\n' >> "$RUN/GOAL.md"
 gate 0 "a commit status GOAL.md says to ignore on main"; status_run 0 "loop-status: a commit status GOAL.md says to ignore"
 sed -i.bak '/ignore-main-check/d' "$RUN/GOAL.md"
+
+# Issue 95: a failed check on main holds merges only if a pull request could
+# have caught it: one main's rules require on pull requests, one that also
+# shows on the PR, or one a "- gate-main-check:" line names. Any other, such
+# as a TestFlight upload that runs only after a merge, is printed as
+# report-only. With the rules unreadable or requiring nothing, every failed
+# check holds merges, as before.
+rules() { printf '%s' "$1" > "$FAKE/main-rules.json"; }
+REQ_TEST='[{"type":"pull_request","parameters":{}},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"test-ios"}]}}]'
+upload_red() {
+  good_state
+  mainruns "{\"check_runs\":[{\"name\":\"test-ios\",\"status\":\"completed\",\"conclusion\":\"success\",\"check_suite\":{\"id\":1},$GA},{\"name\":\"upload\",\"status\":\"completed\",\"conclusion\":\"failure\",\"check_suite\":{\"id\":2},$GA}]}"
+  wfruns '{"workflow_runs":[{"check_suite_id":1,"event":"push"},{"check_suite_id":2,"event":"push"}]}'
+}
+gate_out() { out=$(PATH="$FAKE/bin:$PATH" "$HARNESS/merge-gate.sh" 7 "$REPO" 2>&1); code=$?; }
+upload_red; rules "$REQ_TEST"; gate_out
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -qx 'main: report-only check failing: upload (not required on PRs; LOOP.md: Watching main)'; then ok; else bad "merge gate: a failed check on main that isn't required and isn't on the PR passes and is reported (exit $code)" "$out"; fi
+upload_red; gate_out
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'main is red: upload' && printf '%s' "$out" | grep -q "Couldn't read the checks main's rules require"; then ok; else bad "merge gate: with the rules unreadable, every failed check on main refuses and says so (exit $code)" "$out"; fi
+upload_red; rules '[{"type":"pull_request","parameters":{}}]'; gate 1 "rules that require no check: every failed check on main refuses"
+upload_red; rules '{"message":"Resource not accessible"}'; gate 1 "rules that won't read as a list: every failed check on main refuses"
+upload_red; rules "$REQ_TEST"; printf -- '- gate-main-check: upload [given]\n' >> "$RUN/GOAL.md"; gate 1 "a failed check on main that gate-main-check names refuses"
+upload_red; rules "$REQ_TEST"; printf -- '- ignore-main-check: upload [given]\n' >> "$RUN/GOAL.md"; gate_out
+if [ "$code" = 0 ] && ! printf '%s' "$out" | grep -q 'report-only'; then ok; else bad "merge gate: an ignored check on main is neither gated nor reported (exit $code)" "$out"; fi
+sed -i.bak '/ignore-main-check/d' "$RUN/GOAL.md"
+good_state; rules "$REQ_TEST"
+mainruns "{\"check_runs\":[{\"name\":\"test-ios\",\"status\":\"completed\",\"conclusion\":\"failure\",\"check_suite\":{\"id\":1},$GA}]}"
+wfruns '{"workflow_runs":[{"check_suite_id":1,"event":"push"}]}'; gate 1 "a failed required check on main refuses"
+good_state; rules "$REQ_TEST"; gate 0 "rules read, main green"
+# The PR's own check names gate too: "test" runs on the PR, so main's "test" gates.
+good_state; rules "$REQ_TEST"
+mainruns "{\"check_runs\":[{\"name\":\"test\",\"status\":\"completed\",\"conclusion\":\"failure\",\"check_suite\":{\"id\":1},$GA}]}"
+wfruns '{"workflow_runs":[{"check_suite_id":1,"event":"push"}]}'; gate 1 "a failed check on main that also runs on the PR refuses"
+# Classic protection's required checks count, for a token that can read it.
+upload_red; rules '[]'; printf '%s' '{"url":"x","required_status_checks":{"contexts":["test-ios"],"checks":[{"context":"lint"}]}}' > "$FAKE/main-prot.json"; gate 0 "classic protection's required checks: a failed check outside them is report-only"
+upload_red; rules '[]'; printf '%s' '{"url":"x","required_status_checks":{"contexts":[],"checks":[{"context":"upload"}]}}' > "$FAKE/main-prot.json"; gate 1 "classic protection requires the failed check on main"
+# Commit statuses are sorted the same way.
+good_state; rules "$REQ_TEST"; echo deploy/production > "$FAKE/main-status"; gate 0 "a failed commit status on main that isn't required is report-only"
+good_state; rules '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"ci/external"}]}}]'; echo ci/external > "$FAKE/main-status"; gate 1 "a failed required commit status on main refuses"
+# A main-fix PR only has to pass the gating checks, not a report-only one.
+upload_red; rules "$REQ_TEST"
+mainruns "{\"check_runs\":[{\"name\":\"test\",\"status\":\"completed\",\"conclusion\":\"failure\",\"check_suite\":{\"id\":1},$GA},{\"name\":\"upload\",\"status\":\"completed\",\"conclusion\":\"failure\",\"check_suite\":{\"id\":2},$GA}]}"
+jq '. + {labels:[{name:"main-fix"}]}' "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"; gate 0 "main-fix PR passes main's gating check; a report-only upload doesn't hold it"
+# The refusal for a gating check still prints the report-only line.
+upload_red; rules "$REQ_TEST"
+mainruns "{\"check_runs\":[{\"name\":\"test-ios\",\"status\":\"completed\",\"conclusion\":\"failure\",\"check_suite\":{\"id\":1},$GA},{\"name\":\"upload\",\"status\":\"completed\",\"conclusion\":\"failure\",\"check_suite\":{\"id\":2},$GA}]}"
+gate_out
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'main is red: test-ios\.' && printf '%s' "$out" | grep -q 'report-only check failing: upload'; then ok; else bad "merge gate: a red required check refuses and the report-only check is still reported (exit $code)" "$out"; fi
+# loop-status.sh prints the two groups apart, and only a gating failure makes main red.
+status_out() { out=$(PATH="$FAKE/bin:$PATH" "$HARNESS/loop-status.sh" "$REPO" 2>&1); code=$?; }
+upload_red; rules "$REQ_TEST"; status_out
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q "report-only, failing (not required on PRs, doesn't hold merges): upload" && ! printf '%s' "$out" | grep -q 'is red'; then ok; else bad "loop-status: a failed report-only check is printed apart and isn't a red main (exit $code)" "$out"; fi
+upload_red; status_out
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'main is red: upload' && printf '%s' "$out" | grep -q "couldn't read the checks main's rules require"; then ok; else bad "loop-status: with the rules unreadable, a failed check makes main red and says so (exit $code)" "$out"; fi
+upload_red; rules "$REQ_TEST"; printf -- '- gate-main-check: upload [given]\n' >> "$RUN/GOAL.md"; status_run 1 "a failed check that gate-main-check names makes main red"
+good_state; rules "$REQ_TEST"
+mainruns "{\"check_runs\":[{\"name\":\"test-ios\",\"status\":\"completed\",\"conclusion\":\"failure\",\"check_suite\":{\"id\":1},$GA}]}"
+wfruns '{"workflow_runs":[{"check_suite_id":1,"event":"push"}]}'; status_run 1 "a failed required check makes main red"
+upload_red; rules "$REQ_TEST"
+mainruns "{\"check_runs\":[{\"name\":\"upload\",\"status\":\"in_progress\",\"conclusion\":null,\"check_suite\":{\"id\":2},$GA}]}"
+status_run 1 "a report-only check still running means main isn't done"
+good_state; rules "$REQ_TEST"; printf 'deploy/production\tpending\n' > "$FAKE/main-status"; status_run 1 "a pending report-only status means main isn't done"
+good_state
+# A check skipped on the PR didn't run there, so it doesn't gate.
+upload_red; rules "$REQ_TEST"
+jq '.statusCheckRollup += [{"__typename":"CheckRun","name":"upload","status":"COMPLETED","conclusion":"SKIPPED"}]' "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"
+gate 0 "a failed check on main that the PR skipped is report-only"
+# A check that ran on the PR whose merge made main's latest commit gates.
+upload_red; rules "$REQ_TEST"; touch "$FAKE/merged-pr"
+printf '%s' '{"check_runs":[{"name":"upload","conclusion":"success"}]}' > "$FAKE/pr-runs.json"
+gate 1 "a failed check on main that ran on the PR merged into it refuses"
+upload_red; rules "$REQ_TEST"; touch "$FAKE/merged-pr"
+printf '%s' '{"check_runs":[{"name":"upload","conclusion":"skipped"},{"name":"test-ios","conclusion":"success"}]}' > "$FAKE/pr-runs.json"
+gate 0 "a failed check on main that the merged PR skipped is report-only"
+# The rules are read across pages.
+upload_red; rules "$REQ_TEST"
+printf '%s' '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"upload"}]}}]' > "$FAKE/main-rules-2.json"
+gate 1 "a check required on the rules' second page refuses"
+# loop-status.sh sorts with the same PR checks as the gate: those of the PR
+# merged into main and those of open loop PRs.
+not_required_red() {
+  good_state; rules "$REQ_TEST"
+  mainruns "{\"check_runs\":[{\"name\":\"test\",\"status\":\"completed\",\"conclusion\":\"failure\",\"check_suite\":{\"id\":1},$GA}]}"
+  wfruns '{"workflow_runs":[{"check_suite_id":1,"event":"push"}]}'
+}
+not_required_red; touch "$FAKE/merged-pr"; printf '%s' '{"check_runs":[{"name":"test","conclusion":"success"}]}' > "$FAKE/pr-runs.json"; status_out
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'main is red: test'; then ok; else bad "loop-status: a failed check that ran on the PR merged into main makes main red (exit $code)" "$out"; fi
+not_required_red; printf '%s' '[{"headRefName":"loop/t-1","statusCheckRollup":[{"__typename":"CheckRun","name":"test","conclusion":"SUCCESS"}]}]' > "$FAKE/pr-list.json"; status_out
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'main is red: test'; then ok; else bad "loop-status: a failed check that runs on an open loop PR makes main red (exit $code)" "$out"; fi
+not_required_red; printf '%s' '[{"headRefName":"loop/t-1","statusCheckRollup":[{"__typename":"CheckRun","name":"test","conclusion":"SKIPPED"}]},{"headRefName":"other/x","statusCheckRollup":[{"__typename":"CheckRun","name":"test","conclusion":"SUCCESS"}]}]' > "$FAKE/pr-list.json"; status_out
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q 'report-only, failing.*: test'; then ok; else bad "loop-status: a check skipped on loop PRs, or run only on another branch's PR, stays report-only (exit $code)" "$out"; fi
+good_state
 
 # CI files in the PR: the second look after the hook.
 files() { printf '%s' "$1" > "$FAKE/files.json"; }
