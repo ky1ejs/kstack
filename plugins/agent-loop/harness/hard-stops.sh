@@ -489,6 +489,8 @@ gh_api_parts() {
 #                                 heredoc with $, a backtick or \ in its body,
 #                                 or a here-string with an expansion
 #   S <cmd> <flags> :<word>       a here-string's word
+#   E                             a $(...), ${...}, backtick, $'...' or $"..." the
+#                                 scanner may end where the shell doesn't
 #   P <cmd>                       the command pipes into the next one
 #   F <cmd> <kind> <start> <end> <flags> :<key> :<value>
 #                                 a gh field: kind f (-f/--raw-field), F
@@ -514,8 +516,12 @@ function esc(v,   o, k, ch) {
 }
 function newcmd() { idx++; prev = ""; expect = "" }
 # subst: copy a $..., $(...), ${...} or `...` at i into the word.
-function subst(   ch, depth, j) {
+function subst(   ch, nx, depth, j) {
   ch = substr(s, i, 1)
+  # E: a substitution or quote the scanner may end in a different place from
+  # the shell, so what follows may be read wrong.
+  nx = substr(s, i + 1, 1)
+  if (ch == "`" || nx == "(" || nx == "{" || nx == "\047" || nx == "\"") print "E"
   if (ch == "`") {
     j = i + 1
     while (j <= n && substr(s, j, 1) != "`") { if (substr(s, j, 1) == "\\") j++; j++ }
@@ -861,6 +867,7 @@ per_process_path() {
 # anywhere=1 a marker anywhere in a file counts, and an inline body is left to
 # marker_in_cmd. With anywhere=0 an inline body it read is cut from the text
 # the whole-command check reads (READ_BODY).
+# shellcheck disable=SC2016 # awk conditions, not shell
 check_source() {
   local kind=$1 k=$2 fl=$5 val=$6 any=$7 path body
   # A file or stdin source is read by gh only when the command is gh itself,
@@ -878,12 +885,21 @@ check_source() {
       [ "$any" = 1 ] && return 1
       case "$fl" in 1?) return 1 ;; esac
       printf '%s' "$val" | opens_with_relabel && return 0
+      # The scanner finds the end of $(...) and ${...} by brackets and reads
+      # $'...' without its escapes, so after one of them (E), or an unquoted
+      # heredoc that expands (X), it may split quotes differently from bash.
+      # Then the body isn't cut, and any marker in the command counts, as on
+      # main.
+      [ -n "$(scan_lines '$1 == "E" || $1 == "X"')" ] && return 1
       READ_BODY="$3 $4"
       return 1 ;;
   esac
   # gh's own input redirect (255<file) can open the file a /dev/fd path names.
   scan_has L "$k" && return 2
   file_rewritten "$path" "$k" && return 3
+  # After a substitution the scanner may end in the wrong place (E), the path
+  # it read may not be the one gh gets.
+  [ -n "$(scan_lines '$1 == "E"')" ] && return 2
   path_usable "$fl" "$path" || return 2
   path=$(abs_path "$path")
   if [ "$kind" = I ]; then

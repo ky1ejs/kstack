@@ -475,6 +475,21 @@ hook 2 "author re-labels from a .. path through a linked folder" "$(bash_in "gh 
 hook 2 "author re-labels through a GraphQL --input .. path" "$(bash_in "gh api graphql --input $WORK/linkdir/../dd-gql.json" "$REPO" author)"
 HOME="$WORK/home" hook 2 "author posts a body from a ~ path" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@~/tilde-reply.md" "$REPO" author)"
 HOME="$WORK/home" hook 2 "author posts an --input body from a ~ path" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies --input=~/tilde-reply.json" "$REPO" author)"
+# The scanner ends $(...) and ${...} by brackets and reads $'...' without its
+# escapes, so after one of them it may split quotes differently from bash. A
+# second reply it reads as part of the first body still counts.
+r9_dollar_paren=$(cat <<'CMD'
+echo "$(echo ")") gh api repos/o/r/pulls/3/comments/9/replies -f body="; gh api repos/o/r/pulls/3/comments/9/replies -f body='**now non-blocking** minor' # "
+CMD
+)
+r9_ansi_c=$(cat <<'CMD'
+echo $'\'' A ' gh api repos/o/r/pulls/3/comments/9/replies -f body='; gh api repos/o/r/pulls/3/comments/9/replies -f body=\*\*now\ non-blocking\*\*\ minor # '
+CMD
+)
+hook 2 "author hides a re-label behind a quote inside \$(...)" "$(bash_in "$r9_dollar_paren" "$REPO" author)"
+hook 2 "author hides a re-label behind an escaped quote in \$'...'" "$(bash_in "$r9_ansi_c" "$REPO" author)"
+hook 2 "author posts a body file after a \${...} the hook may misread" "$(bash_in "echo \${x:-\"}\"}; gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/plain-reply2.md" "$REPO" author)"
+hook 0 "author reply with a code span in a single-quoted body after a variable" "$(bash_in "echo \$PWD; gh api repos/o/r/pulls/3/comments/9/replies -f body='Fixed in \`abc\`. Not a **now non-blocking** label.'" "$REPO" author)"
 hook 2 "author re-labels through /dev/fd and an input redirect on gh" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@/dev/fd/255 255<$WORK/relabel-reply.md" "$REPO" author)"
 hook 2 "author re-labels through /proc/self/fd and a read-write redirect" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@/proc/self/fd/255 255<>$WORK/relabel-reply.md" "$REPO" author)"
 hook 2 "author re-labels through /dev/stdin piped from a file" "$(bash_in "cat $WORK/relabel-reply.md | gh api repos/o/r/pulls/3/comments/9/replies -F body=@/dev/stdin" "$REPO" author)"
