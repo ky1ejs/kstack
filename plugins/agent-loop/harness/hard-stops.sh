@@ -544,11 +544,17 @@ gh_api_parts() {
 #                                 a -); glob is 1 when it holds an unquoted *,
 #                                 ? or [...] (or, after a $, text that looks
 #                                 like one)
+#   N <cmd> <start> <end> <n>     the nth word gh api takes as its endpoint:
+#                                 not a flag, a flag's value or a field (gh
+#                                 takes one, so a second is a flag hidden in
+#                                 an expansion, or an error)
 #   ERR                           a quote or $( ) is never closed
 # flags is two digits: the first is 1 when the word has $, a backtick or an
 # unquoted * ? [ { (the shell may change it), the second is 1 when it had quotes.
 # Heredoc bodies are skipped: they are stdin, not words.
 # gh api's one short flag without a value, -i, may lead a group: -iF k=v is -F.
+# After gh api, the word after a flag that takes a value (-t, -H, --jq...) is
+# that value, even one that reads as a flag: in -t -f x, -f is the template.
 # shellcheck disable=SC2016 # awk program, not shell
 SCAN_AWK='
 function esc(v,   o, k, ch) {
@@ -562,7 +568,7 @@ function esc(v,   o, k, ch) {
   }
   return o
 }
-function newcmd() { idx++; prev = ""; expect = "" }
+function newcmd() { idx++; prev = ""; expect = ""; gst = 0; vflag = 0; npos = 0 }
 # subst: copy a $..., $(...), ${...} or `...` at i into the word.
 function subst(   ch, depth, j) {
   ch = substr(s, i, 1)
@@ -706,6 +712,12 @@ END {
     if (expect == "G") { expect = ""; if (W_val !~ /^([0-9]+|-)$/) print "R\t" idx "\t" fl "\t:" esc(W_val); continue }
     g = W_val
     if (g ~ /^-i+[fF]/) sub(/^-i+/, "-", g)
+    if (vflag) {
+      vflag = 0; prev = ""
+      print "W\t" idx "\t" fl "\t:" esc(W_val)
+      if (W_quoted) print "Q\t" idx "\t" W_start "\t" W_end
+      continue
+    }
     kind = ""; rest = g
     if (prev == "-f" || prev == "--raw-field") kind = "f"
     else if (prev == "-F" || prev == "--field") kind = "F"
@@ -728,6 +740,13 @@ END {
     print "W\t" idx "\t" fl "\t:" esc(W_val)
     if (W_quoted) print "Q\t" idx "\t" W_start "\t" W_end
     if (W_exp) print "E\t" idx "\t" W_start "\t" W_end "\t" (substr(W_uq, 1, 1) ~ /[$`]/ || substr(W_val, 1, 1) == "-") "\t" (W_uq ~ GLOB) "\tw\t:" esc(W_val)
+    # gst: 1 after gh, 2 after gh api. A field flag whose value has no = still
+    # takes this word as its value.
+    if (gst == 2 && kind != "" && rest == g) { prev = ""; continue }
+    if (gst == 2 && g !~ /^-/) { npos++; print "N\t" idx "\t" W_start "\t" W_end "\t" npos }
+    else if (gst == 1 && W_val == "api") gst = 2
+    else if (gst == 0 && (W_val == "gh" || W_val ~ /\/gh$/)) gst = 1
+    if (gst == 2 && g ~ /^(-i*[HqtpX]|--(header|jq|template|preview|method|hostname|cache))$/) vflag = 1
     prev = g
   }
 }'
@@ -1155,20 +1174,71 @@ no_file_from_expansions() {
   plain_text "$(printf '%s\n' "$rest" | sed -E 's/[{](owner|repo|branch)[}]/x/g')"
 }
 
+# endpoint_expands: a gh api endpoint (the first endpoint word of a gh api
+# command) in the text holds a $ or backtick.
+# A backtick splits the segment check_gh_api reads, so its endpoint can look
+# written out (repl`echo i`es reads as .../repl).
+# shellcheck disable=SC2016 # awk conditions, not shell
+endpoint_expands() {
+  scan_text || return 1
+  printf '%s\n' "$TEXT" | LC_ALL=C awk -v spans="$(scan_lines '$1 == "N" && $5 == 1 { print $3, $4 }')" '{ s = s $0 "\n" } END {
+      n = split(spans, p, /[ \n]+/)
+      for (k = 1; k < n; k += 2) if (substr(s, p[k], p[k + 1] - p[k] + 1) ~ /[$`]/) exit 0
+      exit 1 }'
+}
+
+# endpoint_hidden: a gh api call in the text may not go where the hook reads
+# it going, so a GET guess can't be trusted (#84). Either a gh api command has
+# a second endpoint word beside a $ or backtick, which can make a word a flag
+# (gh api $X <file> repos/.../replies), or an endpoint word holds a $ or
+# backtick and, with every endpoint word taken out, the text still holds an
+# expansion no_file_from_expansions doesn't clear (repl$'i'es $'--inp\x75t').
+# A read such as gh api repos/o/r/issues/$N --jq .id passes. The answer is
+# kept in HIDDEN_EP.
+HIDDEN_EP=""
+# shellcheck disable=SC2016 # awk conditions, not shell
+endpoint_hidden() {
+  local spans text scan scanned
+  if [ -z "$HIDDEN_EP" ]; then
+    HIDDEN_EP=0
+    if scan_text; then
+      spans=$(scan_lines '$1 == "N" { print $3, $4 }')
+      if [ -n "$(scan_lines '$1 == "N" && $5 > 1')" ] && printf '%s\n' "$TEXT" | grep -q '[$`]'; then
+        HIDDEN_EP=1
+      elif endpoint_expands; then
+        text=$TEXT scan=$SCAN scanned=$SCANNED
+        # Each endpoint word becomes x's, so the places SCAN_AWK counts stay.
+        TEXT=$(printf '%s\n' "$TEXT" | LC_ALL=C awk -v spans="$spans" '{ s = s $0 "\n" } END {
+            n = split(spans, p, /[ \n]+/)
+            for (k = 1; k < n; k += 2) {
+              x = ""; for (j = p[k]; j <= p[k + 1]; j++) x = x "x"
+              s = substr(s, 1, p[k] - 1) x substr(s, p[k + 1] + 1)
+            }
+            printf "%s", s }')
+        SCANNED=0
+        no_file_from_expansions || HIDDEN_EP=1
+        TEXT=$text SCAN=$scan SCANNED=$scanned
+      fi
+    fi
+  fi
+  [ "$HIDDEN_EP" = 1 ]
+}
+
 # fvals_cut <spans> [<starts>]: TEXT with each -f value (its start and end,
 # as SCAN_AWK counted them) cut to an x. It fails when a value holds an
 # unquoted glob or brace, an unquoted $name, $(...), ${...} or backtick (bash
 # splits those into words), a $(...), ${...} or backtick holding a quote that
-# isn't closed or any of ( ) { } $ ` \ # < (where the scanner may end it
-# elsewhere), or a $'...' ending in an odd number of backslashes (\' doesn't
-# end it in bash). Given <starts>, the starts of the spans that are -f values,
+# isn't closed, any of ( ) { } $ ` \ # < or the word case (where the scanner
+# may end it elsewhere; a case pattern's ) doesn't end it in bash), or a
+# $'...' ending in an odd number of backslashes (\' doesn't end it in bash).
+# Given <starts>, the starts of the spans that are -f values,
 # it cuts each span to a space instead and keeps each $(...), ${...} or
 # backtick (written $(...)) of a -f value, since the shell runs it
 # (gh_data_text).
 fvals_cut() {
   printf '%s\n' "$TEXT" | LC_ALL=C awk -v spans="$1" -v starts="${2-}" -v keep="${2+1}" '
     function inner(b,   k, ch, sq, dq) {
-      if (b ~ /[(){}$`\\#<]/) return 0
+      if (b ~ /[(){}$`\\#<]/ || b ~ /(^|[^A-Za-z0-9_])case([^A-Za-z0-9_]|$)/) return 0
       sq = 0; dq = 0
       for (k = 1; k <= length(b); k++) {
         ch = substr(b, k, 1)
@@ -1883,10 +1953,11 @@ check_gh_api() {
   # A GraphQL call or a thread reply never reads as GET unless an escape or a
   # substitution hides its fields, such as --input, from the text. Another
   # call reads as GET unless bash may pass gh words the hook didn't read
-  # (api_get_hidden); then it gets the write checks too.
+  # (api_get_hidden), or an expansion may hide its endpoint
+  # (endpoint_hidden); then it gets the write checks too.
   case "$ep" in
     graphql|*/graphql|*/replies) ;;
-    *) [ "$API_METHOD" = GET ] && ! api_get_hidden && return ;;
+    *) [ "$API_METHOD" = GET ] && ! api_get_hidden && ! endpoint_hidden && return ;;
   esac
   case "$ep" in
     graphql|*/graphql)
@@ -1981,18 +2052,33 @@ check_gh_api() {
       */pulls/[0-9]*/reviews|*/pulls/[0-9]*/reviews/*)
         al_add_reason "Only the cold reviewer posts PR reviews. Reply on the review's threads instead." ;;
       */pulls/[0-9]*/comments|*/pulls/[0-9]*/comments/[0-9]*/replies|*/pulls/comments/[0-9]*|*'$'*)
-        POSTS_REPLY=1
-        reply_relabels
-        r=$?
-        # A $ in the endpoint makes any write unreadable (an unquoted $N can
-        # split into .../replies --input <file>), and the fix is the same
-        # whatever the endpoint: write its numbers out.
-        case "$r:$ep" in
-          2:*'$'*) al_add_reason "Write the endpoint's numbers out; the hard stops can't read an endpoint built from a variable ($API_METHOD $ep)." ;;
-          *) relabel_reason "$r" ;;
-        esac ;;
+        api_reply "$ep" ;;
+      *) if endpoint_expands || endpoint_hidden; then api_reply "$ep" hidden; fi ;;
     esac
   fi
+}
+
+# api_reply <endpoint> [hidden]: a named agent's API write that may be a
+# thread reply; hidden when only endpoint_expands or endpoint_hidden says so.
+api_reply() {
+  local r
+  POSTS_REPLY=1
+  reply_relabels
+  r=$?
+  # A $ or backtick in the endpoint makes any write unreadable (an unquoted
+  # $N can split into .../replies --input <file>), and the fix is the same
+  # whatever the endpoint: write its numbers out. An endpoint the hook reads
+  # as written out may still be hidden (endpoint_hidden).
+  case "$r:$1" in
+    2:*'$'*) al_add_reason "Write the endpoint's numbers out; the hard stops can't read an endpoint built from a variable ($API_METHOD $1)." ;;
+    2:*) if endpoint_expands; then
+           al_add_reason "Write the endpoint's numbers out; the hard stops can't read an endpoint built from a substitution ($API_METHOD $1)."
+         elif [ "${2:-}" = hidden ]; then
+           al_add_reason "Write the endpoint out, and keep every expansion in a -f value; the hard stops can't read where this call goes ($API_METHOD $1)."
+         else relabel_reason "$r"
+         fi ;;
+    *) relabel_reason "$r" ;;
+  esac
 }
 
 # Words that can write a file. With a protected path in the same command, the
