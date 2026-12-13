@@ -418,11 +418,77 @@ file_text() { # file_text <path>: the file's text on the default branch
   json=$(get "repos/$REPO/contents/$1?ref=$BRANCH") || return 1
   printf '%s' "$json" | jq -er '.content | gsub("\\s"; "") | @base64d'
 }
+# Prints the entries of a dependabot.yml that propose a release before it has
+# been out seven days, as "<ecosystem> (<why>); ...", or nothing. An entry needs
+# cooldown.default-days of 7 or more (unset, Dependabot waits three days), no
+# semver-*-days below 7, and no include or exclude list under cooldown: include
+# limits the wait to the dependencies it lists (unless it lists "*"), exclude
+# lets those skip it. An entry is one item of the top-level updates list, in
+# any key order. Reads block and flow style; anchors and aliases aren't followed.
+COOLDOWN_AWK=$(cat <<'AWK'
+function indent(s) { match(s, /^[ \t]*/); return RLENGTH }
+function value(s,  t) { t = s; sub(/^[^:]*:[ \t]*["']?/, "", t); sub(/[^0-9].*$/, "", t); return t }
+function add(list, item) { return list (list == "" ? "" : ", ") item }
+function star(s) { return s ~ /(^|[ \t:\[,-])["']?\*["']?[ \t]*(\]|,|$)/ }
+function flush(  why) {
+  if (!started) return
+  why = ""
+  if (dd == "") why = "no cooldown.default-days"
+  else if (dd + 0 < 7) why = "default-days " dd
+  if (low != "") why = add(why, low)
+  if (inc && !incstar) why = add(why, "an include list")
+  if (exc) why = add(why, "an exclude list")
+  if (why != "") out = out (out == "" ? "" : "; ") (eco == "" ? "entry " n : eco) " (" why ")"
+  started = 0
+}
+{ line = $0; sub(/(^|[ \t])#.*$/, "", line) }
+line ~ /^[ \t]*$/ { next }
+indent(line) == 0 && line !~ /^-/ { flush(); inup = (line ~ /^updates:/); iind = -1; next }
+!inup { next }
+line ~ /^[ \t]*-/ && (iind < 0 || indent(line) == iind) {
+  if (iind < 0) iind = indent(line)
+  flush()
+  started = 1; n++; eco = ""; dd = ""; low = ""; inc = 0; incstar = 0; exc = 0; incool = 0; inlist = ""
+  sub(/-/, " ", line)
+}
+line ~ /^[ \t]*package-ecosystem:/ { eco = line; sub(/^[^:]*:[ \t]*/, "", eco); gsub(/["' \t]/, "", eco) }
+incool && indent(line) <= cind { incool = 0 }
+inlist != "" && (indent(line) < lind || (indent(line) == lind && line !~ /^[ \t]*-/)) { inlist = "" }
+inlist == "include" && line ~ /^[ \t]*-/ && star(line) { incstar = 1 }
+line ~ /(^|[ \t{,])cooldown:/ { incool = 1; cind = indent(line) }
+incool {
+  m = split(line, parts, /[{},]/)
+  for (i = 1; i <= m; i++) {
+    q = parts[i]
+    if (q ~ /(^|[ \t])default-days:/) { sub(/^.*default-days/, "default-days", q); dd = value(q) }
+    else if (q ~ /semver-(major|minor|patch)-days:/) {
+      sub(/^.*semver-/, "semver-", q); v = value(q); k = q; sub(/:.*$/, "", k)
+      if (v == "" || v + 0 < 7) low = add(low, k " " v)
+    }
+    else if (q ~ /(^|[ \t])include:/) {
+      inc = 1; inlist = "include"; lind = indent(line)
+      sub(/^.*include:/, "", q); if (star(q)) incstar = 1
+    }
+    else if (q ~ /(^|[ \t])exclude:/) {
+      sub(/^.*exclude:/, "", q)
+      if (q !~ /^[ \t]*\[[ \t]*\]?[ \t]*$/) exc = 1
+    }
+  }
+}
+END { flush(); print out }
+AWK
+)
 if DEP=$(file_text .github/dependabot.yml) || DEP=$(file_text .github/dependabot.yaml); then
   if printf '%s\n' "$DEP" | grep -Eq '^[[:space:]]*-?[[:space:]]*package-ecosystem:[[:space:]]*["'\'']?github-actions'; then
     ok "Dependabot updates GitHub Actions"
   else
     missing "Dependabot updates GitHub Actions" "# Add the github-actions entry from templates/github/dependabot.yml to .github/dependabot.yml."
+  fi
+  short=$(printf '%s\n' "$DEP" | tr -d '\r' | awk "$COOLDOWN_AWK")
+  if [ -z "$short" ]; then
+    ok "every Dependabot entry waits seven days before proposing a release"
+  else
+    missing "every Dependabot entry waits seven days before proposing a release (not: $short)" "# Give every entry in .github/dependabot.yml 'cooldown: default-days: 7', as templates/github/dependabot.yml does, with no semver-*-days below 7 and no include or exclude list under cooldown."
   fi
 elif not_found; then
   missing "Dependabot updates GitHub Actions" "# Copy templates/github/dependabot.yml to .github/dependabot.yml and add the repo's package managers."
