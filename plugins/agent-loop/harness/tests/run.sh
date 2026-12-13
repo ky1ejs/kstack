@@ -470,6 +470,11 @@ hook 2 "author GraphQL reply mutation from a gh folder after cd" "$(bash_in "cd 
 hook 2 "author pipes a query into xargs on a gh path with a reply mutation" "$(bash_in "gh api graphql -f query='query{viewer{login}}' | xargs $WORK/bin/gh api graphql -F query=@$WORK/gql-reply.graphql -F b=@$WORK/relabel-reply.md -f t=x" "$REPO" author)"
 hook 2 "author hides a second gh behind xargs -E cd" "$(bash_in "cd $WORK/gh && gh api graphql -f query='query{viewer{login}}' | xargs -E cd /usr/bin/gh api graphql -F query=@$WORK/gql-reply.graphql -F b=@$WORK/relabel-reply.md -f t=x" "$REPO" author)"
 hook 2 "author runs a second gh at the path the cd names" "$(bash_in "cd /usr/bin/gh; gh api graphql -f query='query{viewer{login}}' | xargs /usr/bin/gh api graphql -F query=@$WORK/gql-reply.graphql -F b=@$WORK/relabel-reply.md -f t=x" "$REPO" author)"
+# PR 100 review: xargs -I: env :gh runs <input>gh, so a word is split at
+# : @ % + ^ too and :gh, %gh count as a second gh.
+hook 2 "author runs a second gh through xargs -I: env :gh" "$(bash_in "gh api graphql -f query='query{viewer{login}}' --jq '\"/usr/bin/\"' | xargs -I: env :gh api graphql -F query=@$WORK/gql-reply.graphql -F b=@$WORK/relabel-reply.md" "$REPO" author)"
+hook 2 "author runs a second gh through xargs -I% env %gh" "$(bash_in "gh api graphql -f query='query{viewer{login}}' --jq '\"/usr/bin/\"' | xargs -I% env %gh api graphql -F query=@$WORK/gql-reply.graphql -F b=@$WORK/relabel-reply.md" "$REPO" author)"
+hook 0 "author GraphQL query with a : in its --jq, piped" "$(bash_in "gh api graphql -F query=@$WORK/gql-viewer.graphql -f o=x --jq '\"login:\" + .data.viewer.login' | sort" "$REPO" author)"
 # PR 52 review: text that becomes a marker only when the shell or gh reads it.
 hook 2 "author writes a re-label with printf escapes and posts it" "$(bash_in "printf '\\052\\052now blocking\\052\\052 x' > $WORK/fresh-reply.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
 hook 2 "author writes a re-label with printf arguments and posts it" "$(bash_in "printf '%s blocking**' '**now' > $WORK/fresh-reply.md && gh api repos/o/r/pulls/3/comments/9/replies -F body=@$WORK/fresh-reply.md" "$REPO" author)"
@@ -790,6 +795,14 @@ hook_says "author names a re-label file through --jq -F --input=" "Only the cold
 hook_says "author names a re-label file on a review comment through -t -f --input=" "Only the cold reviewer re-labels a finding" "$(bash_in "gh api repos/o/r/pulls/3/comments -t -f --input=$WORK/relabel-reply.json" "$REPO" author)"
 hook 0 "author reply with a template before a -f value from a substitution" "$(bash_in 'gh api '"$r57"' -t "{{.id}}" -f body="Fixed in $(git rev-parse --short HEAD)"' "$REPO" author)"
 hook 0 "author reads an issue with -i and a template" "$(bash_in "gh api -it '{{.title}}' repos/o/r/issues/12" "$REPO" author)"
+# PR 101 review: gh_api_parts reads the word after -it, -iq or -iH as that
+# flag's value, as the scanner does, not as the endpoint.
+hook_says "author names a re-label file after -it and its template" "Only the cold reviewer re-labels a finding" "$(bash_in "gh api -it '{{.body}}' $r57 --input $WORK/relabel-reply.json" "$REPO" author)"
+hook_says "author names a re-label file after -iq and its filter" "Only the cold reviewer re-labels a finding" "$(bash_in "gh api -iq .id $r57 -F body=@$WORK/relabel-reply.md" "$REPO" author)"
+printf '{"body": "**now blocking** x", "in_reply_to": 9}\n' >"$WORK/irt.json"
+hook_says "author posts a re-label reply file to review comments after -iH and its header" "Only the cold reviewer re-labels a finding" "$(bash_in "gh api -iH X:y repos/o/r/pulls/3/comments --input $WORK/irt.json" "$REPO" author)"
+hook 0 "author reads an issue with -iq" "$(bash_in "gh api -iq .title repos/o/r/issues/12" "$REPO" author)"
+hook 0 "author replies after -it and its template" "$(bash_in "gh api -it '{{.id}}' $r57 -f body='Fixed.'" "$REPO" author)"
 # 2. A case pattern's ) doesn't end a $(...) in bash, but the scanner ends it
 # there: a fourth way to end a -f value early.
 r84_case=$(cat <<'CMD84'
@@ -800,6 +813,15 @@ CMD84
 r84_case=${r84_case//R57/$r57}
 hook_says "author ends a -f value early with a case pattern to name a re-label file" "$r57_why" "$(bash_in "${r84_case//FILE57/$WORK/relabel-reply.md}" "$REPO" author)"
 hook 0 "author reply that says case beside a substitution" "$(bash_in 'gh api '"$r57"' -f body="Fixed the empty case in $(git rev-parse --short HEAD)."' "$REPO" author)"
+# PR 101 review: api_words_cut ends a $(...) where fvals_cut does, so a case
+# pattern in a header doesn't hide an --input from a GET guess either.
+r84_hcase=$(cat <<'CMD84'
+gh api repos/o/r/pulls/3/comments -H "X: $(case a in a) echo '"' ;; esac)" --input FILE84 -H '
+' # '
+CMD84
+)
+hook 2 "author ends a header early with a case pattern to post a reply file" "$(bash_in "${r84_hcase//FILE84/$WORK/irt.json}" "$REPO" author)"
+hook 0 "author reads reviews with a header from a substitution" "$(bash_in 'gh api repos/o/r/pulls/3/reviews -H "X-Y: $(cat tok)" --jq ".[].id"' "$REPO" author)"
 # 3. An endpoint built from an expansion, with hidden fields, read as GET.
 hook_says "author hides a reply endpoint with an ANSI-C escape and --input" "$r57_ep" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/repl\$'i'es \$'--inp\\x75t' $WORK/relabel-reply.json" "$REPO" author)"
 hook_says "author hides a reply endpoint in a variable and --input" "$r57_ep" "$(bash_in "gh api \"\$EP\" \$'--inp\\x75t' $WORK/relabel-reply.json" "$REPO" author)"
@@ -812,6 +834,32 @@ hook_says "reviewer hides a reply endpoint in a variable and --input" "The cold 
 hook 0 "author reads review comments with a variable in the endpoint" "$(bash_in 'gh api repos/o/r/pulls/$PR/comments --jq ".[] | .id"' "$REPO" author)"
 hook 0 "author reads an issue with a variable in the endpoint and a header" "$(bash_in 'gh api repos/o/r/issues/$N -H "Accept: application/json" --jq .user.login' "$REPO" author)"
 hook 0 "reviewer reads review comments with a variable in the endpoint" "$(bash_in 'gh api repos/o/r/pulls/$PR/comments --paginate --jq ".[].id"' "$REPO" cold-reviewer)"
+# PR 101 review: a brace or a glob builds an endpoint as well as a $ does,
+# and can split a flag out of it.
+hook_says "author posts to a reply endpoint whose brace splits off --input" "$r57_ep" "$(bash_in "gh api -X POST {$r57,--input} $WORK/relabel-reply.json" "$REPO" author)"
+hook_says "author reads a reply endpoint whose brace splits off --input" "$r57_ep" "$(bash_in "gh api {$r57,--input} $WORK/relabel-reply.json" "$REPO" author)"
+hook_says "author posts to a reply endpoint built with a ? glob" "$r57_ep" "$(bash_in "gh api -X POST repos/o/r/pulls/3/comments/9/repl?es --input $WORK/relabel-reply.json" "$REPO" author)"
+hook_says "author posts to a reply endpoint built with a [...] glob" "$r57_ep" "$(bash_in "gh api -X POST repos/o/r/pulls/3/comments/9/repl[i]es --input $WORK/relabel-reply.json" "$REPO" author)"
+hook_says "author hides -F before a reply endpoint in a brace" "$r57_ep" "$(bash_in "gh api -X POST {-F,body=@$WORK/relabel-reply.md} $r57" "$REPO" author)"
+hook_says "author splits --input out of a glob after a written-out endpoint" "Write the endpoint out" "$(bash_in "gh api -X POST repos/o/r/pulls/3/comments/9 -f x=y ?-input $WORK/relabel-reply.json" "$REPO" author)"
+hook 0 "author closes an issue under {owner}/{repo}" "$(bash_in "gh api -X PATCH repos/{owner}/{repo}/issues/3 -f state=closed" "$REPO" author)"
+hook 0 "author replies under {owner}/{repo}" "$(bash_in "gh api -X POST repos/{owner}/{repo}/pulls/3/comments/9/replies -f body='Fixed.'" "$REPO" author)"
+# PR 101 review: a backslash-newline inside the endpoint joins its two lines,
+# as segments() joins them, so the endpoint checks still find the call.
+hook_says "author posts to a reply endpoint built with backticks across two lines" "$r57_ep" "$(bash_in "gh api -X POST repos/o/r/pulls/1/comments/2/\\
+repl\`echo i\`es --input $WORK/relabel-reply.json" "$REPO" author)"
+hook_says "author splits a backticked reply endpoint at its first word" "$r57_ep" "$(bash_in "gh api -X POST repo\\
+s/o/r/pulls/1/comments/2/repl\`echo i\`es -F body=@$WORK/relabel-reply.md" "$REPO" author)"
+hook_says "author takes a flag from the environment after an endpoint across two lines" "Write the endpoint out" "$(bash_in "gh api repos/o/r/pulls/3/comments/\\
+9 \$X $WORK/relabel-reply.json" "$REPO" author)"
+hook 0 "author replies to an endpoint across two lines" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/\\
+replies -f body='Fixed.'" "$REPO" author)"
+# PR 101 review: a quote never closed on a later line fails the scan, but bash
+# runs the first line before it reaches it, so the endpoint checks fail closed.
+hook 2 "author posts to a backticked reply endpoint beside an unclosed quote" "$(bash_in "gh api -X POST repos/o/r/pulls/1/comments/2/repl\`echo i\`es --input $WORK/relabel-reply.json
+echo \"unclosed" "$REPO" author)"
+hook 2 "author takes a flag from the environment beside an unclosed quote" "$(bash_in "gh api repos/o/r/pulls/3/comments/9 \$X $WORK/relabel-reply.json
+echo \"unclosed" "$REPO" author)"
 # Issue 59: with bash history on, a later line reruns the reply with its text
 # changed, so the body the hook read isn't the one gh posts. A reply or a
 # GraphQL write beside anything that turns history on is refused, with no
@@ -983,6 +1031,24 @@ hook_says "author hidden review write fed by xargs" "$r78_rev" "$(bash_in "echo 
 hook_says "author hidden review write with an unquoted substitution in the endpoint" "$r78_why" "$(bash_in "gh api repos/o/r/pulls/\$(echo 3/reviews --input $WORK/rev78.json)" "$REPO" author)"
 hook_says "hidden write to a ruleset" "Repo settings, rules, keys and collaborators are the human's" "$(bash_in "gh api repos/o/r/rulesets \$'--inp\\x75t' r.json")"
 hook_says "hidden write to a branch ref" "Branch changes through the API are the human's" "$(bash_in "gh api repos/o/r/git/refs/heads/x \$(echo -X DELETE)")"
+# PR 99 review: a word that opens with a brace or a glob can become a flag.
+for r78_hide in "{--input,$WORK/rev78.json}" "''{-X,PUT}" "{-X,PUT}" "[-]-input $WORK/rev78.json" "?-input $WORK/rev78.json" "*-input $WORK/rev78.json"; do
+  hook_says "author posts a review through a brace or glob: $r78_hide" "$r78_rev" "$(bash_in "gh api repos/o/r/pulls/3/reviews $r78_hide" "$REPO" author)"
+done
+hook_says "merge through a brace that makes -X PUT" "Merge with gh pr merge" "$(bash_in "gh api repos/o/r/pulls/3/merge {-X,PUT}")"
+hook_says "ruleset delete through a brace that makes -X DELETE" "Repo settings, rules, keys and collaborators are the human's" "$(bash_in "gh api repos/o/r/rulesets/1 {-X,DELETE}")"
+hook_says "branch protection delete through a brace" "Repo settings, rules, keys and collaborators are the human's" "$(bash_in "gh api repos/o/r/branches/main/protection {-X,DELETE}")"
+hook 0 "author reads reviews with a glob after the start of a --jq word" "$(bash_in "gh api repos/o/r/pulls/3/reviews --jq .[]?.id" "$REPO" author)"
+# PR 99 review: an output redirect's target never reaches gh, so a variable
+# in double quotes there doesn't make a read a write. A substitution there
+# still runs a command, so it still counts.
+for r78_out in '> "$OUT"' '> "/tmp/$X.json"' '2>"$LOG" --jq ".[].id"' '> "${T}/reviews.json"'; do
+  hook 0 "author reads reviews into a variable path: $r78_out" "$(bash_in "gh api repos/o/r/pulls/3/reviews $r78_out" "$REPO" author)"
+done
+hook 0 "reviewer reads reviews into a variable path" "$(bash_in 'gh api repos/o/r/pulls/3/reviews > "$T/reviews.json"' "$REPO" cold-reviewer)"
+hook_says "author hidden review write beside a redirect to a variable path" "$r78_rev" "$(bash_in "gh api repos/o/r/pulls/3/reviews > \"\$OUT\" \$'--inp\\x75t' $WORK/rev78.json" "$REPO" author)"
+hook_says "author review read redirected into a substitution" "$r78_why" "$(bash_in "gh api repos/o/r/pulls/3/reviews > \"\$(gh api -X POST repos/o/r/pulls/3/reviews --input $WORK/rev78.json)\"" "$REPO" author)"
+hook_says "author review read redirected to an unquoted variable" "$r78_why" "$(bash_in 'gh api repos/o/r/pulls/3/reviews > $OUT' "$REPO" author)"
 hook_says "reviewer approves through a hidden --input" "Post the review from a file (--input <path>)" "$(bash_in "gh api repos/o/r/pulls/3/reviews \$'--inp\\x75t' $WORK/approve78.json" "$REPO" cold-reviewer)"
 hook_says "reviewer hidden write to another endpoint" "The cold reviewer only posts reviews and replies" "$(bash_in "gh api repos/o/r/issues/3/labels \$X l.json" "$REPO" cold-reviewer)"
 for r78_read in "--jq '.[].id'" "--jq '.[] | [.id, .state] | @tsv'" "--paginate" "--paginate --jq '.[] | select(.state == \"COMMENTED\") | .id'" "-X GET" "--method GET -f per_page=100" "--jq \".[] | select(.user.login == \\\"\$ME\\\") | .id\"" "-H \"Accept: \$ACCEPT\"" "--jq .[].id | grep -c \"\$ME\"" "--jq .[].id | head -n \"\${N:-3}\"" "> $WORK/reviews78.json"; do
@@ -1780,6 +1846,16 @@ away 2 "AGENT_LOOP_RUN_DIR set, outside the repo, empty cwd, the repo as root: p
   "$(cur 'git push -u origin loop/goal/task-1' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
 away 2 "the same, with the repo as the second of two roots" \
   "$(two 'git push -u origin loop/goal/task-1' "$WORK/plain" "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
+away 2 "the same, with no roots and CLAUDE_PROJECT_DIR naming the repo" \
+  "$(cur 'git push -u origin loop/goal/task-1' '' '')" "AGENT_LOOP_RUN_DIR=$RUN" "CLAUDE_PROJECT_DIR=$REPO"
+away 2 "the same through cursor-agent's imported Claude Code hook" \
+  "$(jq -cn --arg r "$REPO" '{hook_event_name:"PreToolUse", tool_name:"Shell", tool_input:{command:"git push -u origin loop/goal/task-1", cwd:""}, cwd:"", workspace_roots:[$r]}')" "AGENT_LOOP_RUN_DIR=$RUN"
+mv "$REPO/.git/loop/active" "$WORK/active.kept"
+away 2 "the same with no loop marker, the repo holding the run folder" \
+  "$(cur 'git push -u origin loop/goal/task-1' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
+mv "$WORK/active.kept" "$REPO/.git/loop/active"
+away 0 "the same with a plain folder as the only root: nothing more to check" \
+  "$(cur 'git push -u origin loop/goal/task-1' '' "$WORK/plain")" "AGENT_LOOP_RUN_DIR=$RUN"
 # A marker in the hook's own repo for another run doesn't make that repo the
 # loop's: the hook still checks the step from the root that holds this run.
 git init -q -b main "$WORK/other-loop"
@@ -1794,16 +1870,6 @@ other_loop() {
 other_loop 2 "AGENT_LOOP_RUN_DIR set, in a repo whose marker names another run, empty cwd, the repo as root: push a branch that changes another CI system" \
   "$(cur 'git push -u origin loop/goal/task-1' '' "$REPO")"
 rm -rf "$WORK/other-loop" "$WORK/other-run"
-away 2 "the same, with no roots and CLAUDE_PROJECT_DIR naming the repo" \
-  "$(cur 'git push -u origin loop/goal/task-1' '' '')" "AGENT_LOOP_RUN_DIR=$RUN" "CLAUDE_PROJECT_DIR=$REPO"
-away 2 "the same through cursor-agent's imported Claude Code hook" \
-  "$(jq -cn --arg r "$REPO" '{hook_event_name:"PreToolUse", tool_name:"Shell", tool_input:{command:"git push -u origin loop/goal/task-1", cwd:""}, cwd:"", workspace_roots:[$r]}')" "AGENT_LOOP_RUN_DIR=$RUN"
-mv "$REPO/.git/loop/active" "$WORK/active.kept"
-away 2 "the same with no loop marker, the repo holding the run folder" \
-  "$(cur 'git push -u origin loop/goal/task-1' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
-mv "$WORK/active.kept" "$REPO/.git/loop/active"
-away 0 "the same with a plain folder as the only root: nothing more to check" \
-  "$(cur 'git push -u origin loop/goal/task-1' '' "$WORK/plain")" "AGENT_LOOP_RUN_DIR=$RUN"
 # A run folder can live outside the repo. The repo is still checked, marker or
 # not, and a workflow that reads a secret is refused as from inside it.
 wf_reset; wf_commit .github/workflows/d.yml 'on: [pull_request]
@@ -1826,6 +1892,26 @@ wf_reset
 away 0 "AGENT_LOOP_RUN_DIR set, outside the repo, empty cwd, the repo as root: a plain loop branch push is still allowed" \
   "$(cur 'git push -u origin loop/goal/task-1' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
 away 0 "the same: ls" "$(cur 'ls' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN"
+# The second checks share the hook's time limit: each gets what is left
+# (AL_HOOK_TIME_LIMIT), and none starts with a second or less left, so the
+# whole hook stays under its own timeout. A git that takes a second a call
+# in the first check uses up the time; in a second check it notes its limit.
+mkdir -p "$WORK/slowgit"
+printf '#!/bin/sh\nif [ -n "${AL_RECHECK:-}" ]; then printf "%%s\\n" "${AL_HOOK_TIME_LIMIT:-unset}" >>"$SLOW_LOG"; else sleep 1; fi\nexec %s "$@"\n' "$(command -v git)" >"$WORK/slowgit/git"
+chmod +x "$WORK/slowgit/git"
+: >"$WORK/slow.log"
+away 2 "AGENT_LOOP_RUN_DIR set, outside the repo, the repo as root, the time limit used up: refused" \
+  "$(cur 'ls' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN" "AL_HOOK_TIME_LIMIT=2" "PATH=$WORK/slowgit:$PATH" "SLOW_LOG=$WORK/slow.log"
+if [ ! -s "$WORK/slow.log" ]; then ok; else bad "the time limit used up: no second check starts" "$(cat "$WORK/slow.log")"; fi
+: >"$WORK/slow.log"
+away 0 "AGENT_LOOP_RUN_DIR set, outside the repo, the repo as root, a slow first check: ls" \
+  "$(cur 'ls' '' "$REPO")" "AGENT_LOOP_RUN_DIR=$RUN" "PATH=$WORK/slowgit:$PATH" "SLOW_LOG=$WORK/slow.log"
+slow_limit=$(head -n 1 "$WORK/slow.log")
+case "$slow_limit" in
+  ''|*[!0-9]*) bad "a slow first check: the second check gets what is left of the limit (got '$slow_limit')" ;;
+  *) if [ "$slow_limit" -lt 40 ] && [ "$slow_limit" -gt 20 ]; then ok; else bad "a slow first check: the second check gets what is left of the limit (got $slow_limit)"; fi ;;
+esac
+rm -rf "$WORK/slowgit" "$WORK/slow.log"
 # Started inside the loop's own repo, the hook checks only that repo: the main
 # checkout on main as a root doesn't refuse a push from a loop worktree.
 # from <dir> <expected-exit> <description> <json> [VAR=value...]: hard-stops.sh run from <dir>.
@@ -1865,6 +1951,15 @@ from "$WORK/repo-a" 2 "the same: push to main is still refused from repo A" \
   "$(cur 'git push origin HEAD:main' '' "$WORK/repo-b")" "$A_RUN"
 from "$WORK/repo-b" 2 "the run in repo A, hook in repo B on main, A as root: push HEAD is refused" \
   "$(cur 'git push origin HEAD' '' "$WORK/repo-a")" "$A_RUN"
+# Repo A's marker names this run, whose folder is outside A: the hook started
+# in A still checks A alone, so B on main as a root doesn't refuse A's push.
+mkdir -p "$WORK/a-outside-run" && cp "$RUN/GOAL.md" "$WORK/a-outside-run/"
+printf '%s\n' "$WORK/a-outside-run" > "$WORK/repo-a/.git/loop/active"
+from "$WORK/repo-a" 0 "the run outside repo A, A's marker names it, hook in A, empty cwd, repo B on main as root: push HEAD" \
+  "$(cur 'git push -u origin HEAD' '' "$WORK/repo-b")" "AGENT_LOOP_RUN_DIR=$WORK/a-outside-run"
+from "$WORK/repo-a" 2 "the same: push to main is still refused from repo A" \
+  "$(cur 'git push origin HEAD:main' '' "$WORK/repo-b")" "AGENT_LOOP_RUN_DIR=$WORK/a-outside-run"
+rm -rf "$WORK/a-outside-run"
 rm -rf "$WORK/repo-a" "$WORK/repo-b"
 
 echo "$PASS passed, $FAIL failed"

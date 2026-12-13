@@ -46,6 +46,20 @@ if ! al_has_jq; then
   al_deny "jq is not installed, so the hard stops can't read this step. Install jq."
 fi
 
+# A command that takes too long to check is refused, so the hook's own timeout
+# never lets it through unchecked. AL_HOOK_TIME_LIMIT can lower the 40 seconds,
+# never raise it. The second checks below share it: each gets what is left.
+TIME_LIMIT=40
+case "${AL_HOOK_TIME_LIMIT:-}" in
+  ''|*[!0-9]*) ;;
+  *) [ "${#AL_HOOK_TIME_LIMIT}" -le 2 ] && [ "$AL_HOOK_TIME_LIMIT" -lt 40 ] && TIME_LIMIT=$AL_HOOK_TIME_LIMIT ;;
+esac
+check_time() {
+  if [ "$SECONDS" -ge "$TIME_LIMIT" ]; then
+    al_deny "This command took more than $TIME_LIMIT seconds to check. Split it into shorter commands."
+  fi
+}
+
 # With an empty cwd and a run named by AGENT_LOOP_RUN_DIR, al_cwd keeps the
 # hook's own folder, which may be outside the repo the agent works in. Unless
 # that folder's repo holds the run, check the step again from each workspace
@@ -61,7 +75,12 @@ if [ -n "$OTHERS" ]; then
     [ -n "$other" ] || continue
     recheck=$(printf '%s' "$AL_INPUT" | jq -c --arg d "$other" 'select(type == "object") | .cwd = $d' 2>/dev/null)
     [ -n "$recheck" ] || continue
-    out=$(printf '%s' "$recheck" | AL_RECHECK=1 "$HARNESS_DIR/hard-stops.sh" "$@" 2>"$ERR_FILE")
+    left=$((TIME_LIMIT - SECONDS))
+    if [ "$left" -le 1 ]; then
+      rm -f "$ERR_FILE"
+      al_deny "This command took more than $TIME_LIMIT seconds to check. Split it into shorter commands."
+    fi
+    out=$(printf '%s' "$recheck" | AL_RECHECK=1 AL_HOOK_TIME_LIMIT=$left "$HARNESS_DIR/hard-stops.sh" "$@" 2>"$ERR_FILE")
     code=$?
     case "$code" in
       0) ;;
@@ -279,20 +298,6 @@ fi
 
 # --- shell commands -----------------------------------------------------------
 
-# A command that takes too long to check is refused, so the hook's own timeout
-# never lets it through unchecked. AL_HOOK_TIME_LIMIT can lower the 40 seconds,
-# never raise it.
-TIME_LIMIT=40
-case "${AL_HOOK_TIME_LIMIT:-}" in
-  ''|*[!0-9]*) ;;
-  *) [ "${#AL_HOOK_TIME_LIMIT}" -le 2 ] && [ "$AL_HOOK_TIME_LIMIT" -lt 40 ] && TIME_LIMIT=$AL_HOOK_TIME_LIMIT ;;
-esac
-check_time() {
-  if [ "$SECONDS" -ge "$TIME_LIMIT" ]; then
-    al_deny "This command took more than $TIME_LIMIT seconds to check. Split it into shorter commands."
-  fi
-}
-
 # The text the checks read. The body of a heredoc that cat writes to a file is
 # data such as a review, not a command, so it is skipped, but only in one plain
 # shape: the first line is cat > <plain path> <<'X' or cat <<'X' > <plain path>
@@ -500,6 +505,9 @@ gh_api_parts() {
       -i*[fF]) case "$(printf '%s' "${w#-}" | tr -d i)" in f|F) input=1; skip=1 ;; esac ;;
       -i*[fF]*) case "$(printf '%s' "${w#-}" | tr -d i)" in [fF]*) input=1 ;; esac ;;
       -H|--header|-q|--jq|-t|--template|-p|--preview|--hostname|--cache) skip=1 ;;
+      # So may a flag that takes a value (-it, -iq, -iH): the next word is
+      # that value, as SCAN_AWK reads it, not the endpoint.
+      -i*[Hqtp]) case "$(printf '%s' "${w#-}" | tr -d i)" in H|q|t|p) skip=1 ;; esac ;;
       -*) ;;
       *) if [ -z "$API_ENDPOINT" ]; then API_ENDPOINT=${w%%\?*}; API_ENDPOINT=${API_ENDPOINT#/}; fi ;;
     esac
@@ -519,6 +527,8 @@ gh_api_parts() {
 # It prints one line per item, fields cut by tabs, words escaped (see esc):
 #   W <cmd> <flags> :<word>       a word
 #   R <cmd> <flags> :<path>       the target of >, >|, &>, >&file or <> (A: of >>)
+#   T <cmd> <start> <end>         that target's place in the text (after each
+#                                 R or A line)
 #   L <cmd>                       the command reads a file through < or <(...)
 #   H <cmd>                       the command has a heredoc or a here-string
 #   X <cmd>                       one of them the shell expands: an unquoted
@@ -540,14 +550,18 @@ gh_api_parts() {
 #                                 a W or F word the shell may change (its
 #                                 first flag is 1); kind is w for a W word,
 #                                 else the F kind. lead is 1 when a W word may
-#                                 start with - (it opens with an expansion or
-#                                 a -); glob is 1 when it holds an unquoted *,
+#                                 start with - (it opens with an expansion, a
+#                                 glob or a brace outside quotes, or with a -);
+#                                 glob is 1 when it holds an unquoted *,
 #                                 ? or [...] (or, after a $, text that looks
 #                                 like one)
-#   N <cmd> <start> <end> <n>     the nth word gh api takes as its endpoint:
+#   N <cmd> <start> <end> <n> <changes>
+#                                 the nth word gh api takes as its endpoint:
 #                                 not a flag, a flag's value or a field (gh
 #                                 takes one, so a second is a flag hidden in
-#                                 an expansion, or an error)
+#                                 an expansion, or an error); changes is 1
+#                                 when it holds an unquoted glob or brace
+#                                 expansion ({owner}, {repo}, {branch} aside)
 #   ERR                           a quote or $( ) is never closed
 # flags is two digits: the first is 1 when the word has $, a backtick or an
 # unquoted * ? [ { (the shell may change it), the second is 1 when it had quotes.
@@ -567,6 +581,21 @@ function esc(v,   o, k, ch) {
     else o = o ch
   }
   return o
+}
+# lead: the word may start with - once the shell has changed it: it opens,
+# outside quotes, with an expansion, a glob or a brace ({-X,PUT}, [-]-input,
+# ?-input), or its text opens with a -. Empty quotes before it add nothing
+# to W_uq, so they do not hide the opening.
+function lead(   c) {
+  c = substr(W_uq, 1, 1)
+  return c == "$" || c == "`" || c == "*" || c == "?" || c == "[" || c == "{" || substr(W_val, 1, 1) == "-"
+}
+# changes: the word holds, outside quotes, a glob or a brace expansion (the
+# {owner}, {repo} and {branch} of gh api aside), which the shell may make into
+# another word or more words.
+function changes(   u) {
+  u = W_uq; gsub(/[{](owner|repo|branch)[}]/, "x", u)
+  return (u ~ GLOB || u ~ BRACE) ? 1 : 0
 }
 function newcmd() { idx++; prev = ""; expect = ""; gst = 0; vflag = 0; npos = 0 }
 # subst: copy a $..., $(...), ${...} or `...` at i into the word.
@@ -700,7 +729,7 @@ END {
     # The 2 in 2>file is a descriptor, not a word.
     if (!W_quoted && W_val ~ /^[0-9]+$/ && (substr(s, i, 1) == ">" || substr(s, i, 1) == "<")) continue
     fl = W_exp "" W_quoted
-    if (expect == "R" || expect == "A") { print expect "\t" idx "\t" fl "\t:" esc(W_val); expect = ""; continue }
+    if (expect == "R" || expect == "A") { print expect "\t" idx "\t" fl "\t:" esc(W_val); print "T\t" idx "\t" W_start "\t" W_end; expect = ""; continue }
     if (expect == "S") {
       print "S\t" idx "\t" fl "\t:" esc(W_val)
       print "B\t" idx "\t" W_start "\t" W_end
@@ -709,14 +738,14 @@ END {
     }
     if (expect == "D") { expect = ""; continue }
     # >&word: a descriptor (2, -) or, like &>, a file.
-    if (expect == "G") { expect = ""; if (W_val !~ /^([0-9]+|-)$/) print "R\t" idx "\t" fl "\t:" esc(W_val); continue }
+    if (expect == "G") { expect = ""; if (W_val !~ /^([0-9]+|-)$/) { print "R\t" idx "\t" fl "\t:" esc(W_val); print "T\t" idx "\t" W_start "\t" W_end } continue }
     g = W_val
     if (g ~ /^-i+[fF]/) sub(/^-i+/, "-", g)
     if (vflag) {
       vflag = 0; prev = ""
       print "W\t" idx "\t" fl "\t:" esc(W_val)
       if (W_quoted) print "Q\t" idx "\t" W_start "\t" W_end
-      if (W_exp) print "E\t" idx "\t" W_start "\t" W_end "\t" (substr(W_uq, 1, 1) ~ /[$`]/ || substr(W_val, 1, 1) == "-") "\t" (W_uq ~ GLOB) "\tw\t:" esc(W_val)
+      if (W_exp) print "E\t" idx "\t" W_start "\t" W_end "\t" lead() "\t" (W_uq ~ GLOB) "\tw\t:" esc(W_val)
       continue
     }
     kind = ""; rest = g
@@ -740,11 +769,11 @@ END {
     }
     print "W\t" idx "\t" fl "\t:" esc(W_val)
     if (W_quoted) print "Q\t" idx "\t" W_start "\t" W_end
-    if (W_exp) print "E\t" idx "\t" W_start "\t" W_end "\t" (substr(W_uq, 1, 1) ~ /[$`]/ || substr(W_val, 1, 1) == "-") "\t" (W_uq ~ GLOB) "\tw\t:" esc(W_val)
+    if (W_exp) print "E\t" idx "\t" W_start "\t" W_end "\t" lead() "\t" (W_uq ~ GLOB) "\tw\t:" esc(W_val)
     # gst: 1 after gh, 2 after gh api. A field flag whose value has no = still
     # takes this word as its value.
     if (gst == 2 && kind != "" && rest == g) { prev = ""; continue }
-    if (gst == 2 && g !~ /^-/) { npos++; print "N\t" idx "\t" W_start "\t" W_end "\t" npos }
+    if (gst == 2 && g !~ /^-/) { npos++; print "N\t" idx "\t" W_start "\t" W_end "\t" npos "\t" changes() }
     else if (gst == 1 && W_val == "api") gst = 2
     else if (gst == 0 && (W_val == "gh" || W_val ~ /\/gh$/)) gst = 1
     if (gst == 2 && g ~ /^(-i*[HqtpX]|--(header|jq|template|preview|method|hostname|cache))$/) vflag = 1
@@ -1176,11 +1205,12 @@ no_file_from_expansions() {
 }
 
 # ep_cmds <endpoint>: the scan index of each gh api command whose first
-# endpoint word, read as segments() and gh_api_parts read it (quotes and
-# backslashes out, cut at a backtick, ; & | ( ) < >, a space or a ?), is
-# <endpoint>, the one
+# endpoint word, read as segments() and gh_api_parts read it (a backslash
+# that ends a line joins it to the next, quotes and backslashes out, cut at a
+# backtick, ; & | ( ) < >, a space or a ?), is <endpoint>, the one
 # check_gh_api is checking. So one call's checks look only at that call, not at
-# a read beside it (#101). An empty endpoint matches every command.
+# a read beside it (#101). The match is exact: an empty endpoint matches only
+# a command whose endpoint word cuts to nothing.
 # shellcheck disable=SC2016 # awk conditions, not shell
 ep_cmds() {
   scan_text || return 0
@@ -1188,42 +1218,66 @@ ep_cmds() {
       n = split(spans, p, /[ \n]+/)
       for (k = 1; k + 2 <= n; k += 3) {
         w = substr(s, p[k + 1], p[k + 2] - p[k + 1] + 1)
+        gsub(/\\\n/, "", w)
         gsub(/["\047\\]/, "", w); sub(/[`;&|()<> \t\n?].*/, "", w); sub(/^\//, "", w)
         if (w == ep) print p[k]
       } }'
 }
 
-# endpoint_expands [<endpoint>]: the first endpoint word of a gh api command
-# for that endpoint (any, with none given) holds a $ or backtick.
-# A backtick splits the segment check_gh_api reads, so its endpoint can look
-# written out (repl`echo i`es reads as .../repl).
+# endpoint_expands <endpoint>: the first endpoint word of a gh api command
+# for that endpoint holds a $ or backtick, or an unquoted glob or brace
+# expansion ({repos/.../replies,--input}, repl?es). A backtick splits the
+# segment check_gh_api reads, so its endpoint can look written out
+# (repl`echo i`es reads as .../repl). When the scan fails (a quote never
+# closed, maybe on a later line that bash only reaches after this call
+# runs), it can't tell, so it says yes.
 # shellcheck disable=SC2016 # awk conditions, not shell
 endpoint_expands() {
   local cmds
-  scan_text || return 1
-  cmds=" $(ep_cmds "${1:-}" | tr '\n' ' ') "
-  printf '%s\n' "$TEXT" | LC_ALL=C awk -v cmds="$cmds" -v spans="$(scan_lines '$1 == "N" && $5 == 1 { print $2, $3, $4 }')" '{ s = s $0 "\n" } END {
+  scan_text || return 0
+  cmds=" $(ep_cmds "$1" | tr '\n' ' ') "
+  printf '%s\n' "$TEXT" | LC_ALL=C awk -v cmds="$cmds" -v spans="$(scan_lines '$1 == "N" && $5 == 1 { print $2, $3, $4, $6 }')" '{ s = s $0 "\n" } END {
       n = split(spans, p, /[ \n]+/)
-      for (k = 1; k + 2 <= n; k += 3)
-        if (index(cmds, " " p[k] " ") && substr(s, p[k + 1], p[k + 2] - p[k + 1] + 1) ~ /[$`]/) exit 0
+      for (k = 1; k + 3 <= n; k += 4)
+        if (index(cmds, " " p[k] " ") && (p[k + 3] == 1 || substr(s, p[k + 1], p[k + 2] - p[k + 1] + 1) ~ /[$`]/)) exit 0
       exit 1 }'
 }
 
-# endpoint_hidden [<endpoint>]: a gh api call for that endpoint may not go
+# endpoint_hidden <endpoint>: a gh api call for that endpoint may not go
 # where the hook reads it going, so a GET guess can't be trusted (#84): it has
-# a second endpoint word while the text holds a $ or backtick, which can make
-# a word a flag (gh api $X <file> repos/.../replies). An endpoint word with a
-# $ or backtick is endpoint_expands.
+# a second endpoint word while the text holds a $ or backtick, an unquoted
+# glob or a brace expansion, any of which can make a word a flag (gh api $X
+# <file> repos/.../replies, gh api repos/... ?-input <file>). An endpoint word
+# that may change is endpoint_expands. When the scan fails, it says yes, as
+# endpoint_expands does.
 # shellcheck disable=SC2016 # awk conditions, not shell
 endpoint_hidden() {
   local c
-  scan_text || return 1
-  printf '%s\n' "$TEXT" | grep -q '[$`]' || return 1
-  for c in $(ep_cmds "${1:-}"); do
+  scan_text || return 0
+  printf '%s\n' "$TEXT" | grep -q '[$`]' || [ -n "$(scan_lines '$1 == "U" || ($1 == "E" && $6 == 1)')" ] || return 1
+  for c in $(ep_cmds "$1"); do
     [ -n "$(scan_lines "\$1 == \"N\" && \$2 == \"$c\" && \$5 > 1")" ] && return 0
   done
   return 1
 }
+
+# INNER_AWK: inner(b), for fvals_cut and api_words_cut: 1 when the hook ends
+# a $(...), ${...} or backtick whose text is b where bash does. b holds none
+# of ( ) { } $ ` \ # < and no word case (a case pattern's ) doesn't end a
+# $(...) in bash), and closes every quote it opens. One copy, so the two
+# checks can't drift apart (#101).
+# shellcheck disable=SC2016 # awk program, not shell
+INNER_AWK='
+    function inner(b,   k, ch, sq, dq) {
+      if (b ~ /[(){}$`\\#<]/ || b ~ /(^|[^A-Za-z0-9_])case([^A-Za-z0-9_]|$)/) return 0
+      sq = 0; dq = 0
+      for (k = 1; k <= length(b); k++) {
+        ch = substr(b, k, 1)
+        if (ch == "\047" && !dq) sq = !sq
+        else if (ch == "\"" && !sq) dq = !dq
+      }
+      return !sq && !dq
+    }'
 
 # fvals_cut <spans> [<starts>]: TEXT with each -f value (its start and end,
 # as SCAN_AWK counted them) cut to an x. It fails when a value holds an
@@ -1238,16 +1292,7 @@ endpoint_hidden() {
 # (gh_data_text).
 fvals_cut() {
   printf '%s\n' "$TEXT" | LC_ALL=C awk -v spans="$1" -v starts="${2-}" -v keep="${2+1}" '
-    function inner(b,   k, ch, sq, dq) {
-      if (b ~ /[(){}$`\\#<]/ || b ~ /(^|[^A-Za-z0-9_])case([^A-Za-z0-9_]|$)/) return 0
-      sq = 0; dq = 0
-      for (k = 1; k <= length(b); k++) {
-        ch = substr(b, k, 1)
-        if (ch == "\047" && !dq) sq = !sq
-        else if (ch == "\"" && !sq) dq = !dq
-      }
-      return !sq && !dq
-    }
+'"$INNER_AWK"'
     function fval(v,   n, i, c, q, nx, j) {
       n = length(v); i = 1; q = 0
       while (i <= n) {
@@ -1501,16 +1546,21 @@ SRC_EOF
 
 # gh_runs: how many words of the command could run gh, with quotes and
 # backslashes taken out and the text split at spaces and shell syntax (only
-# letters, digits and _ . / : @ % + ^ - stay inside a word): each word whose
-# last path part is gh, so gh, /usr/bin/'g'h and a gh after env, xargs or
-# time count, and a path through a gh folder or a --jq .data.gh doesn't. The
-# folder of the one cd (CD_DIR, from cd_target) runs nothing, so one word
-# equal to it is left out.
+# letters, digits and _ . / : @ % + ^ - stay inside a word). The folder of
+# the one cd (CD_DIR, from cd_target) runs nothing, so one word equal to it is
+# left out. Each other word is split again at : @ % + and ^, since a wrapper
+# can make a path of the text before one (xargs -I: env :gh runs
+# <input>gh), and each piece whose last path part is gh counts. So gh,
+# /usr/bin/'g'h, :gh and a gh after env, xargs or time count, and a path
+# through a gh folder or a --jq .data.gh doesn't.
 gh_runs() {
   printf '%s\n' "$CMD" | tr -d "'\"\\\\" | tr -c 'A-Za-z0-9_./:@%+^-' '\n' |
     LC_ALL=C awk -v cd="$CD_DIR" '
       cd != "" && $0 == cd && !skip { skip = 1; next }
-      { n = split($0, p, "/"); if (n > 0 && p[n] == "gh") c++ }
+      {
+        m = split($0, q, /[:@%+^]/)
+        for (j = 1; j <= m; j++) { n = split(q[j], p, "/"); if (n > 0 && p[n] == "gh") c++ }
+      }
       END { print c + 0 }'
 }
 
@@ -1835,13 +1885,14 @@ API_HIDDEN=0
 # sits in double quotes and holds no ( ) { } $ ` \ # < and no unclosed quote,
 # so the hook ends it where bash does. And it sits either
 #   - in a command whose first word is gh, and doesn't start with an
-#     expansion or a -, so it can't become a flag or more words (unquoted
-#     text that a glob or brace makes into more words keeps that start), or
+#     expansion, a - or, outside quotes, a glob or a brace, so it can't
+#     become a flag ({--input,f}, ?-input and [-]-input can), or
 #   - in a command that only reads files, while every command is gh or one
 #     that only reads files, so it can't reach gh (grep "$X", say).
 # The endpoint may also hold an unquoted $NAME or ${NAME}, so a read such as
 # gh api repos/o/r/issues/$N passes; a variable that holds a space can still
-# split it.
+# split it (a known gap, README: Harness rules). An output redirect's target
+# never reaches gh, so one plain but for "$NAME" or "${NAME}" is cut too.
 # shellcheck disable=SC2016 # awk conditions, not shell
 api_get_hidden() {
   local t k s e lead kind w first spans="" free="" rest
@@ -1868,6 +1919,16 @@ api_get_hidden() {
     done <<E_EOF
 $(scan_lines '$1 == "E"')
 E_EOF
+    # An output redirect's target never reaches gh, so one that is plain but
+    # for a variable in double quotes (> "$OUT", 2>"$T/log") is cut as it is.
+    # A substitution in it runs a command, so it is left to plain_text.
+    while IFS=$TAB read -r t k s e; do
+      [ -n "$t" ] || continue
+      printf '%s\n' "$TEXT" | LC_ALL=C awk -v a="$s" -v b="$e" '{ x = x $0 "\n" } END { exit !(substr(x, a, b - a + 1) ~ /^([A-Za-z0-9_.\/:%=,+@-]|"([A-Za-z0-9_.\/:%=,+@ -]|[$][A-Za-z_][A-Za-z0-9_]*|[$][{][A-Za-z_][A-Za-z0-9_]*[}])*")+$/) }' &&
+        free="$free $s $e"
+    done <<T_EOF
+$(scan_lines '$1 == "T"')
+T_EOF
     if [ "$spans" != x ] && rest=$(api_words_cut "$spans" "$free"); then
       plain_text "$(printf '%s\n' "$rest" | sed -E 's/[{](owner|repo|branch)[}]/x/g')" && return 1
     fi
@@ -1893,22 +1954,14 @@ FIRST_EOF
 
 # api_words_cut <spans> <free spans>: TEXT with each span cut to an x, for
 # api_get_hidden. A span fails when it holds an unquoted $(...), backtick or
-# $ other than $'...', a $(...), ${...} or backtick holding any of
-# ( ) { } $ ` \ # < or a quote that isn't closed, or a $'...' ending in an
-# odd number of backslashes. A free span is the endpoint word that check
-# found plain but for $NAME and ${NAME}, and is cut as it is.
+# $ other than $'...', a $(...), ${...} or backtick the hook may end
+# elsewhere than bash does (inner, INNER_AWK), or a $'...' ending in an odd
+# number of backslashes. A free span is the endpoint word that check
+# found plain but for $NAME and ${NAME}, or an output redirect's target
+# plain but for a variable in double quotes, and is cut as it is.
 api_words_cut() {
   printf '%s\n' "$TEXT" | LC_ALL=C awk -v spans="$1" -v free="$2" '
-    function inner(b,   k, ch, sq, dq) {
-      if (b ~ /[(){}$`\\#<]/) return 0
-      sq = 0; dq = 0
-      for (k = 1; k <= length(b); k++) {
-        ch = substr(b, k, 1)
-        if (ch == "\047" && !dq) sq = !sq
-        else if (ch == "\"" && !sq) dq = !dq
-      }
-      return !sq && !dq
-    }
+'"$INNER_AWK"'
     function word(v,   n, i, c, q, nx, j) {
       n = length(v); i = 1; q = 0
       while (i <= n) {
@@ -2084,8 +2137,8 @@ api_reply() {
   # as written out may still be hidden (endpoint_hidden).
   case "$r:$1" in
     2:*'$'*) al_add_reason "Write the endpoint's numbers out; the hard stops can't read an endpoint built from a variable ($API_METHOD $1)." ;;
-    2:*) if endpoint_expands "$1"; then
-           al_add_reason "Write the endpoint's numbers out; the hard stops can't read an endpoint built from a substitution ($API_METHOD $1)."
+    2:*) if scan_text && endpoint_expands "$1"; then
+           al_add_reason "Write the endpoint's numbers out; the hard stops can't read an endpoint built from a substitution, glob or brace ($API_METHOD $1)."
          elif [ "${2:-}" = hidden ]; then
            al_add_reason "Write the endpoint out, and keep every expansion in a -f value; the hard stops can't read where this call goes ($API_METHOD $1)."
          else relabel_reason "$r"
