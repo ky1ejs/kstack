@@ -489,8 +489,6 @@ gh_api_parts() {
 #                                 heredoc with $, a backtick or \ in its body,
 #                                 or a here-string with an expansion
 #   S <cmd> <flags> :<word>       a here-string's word
-#   E                             a $(...), ${...}, backtick, $'...' or $"..." the
-#                                 scanner may end where the shell doesn't
 #   P <cmd>                       the command pipes into the next one
 #   F <cmd> <kind> <start> <end> <flags> :<key> :<value>
 #                                 a gh field: kind f (-f/--raw-field), F
@@ -516,12 +514,8 @@ function esc(v,   o, k, ch) {
 }
 function newcmd() { idx++; prev = ""; expect = "" }
 # subst: copy a $..., $(...), ${...} or `...` at i into the word.
-function subst(   ch, nx, depth, j) {
+function subst(   ch, depth, j) {
   ch = substr(s, i, 1)
-  # E: a substitution or quote the scanner may end in a different place from
-  # the shell, so what follows may be read wrong.
-  nx = substr(s, i + 1, 1)
-  if (ch == "`" || nx == "(" || nx == "{" || nx == "\047" || nx == "\"") print "E"
   if (ch == "`") {
     j = i + 1
     while (j <= n && substr(s, j, 1) != "`") { if (substr(s, j, 1) == "\\") j++; j++ }
@@ -876,6 +870,7 @@ plain_cmd() {
       n = length(s); i = 1; q = 0; nd = 0
       while (i <= n) {
         c = substr(s, i, 1)
+        t = t c
         if (q == 1) { if (c == "\047") q = 0; i++; continue }
         if (q == 2) {
           if (c == "\"") q = 0
@@ -912,9 +907,17 @@ plain_cmd() {
         if (c ~ /[A-Za-z0-9 \t_.\/:=@,+%^;&|-]/) { i++; continue }
         exit 1
       }
-      exit (q != 0 || nd != 0)
+      if (q != 0 || nd != 0) exit 1
+      # An alias changes how the shell reads the lines after it.
+      gsub(/[\047"\\]/, "", t)
+      if (t ~ /(^|[^A-Za-z0-9_])alias([^A-Za-z0-9_]|$)/) exit 1
     }'
 }
+
+# may_read_file: with quotes and backslashes taken out, the command names a
+# file for gh (an @ or --input), so a command the hook can't split may still
+# pass gh a body file.
+may_read_file() { printf '%s\n' "$CMD" | tr -d "'\"\\\\" | grep -Eq -- '@|--input'; }
 
 # others_read_only <cmd>: every command but this one starts with a plain
 # word from READ_ONLY_CMDS, so none can write a file or stand in for gh (a
@@ -1010,7 +1013,7 @@ reply_relabels() {
   # passes to gh, so any marker counts and a file or stdin body is unreadable.
   if ! plain_cmd; then
     marker_in_cmd && return 0
-    case "$CMD" in *=@*|*--input*) return 2 ;; esac
+    may_read_file && return 2
   fi
   src=$(scan_lines '$1 == "F" && ($3 == "I" || $7 == ":body")')
   n=$(printf '%s\n' "$src" | grep -c .)
@@ -1046,7 +1049,7 @@ graphql_files_relabel() {
   local src t k kind ws we fl key val r
   scan_text || return 2
   # Unless the command is plain, the scanner may miss a file gh reads.
-  if ! plain_cmd; then case "$CMD" in *=@*|*--input*) return 2 ;; esac; fi
+  if ! plain_cmd; then may_read_file && return 2; fi
   src=$(scan_lines '$1 == "F" && ($3 == "I" || ($3 == "F" && $8 ~ /^:@/))')
   while IFS=$TAB read -r t k kind ws we fl key val; do
     [ -n "$t" ] || continue

@@ -552,6 +552,24 @@ EOF" "$REPO" author)"
 hook 0 "author reply from a heredoc that mentions arithmetic" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@- <<'EOF'
 Fixed: \$((a+b)) and (( i << 2 )) now agree.
 EOF" "$REPO" author)"
+# In a command that isn't plain, a quoted @ or --input still reaches gh as one.
+for r12_src in "-F body=''@$WORK/relabel-reply.md" "-F body=\"\"@$WORK/relabel-reply.md" "-F body=\\@$WORK/relabel-reply.md" "--in''put $WORK/relabel-reply.json"; do
+  hook 2 "author hides a re-label file as $r12_src after a [[ ]] group" "$(bash_in "[[ x =~ (a #'b
+') ]]; gh api repos/o/r/pulls/3/comments/9/replies $r12_src # '" "$REPO" author)"
+done
+hook 2 "author hides a GraphQL --input file behind a quote in the flag" "$(bash_in "[[ x =~ (a #'b
+') ]]; gh api graphql --in''put $WORK/gql-relabel.json # '" "$REPO" author)"
+# An alias changes how bash reads the lines after it, so a command with one
+# isn't plain.
+r12_alias=$(cat <<'CMD12'
+shopt -s expand_aliases
+alias q='echo #'
+q gh api repos/o/r/pulls/3/comments/9/replies -f body='
+gh api repos/o/r/pulls/3/comments/9/replies -f body="**now blocking** x"
+q '
+CMD12
+)
+hook 2 "author hides a re-label behind an alias for echo #" "$(bash_in "$r12_alias" "$REPO" author)"
 hook 2 "author re-labels through /dev/fd and an input redirect on gh" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@/dev/fd/255 255<$WORK/relabel-reply.md" "$REPO" author)"
 hook 2 "author re-labels through /proc/self/fd and a read-write redirect" "$(bash_in "gh api repos/o/r/pulls/3/comments/9/replies -F body=@/proc/self/fd/255 255<>$WORK/relabel-reply.md" "$REPO" author)"
 hook 2 "author re-labels through /dev/stdin piped from a file" "$(bash_in "cat $WORK/relabel-reply.md | gh api repos/o/r/pulls/3/comments/9/replies -F body=@/dev/stdin" "$REPO" author)"
