@@ -28,7 +28,7 @@ Create the labels if they don't exist (`gh label create <name> -R <owner>/<repo>
 
 ## The goal
 
-An issue labelled `goal` and the goal's slug, titled `Goal: <the goal>`. Its description holds the goal statement and the **Done when** checks, and the human edits them there. Its comments are the round log. Its state is the run's state: open while the run works, closed as completed once done. Put any other stop reason in that round's comment.
+An issue labelled `goal` and the goal's slug, titled `Goal: <the goal>`. Its description holds the goal statement and the **Done when** checks, and the human edits them there. Its comments are the round log. Its state is the run's state: open while the run works, closed as completed once done. For any other stop reason, post the stop comment (`LOOP.md`, "When to stop") as a comment of its own after that round's comment.
 
 ## Task items
 
@@ -51,6 +51,14 @@ A decision is an issue:
 - **Answer field:** "Reply in a comment, then close this issue."
 
 **Reading the answer.** Closed as completed is answered. The answer is the newest comment whose body doesn't start with `[loop]` (or the human's words in an `[loop] Answered by the human in this session` comment, if that came later). Closed as not planned, or closed with no such comment, is closed with no answer: reopen it, as `DECISIONS.md` says.
+
+**Checking for answers.** The cadence check (`LOOP.md`, "Checking for answers") lists the goal's closed decisions and keeps those without `loop-read`:
+
+```
+gh issue list -R <owner>/<repo> --label needs-human --label <goal-slug> --state closed --limit 200 --json number,stateReason,labels --jq '[.[] | select(all(.labels[]; .name != "loop-read")) | {number, stateReason}]'
+```
+
+`[]` means nothing to read. Each number it prints is a decision to read: closed as completed, or as not planned, which is a close with no answer. Repeated `--label` flags must all match.
 
 Assignment sends a GitHub notification to the assignee, if their notification settings allow it. These tools don't notify people of their own actions, so when the loop writes as the decider's own account (the usual case), the assignment goes out silently: notify as `GOAL.md` says, and at intake ask the human how they want to hear about decisions.
 

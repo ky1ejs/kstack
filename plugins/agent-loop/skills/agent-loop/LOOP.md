@@ -38,7 +38,7 @@ The loop's reviews come from the `cold-review` skill, which ships in the separat
 Start the parent under something that keeps it taking turns until the goal is met, such as the agent's goal command or a stop hook. The plugin README shows the start command for each agent it supports. The condition to give it:
 
 ```
-Follow LOOP.md in <repo>. The goal: <a sentence or two, or a link to a doc, note or tracker item>. Done when the latest STATUS block, pasted from command output, shows every task for this goal merged or cancelled by a decision (follow-ups included), no task or decision open, nothing in flight, every Done when check on the goal item passing, and main's CI green. Also stop when the STATUS block shows the run waiting on the human, or after 200 turns.
+Follow LOOP.md in <repo>. The goal: <a sentence or two, or a link to a doc, note or tracker item>. Done when the latest STATUS block, pasted from command output, shows every task for this goal merged or cancelled by a decision (follow-ups included), no task or decision open, nothing in flight, every Done when check on the goal item passing, and main's CI green. Also stop when the run has stopped with status waiting and its stop comment says it no longer checks for answers, or after 200 turns.
 ```
 
 A goal command's evaluator is often a small model that reads only the transcript and runs no tools, and evaluators like it tend to be generous. So it must judge command output, not your summary of it. End every round with a STATUS block: run the status commands in `GOAL.md` and paste their raw output under the heading `STATUS`, with nothing rewritten:
@@ -94,7 +94,7 @@ The human starts the loop with a prompt or a resource: a sentence, a doc, a note
 4. **Ask once, for the gaps only.** Put in one batch every missing field, every inferred field the checklist marks **confirm**, and the **Done when** checks unless the human gave them word for word. Show your draft answer beside each question so most can be answered with a yes. Don't ask anything the repo, the settings file or a default settles.
    - If you can decompose without the answers, do steps 2 to 4 first and put step 3's decisions in the same batch, so the human is asked once.
    - In an interactive session, ask there.
-   - Otherwise, create the goal item with your draft and one approve decision, "Confirm goal setup" (`DECISIONS.md`), assigned to the human. Notify as the settings say and stop with status waiting. Nothing is authored until it is answered.
+   - Otherwise, create the goal item with your draft and one approve decision, "Confirm goal setup" (`DECISIONS.md`), assigned to the human. Notify as the settings say, then wait for the answer, checking as "Checking for answers" says, with its default cadences, since `GOAL.md` isn't written yet. Nothing is authored until it is answered.
 5. **Write it down** once answered:
    - the goal statement and **Done when** checks on the goal item
    - this run's settings to `<run-dir>/GOAL.md`, with the goal item's ID and the harness settings `GOAL.template.md` lists
@@ -130,7 +130,7 @@ Use the tracker's relationship feature to link each task to the tasks it depends
 
 ### 5. Take up to 3 ready tasks
 
-Start a round whenever a subagent reports back, and, where your harness can wake you on a timer, at least every 10 minutes while a subagent or CI is running, so a slot never sits empty waiting for the next report. At the start of each round:
+Start a round whenever a subagent reports back, whenever the check for answers finds one ("Checking for answers" below), and, where your harness can wake you on a timer, at least every 10 minutes while a subagent or CI is running, so a slot never sits empty waiting for the next report. At the start of each round:
 
 1. **Check main.** Read the latest CI result on main. If it is red, fixing main becomes the top task (see "Watching main") and nothing new starts until it is green, except the `main-fix` task itself.
 2. **Reconcile.** First read the answers on decisions the human has closed that don't carry the `loop-read` label, and act on and record each as `DECISIONS.md` says, ending with the `loop-read` label. When an answer is about a limit, act on it once: skip the reset if the task's `limit_lifted_by` already holds the decision's ID (a stop came before the label). To keep going, reset the count that hit the limit to 0 and set `limit_lifted_by` to the decision's ID in the same write, and say so in a task comment. When the count was `review_cycle`, set `narrow_bar` to true in that write too. Otherwise do what it says, such as dropping the task (`DECISIONS.md`).
@@ -263,6 +263,19 @@ Every claim of progress needs evidence you read or produced yourself, never a su
 
 If a check can't be run, the step isn't done. Record why.
 
+## Checking for answers
+
+A round reads answered decisions in its reconcile, but rounds start when a subagent reports back, which can be 30 to 45 minutes away, and a run waiting only on the human has no round coming at all. So the loop checks for answers on a cadence of its own, separate from rounds, and the human never has to tell the session that they answered.
+
+- **While any of the goal's decisions is open,** check every 10 minutes, or as the decision-check setting in `GOAL.md` says, whether or not a subagent or CI is running. Reading and recording an answer needs no free slot and no finished subagent. Start subagents in the background where your harness allows it, so you stay free to check while they work. Where step 5's 10-minute timer round falls due at the same time, that round's reconcile is the check.
+- **The check is one cheap list call:** the goal's decisions the decider has closed, answered or cancelled, that aren't read yet (no `loop-read`, or the mark the tracker guide uses in its place). Each tracker guide names the call under "Checking for answers". Without a guide, list the goal's closed decision items without `loop-read` with the cheapest list call the tool has. The check reads nothing else: no tasks, PRs or CI.
+- **When it finds nothing new,** carry on with what you were doing. A check writes nothing to the tracker.
+- **When it finds a decision you haven't started applying in this session,** start a round now (step 5). Its reconcile reads and records the answer as `DECISIONS.md` says and moves on the work it unblocks. The round's rules still hold: if acting on the answer changes a task whose subagent is still at work, write the change into the `[loop] Applying:` comment and make it once that subagent reports back, except dropping the task, which stops its author first (`DECISIONS.md`, "Dropping a task"). Such a decision stays without `loop-read` until then, so the check keeps listing it: keep the IDs whose `Applying:` comment waits on a running subagent, and start a round only for an ID not among them. After a restart there are none, so the first round reads its `Applying:` comment and finishes it.
+- **While the run waits only on the human** (nothing is ready, and no subagent or CI is running), keep checking at a slower rate instead of stopping: every 20 minutes for 8 hours after the wait began, or as the waiting-check setting in `GOAL.md` says. Post the round comment once when the wait begins, saying the loop is waiting and checking for answers until a time you name; the goal item keeps its working status until the run stops. When the time is up, stop with status waiting ("When to stop").
+- **A run started when the round log's newest loop entry (the newest that starts `Round` or `Stopped:`, so a person's comment doesn't count) is a `Stopped: waiting` stop comment** ("When to stop") doesn't start a new slow wait, whatever tracker holds the log. If its first round reads no answer and the run still waits only on the human, it stops again with status waiting at once. Once an answer has moved the run on, a later wait gets the slow check as usual.
+- **Checks cost turns.** Each check is at least one turn for the wait and one for the list call, more where a wait is split, and each counts toward the turn limit. Where your harness tells you how many turns are left, and fewer than 30 remain, check only at rounds and end a slow wait at once, so an answer that comes in still has turns to be acted on. Most harnesses don't say, and a count you keep yourself is lost at compaction or a restart, so don't keep one: the turn limit in the start command has to cover the wait (the plugin README gives the numbers).
+- **How to wait between checks** depends on the harness; the plugin README says how for each agent it supports. Use, in this order: a notification the tracker sends to a process that wakes you, with the slow check kept as a fallback, since a missed notification would leave an answer unread; a timer or scheduled wake-up; a background command that sleeps for the interval, or polls until the list changes, and wakes you when it exits; a plain `sleep` of the interval, split into as many commands as the shell tool's timeout needs. Where none of these can run, check before every round and whenever you get control back, and say in the round comment that answers are read only then. A run that can't wait between checks stops with status waiting as soon as it is waiting.
+
 ## Watching main
 
 Check main's CI at the start of every round and after every merge. If it is red:
@@ -294,14 +307,14 @@ To ask, raise a decision as `DECISIONS.md` says: one decision, its options and w
 Stop and set the goal item's status when:
 
 - **done:** every task is merged or cancelled by a decision (follow-ups included), no decision is open, every **Done when** check passes, main is green, and the STATUS block shows all of it
-- **waiting:** nothing is ready and in-flight work is waiting on the human
+- **waiting:** nothing is ready, in-flight work is waiting on the human, and the slow check for answers has run out or can't run ("Checking for answers"). Until then the run hasn't stopped: it is waiting and still checking. The stop comment says that answers given from now on are read only once the loop is started again, and gives the start command
 - **failing:** every task left has reached a limit ("Limits" under Tracker conventions). One task at a limit doesn't stop the run: block it, ask the human, and carry on with the rest
 - **blocked:** something outside your reach is missing. This includes main staying red after the human answered a decision about it (a `main-fix` PR held by main, or "Watching main" item 5) with nothing the loop can do: no other PR can merge until main is green, so stop rather than spin. The same goes when every task left is held by the gate after the human answered, only for reasons no author or reviewer can fix ("Held by the gate for another reason")
 - **over budget:** a round, time or turn limit is reached
 
 The `loop/active` marker stays when you stop, so the hard stops keep holding until the human removes it. Say so in your stop comment.
 
-Before stopping, post a comment on the goal item that names the stop reason and what the next agent should do first, and print the STATUS block.
+Before stopping, post a stop comment that names the stop reason and what the next agent should do first, and print the STATUS block. Post it in the round log, as its own entry after the last round's comment, wherever the tracker guide keeps that log (on Orca, the project's `## Rounds`, not the goal task's `## Log`). Its first line is `Stopped: <reason> (<date and time>)`, such as `Stopped: waiting (2026-12-06 17:40)`, so a restarted run, a scheduled start or a person can tell a stopped run from one still checking by reading the round log's newest entry that starts `Round` or `Stopped:`, on any tracker.
 
 ## Surviving restarts
 
@@ -310,6 +323,7 @@ A run can end at any moment: compaction, a crash, a timeout, a self-stop. So:
 - assign each task and write your part of its loop state before starting its author. The author updates the status, stage and comments at every stage change, so the tracker is never more than one step behind.
 - keep no plan, decision or result only in your context
 - on startup, reconcile every in-flight task against the tracker and repo host, and check its worktree still exists, before acting
+- on startup, if the goal item's status or stop line says the run stopped (waiting, failing, blocked or over budget), set it back to its working status, as the tracker guide says, before the first round. Read the newest round-log entry first: "Checking for answers" needs to know whether it is a `Stopped: waiting` comment
 - never redo a merged task, and never retry an approach a task's comments already record as failed
 
 ## Keeping your context small
