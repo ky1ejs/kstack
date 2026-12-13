@@ -1141,6 +1141,27 @@ away 2 "empty cwd, no roots, CLAUDE_PROJECT_DIR names the repo" "$(cur 'git push
 away 0 "empty cwd, no roots, nothing in the environment: no loop found" "$(cur 'git push origin main' '' '')"
 away 0 "a cwd with no loop wins over a workspace root that has one" "$(cur 'git push origin main' "$WORK/plain" "$REPO")"
 away 0 "empty cwd, the repo in workspace_roots: a loop branch push is still allowed" "$(cur 'git push -u origin loop/goal/task-1' '' "$REPO")"
+two() { jq -cn --arg c "$1" --arg a "$2" --arg b "$3" '{hook_event_name:"beforeShellExecution", command:$c, cwd:"", workspace_roots:[$a, $b]}'; }
+away 2 "empty cwd, the repo is the second workspace root" "$(two 'git push origin main' "$WORK/plain" "$REPO")"
+nojq_two=$(cd "$WORK/plain" && two 'ls' "$WORK/plain" "$REPO" | PATH="$NOJQ" "$HARNESS/hard-stops.sh" --cursor 2>&1); code=$?
+if [ "$code" = 2 ]; then ok; else bad "no jq: the repo as the second workspace root still fails closed (exit $code)" "$nojq_two"; fi
+
+# A guess must never lift a refusal the hook's own folder gives: run from
+# inside the repo, a root or a project folder with no loop doesn't win.
+# inside <expected-exit> <description> <json> [VAR=value...]: hard-stops.sh run from the loop repo.
+inside() {
+  local want=$1 desc=$2 json=$3 out code
+  shift 3
+  out=$(cd "$REPO" && printf '%s' "$json" | env -u CURSOR_PROJECT_DIR -u CLAUDE_PROJECT_DIR "$@" "$HARNESS/hard-stops.sh" --cursor 2>&1)
+  code=$?
+  if [ "$code" = "$want" ]; then ok; else bad "$desc (exit $code, want $want)" "$out"; fi
+}
+inside 2 "in the repo, empty cwd, a plain folder as the only root" "$(cur 'git push origin main' '' "$WORK/plain")"
+inside 2 "in the repo, empty cwd, a plain folder as the first root" "$(two 'git push origin main' "$WORK/plain" "$REPO")"
+inside 2 "in the repo, empty cwd, CLAUDE_PROJECT_DIR names a plain folder" "$(cur 'git push origin main' '' '')" "CLAUDE_PROJECT_DIR=$WORK/plain"
+inside 2 "in the repo, empty cwd, CURSOR_PROJECT_DIR names a plain folder" "$(cur 'git push origin main' '' '')" "CURSOR_PROJECT_DIR=$WORK/plain"
+inside 2 "in the repo, empty cwd, a plain root: .env read" \
+  "$(jq -cn --arg p "$REPO/.env" --arg r "$WORK/plain" '{hook_event_name:"beforeReadFile", file_path:$p, cwd:"", workspace_roots:[$r]}')"
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

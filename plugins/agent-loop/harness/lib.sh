@@ -38,28 +38,46 @@ al_json() {
   printf '%s' "$AL_INPUT" | jq -r "($1) // empty" 2>/dev/null
 }
 
-# al_cwd: the folder the agent works in. The hook's own cwd comes first. Cursor
-# can send an empty cwd and name the folder only in workspace_roots, and
-# cursor-agent does the same for Claude Code hooks it imports, so the first
-# workspace root comes next, then the project folder that Cursor or Claude
-# Code puts in the environment. The hook's own working folder is the last
-# resort: a hook started outside the repository finds no loop there.
+# al_cwd: the folder the agent works in. The hook's own cwd is that folder
+# whenever it names one. Cursor can send an empty cwd and name the folder only
+# in workspace_roots, and cursor-agent does the same for Claude Code hooks it
+# imports. Then the first of these with an active loop is taken: each workspace
+# root, the project folder that Cursor or Claude Code puts in the environment,
+# and the hook's own working folder. A folder with no loop never wins over one
+# that has one, so a guess can only add a refusal, never lift one.
 al_cwd() {
-  local cwd="" root=""
+  local cwd="" roots="" list dir
   if al_has_jq; then
     cwd=$(al_json '.cwd')
-    root=$(al_json '.workspace_roots[0]')
+    roots=$(printf '%s' "$AL_INPUT" | jq -r '(.workspace_roots // [])[] | strings' 2>/dev/null)
   else
     # Rough read so that a missing jq still finds the run and fails closed.
     cwd=$(printf '%s' "$AL_INPUT" | sed -nE 's/.*"cwd"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p' | head -n 1)
-    root=$(printf '%s' "$AL_INPUT" | sed -nE 's/.*"workspace_roots"[[:space:]]*:[[:space:]]*\[[[:space:]]*"([^"]*)".*/\1/p' | head -n 1)
+    list=$(printf '%s' "$AL_INPUT" | sed -nE 's/.*"workspace_roots"[[:space:]]*:[[:space:]]*\[([^]]*)\].*/\1/p' | head -n 1)
+    # Each quoted string in the list, one a line, with nothing but bash.
+    while :; do
+      case "$list" in *\"*\"*) ;; *) break ;; esac
+      list=${list#*\"}
+      roots="$roots${list%%\"*}
+"
+      list=${list#*\"}
+    done
   fi
-  for cwd in "$cwd" "$root" "${CURSOR_PROJECT_DIR:-}" "${CLAUDE_PROJECT_DIR:-}"; do
-    if [ -n "$cwd" ] && [ -d "$cwd" ]; then
-      printf '%s' "$cwd"
+  if [ -n "$cwd" ] && [ -d "$cwd" ]; then
+    printf '%s' "$cwd"
+    return 0
+  fi
+  while IFS= read -r dir; do
+    if [ -n "$dir" ] && [ -d "$dir" ] && (al_find_run_dir "$dir"); then
+      printf '%s' "$dir"
       return 0
     fi
-  done
+  done <<EOF
+$roots
+${CURSOR_PROJECT_DIR:-}
+${CLAUDE_PROJECT_DIR:-}
+$PWD
+EOF
   printf '%s' "$PWD"
 }
 
