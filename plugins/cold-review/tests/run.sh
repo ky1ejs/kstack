@@ -264,6 +264,7 @@ expect "ignores a re-label from another account" "$(GH_FIXTURE_DIR="$RELABEL" ba
 MIXED="$SKILL/evals/fixtures/notifier-round3-mixed"
 expect "the mixed fixture's next full review is round 3" "$(GH_FIXTURE_DIR="$MIXED" bash "$SKILL/fetch-pr.sh" "$URL" 2>/dev/null | jq -c '.rounds')" '{"full":2,"delta":0}'
 expect "the mixed fixture's open blocking findings" "$(GH_FIXTURE_DIR="$MIXED" bash "$THREADS" "$URL" 2>/dev/null | jq -c '[.threads[] | select(.label == "blocking" and .resolved == false) | .commentId]')" "[5001,5010,5020]"
+expect "the newest earlier review counts those open blocking findings" "$(jq -r '.[-1].body | capture("loop-review: (?<j>\\{[^}]*\\})").j | fromjson | .blocking' "$MIXED/reviews.json")" 3
 expect "the two design findings come from two accounts" "$(jq -c '[.[] | select(.id == 5010 or .id == 5020) | .user.login]' "$MIXED/comments.json")" '["reviewer-bot","other-bot"]'
 
 EMPTY="$T/noreviews"
