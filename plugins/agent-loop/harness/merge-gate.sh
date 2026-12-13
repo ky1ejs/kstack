@@ -6,7 +6,8 @@
 #   - every check on its head commit passed, and at least one ran besides the
 #     loop-review status and its job, which only mirror the review
 #     (unless GOAL.md says "- require-ci: no")
-#   - the base branch's latest commit has no failed checks, unless the PR is
+#   - the base branch's latest commit has no failed checks among those that
+#     speak for its own code (lib.sh: al_main_check_runs), unless the PR is
 #     the fix for a red main: it carries the main-fix label and every check
 #     failing on main has passed on the PR's head, matched by check name
 #     (LOOP.md: Watching main)
@@ -178,10 +179,10 @@ main_fix=$(printf '%s' "$info" | jq -r '[(.labels // [])[].name] | index("main-f
 passed_on_pr=$(printf '%s' "$checks" | awk -F'\t' '$2 == "SUCCESS" { print $1 }')
 # One name per line: matrix jobs like "test (ubuntu-latest, 20)" hold commas.
 main_bad=""
-# Both lists page, so a failure past the first page still counts.
-if runs=$(api --paginate "repos/$repo/commits/$base/check-runs?per_page=100" --jq '
-    .check_runs[] | select(.status == "completed" and ((.conclusion | IN("success", "neutral", "skipped")) | not)) | .name' 2>/dev/null); then
-  main_bad=$runs
+# Both lists page, so a failure past the first page still counts. Only runs
+# that speak for main's own code count (lib.sh: al_main_check_runs).
+if al_main_check_runs "$host" "$repo" "$base"; then
+  main_bad=$(printf '%s\n' "$AL_MAIN_RUNS" | awk -F'\t' 'NF && $2 == "completed" && $3 != "success" && $3 != "neutral" && $3 != "skipped" { print $1 }')
 else
   fail "Couldn't read $base's checks."
 fi
@@ -198,7 +199,9 @@ if [ -n "$main_bad" ]; then
     done | join_lines)
     [ -z "$not_fixed" ] || fail "$base is red, and this main-fix PR hasn't passed: $not_fixed."
   else
-    fail "$base is red: $(printf '%s\n' "$main_bad" | join_lines). Fix main first (LOOP.md: Watching main)."
+    unread=""
+    [ "$AL_MAIN_EVENTS_READ" = yes ] || unread=" Couldn't read $base's workflow runs, so checks that other events started on $base, such as workflow_run, counted too."
+    fail "$base is red: $(printf '%s\n' "$main_bad" | join_lines). Fix main first (LOOP.md: Watching main).$unread"
   fi
 fi
 

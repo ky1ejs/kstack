@@ -97,6 +97,73 @@ al_settings() {
     | al_clean_value "$key"
 }
 
+# al_main_check_runs <host> <owner/repo> <ref>: the check runs on <ref>'s
+# latest commit that speak for that commit's own code, in AL_MAIN_RUNS, one
+# per line as name<TAB>status<TAB>conclusion. It sets variables rather than
+# printing, so call it directly, not in $(...). An empty host leaves gh's default, and
+# "{owner}/{repo}" lets gh fill in the current repo.
+#
+# GitHub attaches runs of workflows started by workflow_run,
+# pull_request_target, issue_comment and similar events to the default
+# branch's latest commit, whichever PR started them: a review gate or a
+# labeller then shows on main, often cancelled by its own concurrency group.
+# Those runs say nothing about main's code, so a GitHub Actions run counts
+# only when its event is push, schedule, workflow_dispatch or
+# repository_dispatch. Runs from other apps, and Actions runs whose event
+# can't be found, always count. Also left out:
+#   - checks named by "- ignore-main-check: <name>" lines in GOAL.md
+#   - a cancelled run, when a counted run of the same name finished later on
+#     the same commit and passed
+# If the workflow runs can't be read, every run counts, as before this
+# filter, and AL_MAIN_EVENTS_READ is set to no. Returns 1 if the check runs
+# can't be read.
+AL_MAIN_EVENTS_READ=yes
+AL_MAIN_RUNS=""
+al_main_check_runs() {
+  local host=$1 repo=$2 ref=$3 runs sha ev_raw events ignore
+  local host_args=()
+  [ -z "$host" ] || host_args=(--hostname "$host")
+  AL_MAIN_EVENTS_READ=yes
+  AL_MAIN_RUNS=""
+  runs=$(gh api ${host_args[@]+"${host_args[@]}"} --paginate "repos/$repo/commits/$ref/check-runs?per_page=100" \
+    --jq '.check_runs[] | {name, status, conclusion, completed_at, head_sha, suite: (.check_suite.id // null), app: (.app.slug // "")}' 2>/dev/null) || return 1
+  # Every page must read as JSON, or the list isn't trusted.
+  runs=$(printf '%s' "$runs" | jq -sc '.' 2>/dev/null) || return 1
+  events='[]'
+  if printf '%s' "$runs" | jq -e 'any(.[]; .app == "github-actions")' >/dev/null 2>&1; then
+    sha=$(printf '%s' "$runs" | jq -r 'first(.[] | .head_sha // empty) // ""')
+    if [ -n "$sha" ] \
+      && ev_raw=$(gh api ${host_args[@]+"${host_args[@]}"} --paginate "repos/$repo/actions/runs?head_sha=$sha&per_page=100" \
+        --jq '.workflow_runs[] | {suite: .check_suite_id, event}' 2>/dev/null) \
+      && events=$(printf '%s' "$ev_raw" | jq -sce 'if all(.[]; type == "object") then . else error("not a run list") end' 2>/dev/null); then
+      :
+    else
+      events='[]'
+      AL_MAIN_EVENTS_READ=no
+    fi
+  fi
+  ignore=$(al_settings ignore-main-check | jq -Rsc 'split("\n") | map(select(length > 0))')
+  # shellcheck disable=SC2034 # read by the scripts that source lib.sh
+  AL_MAIN_RUNS=$(printf '%s' "$runs" | jq -r --argjson events "$events" --argjson ignore "$ignore" --arg read "$AL_MAIN_EVENTS_READ" '
+    def passed: . == "success" or . == "neutral" or . == "skipped";
+    ($events | map({key: (.suite | tostring), value: .event}) | from_entries) as $ev
+    | [ .[]
+        | select(.name as $n | any($ignore[]; . == $n) | not)
+        | select(
+            $read != "yes" or .app != "github-actions" or .suite == null
+            or (($ev[.suite | tostring] // "push") as $e
+                | any(["push", "schedule", "workflow_dispatch", "repository_dispatch"][]; . == $e))) ]
+    | . as $all
+    | .[]
+    | select(
+        (.conclusion == "cancelled"
+         and (. as $r | any($all[]; .name == $r.name and .status == "completed"
+                                    and (.conclusion | passed)
+                                    and (.completed_at // "") > ($r.completed_at // ""))))
+        | not)
+    | "\(.name)\t\(.status)\t\(.conclusion // "-")"') || return 1
+}
+
 al_add_reason() {
   # The same reason once, though more than one check may find it.
   case "

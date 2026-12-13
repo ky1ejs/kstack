@@ -280,7 +280,7 @@ A round reads answered decisions in its reconcile, but rounds start when a subag
 
 ## Watching main
 
-Check main's CI at the start of every round and after every merge. If it is red:
+Check main's CI at the start of every round and after every merge. **Main's CI** means the checks on main's latest commit that speak for main's own code: the same ones the merge gate and `loop-status.sh` count. A GitHub Actions run counts only when a push, a schedule or a dispatch started it. Runs that other events started, such as a review gate or labeller on `workflow_run` or `pull_request_target`, also show on main's latest commit, whichever PR started them, and often cancelled by their own concurrency group; they don't count. Nor does a cancelled run when the same check passed later on the same commit, or a check a `- ignore-main-check:` line in `GOAL.md` names. A check from another CI app or a commit status always counts. If main's CI is red:
 
 1. Stop starting new tasks. In-flight tasks may keep working but none merge.
 2. Find the cause: the failing job, and the commit that broke it.
