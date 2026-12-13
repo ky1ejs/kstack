@@ -2,11 +2,12 @@
 # Checks that a PR may merge (LOOP.md step 9) and lists every check that fails.
 #
 #   - the PR isn't a draft
-#   - its branch has every commit on the base branch (rebased on current main),
-#     unless GOAL.md says "- require-up-to-date: no": then a branch behind the
-#     base passes when the repo host reports the PR merges without conflicts
-#     (CI on its head commit and a review of its current changes are still
-#     required below)
+#   - its branch merges into the base branch without conflicts, as the repo
+#     host reports it; a branch behind the base is fine (the loop merges on
+#     green and watches main). Where GOAL.md says "- require-up-to-date: yes",
+#     the branch must also have every commit on the base (rebased on current
+#     main). CI on its head commit and a review of its current changes are
+#     required below either way.
 #   - every check on its head commit passed, and at least one ran besides the
 #     loop-review status and its job, which only mirror the review
 #     (unless GOAL.md says "- require-ci: no")
@@ -86,10 +87,9 @@ api() { gh api --hostname "$host" "$@"; }
 [ "$(printf '%s' "$info" | jq -r '.state')" = OPEN ] || fail "PR $number isn't open."
 [ "$(printf '%s' "$info" | jq -r '.isDraft')" = false ] || fail "PR $number is a draft."
 
-# Rebased on current main, or, where GOAL.md says "- require-up-to-date: no",
-# mergeable into it without conflicts. Anything but a plain "no" keeps the
-# rebase rule, so a typo fails safe.
-require_up_to_date=$(al_setting require-up-to-date yes | tr '[:upper:]' '[:lower:]')
+# Mergeable into main without conflicts. Only a plain "yes" also requires the
+# branch to be rebased on current main (docs/decisions/0007).
+require_up_to_date=$(al_setting require-up-to-date no | tr '[:upper:]' '[:lower:]')
 # The repo host works out mergeability in the background and says UNKNOWN
 # until it has, often on the first read after main moves. Read it again a
 # couple of times before giving up.
@@ -108,7 +108,7 @@ if behind=$(api "repos/$repo/compare/$base...$head" --jq '.behind_by' 2>/dev/nul
   && case "$behind" in ''|*[!0-9]*) false ;; *) true ;; esac; then
   if [ "$behind" = 0 ]; then
     :
-  elif [ "$require_up_to_date" != no ]; then
+  elif [ "$require_up_to_date" = yes ]; then
     fail "The branch is $behind commits behind $base. Rebase it and let CI run again."
   else
     case "$(mergeable_now)" in

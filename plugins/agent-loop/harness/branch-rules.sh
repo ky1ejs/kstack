@@ -16,15 +16,16 @@
 # --print-ruleset prints templates/rulesets/github-main.json with the checks
 # filled in, for the human to apply in the repo's settings.
 #
-# --require-up-to-date no, or "- require-up-to-date: no" in an active run's
-# GOAL.md when the flag isn't given, means the repo merges branches that are
-# behind main (the merge gate then takes a PR that merges without conflicts).
-# A required-checks rule that doesn't demand an up-to-date branch is then no
-# gap, and --print-ruleset prints strict_required_status_checks_policy: false.
-# A rule that still demands one is then a gap too: the host would refuse the
-# merges the gate lets through.
+# By default the loop merges branches that are behind main when they merge
+# without conflicts (docs/decisions/0007), so a required-checks rule that also
+# demands an up-to-date branch is a gap: the host would refuse the merges the
+# gate lets through. --print-ruleset prints
+# strict_required_status_checks_policy: false.
+# --require-up-to-date yes, or "- require-up-to-date: yes" in an active run's
+# GOAL.md when the flag isn't given, turns the up-to-date rule on: the rule
+# must then demand an up-to-date branch, and --print-ruleset prints true.
 # The flag wins over GOAL.md, so intake can check before GOAL.md is written.
-# Anything but "no" means yes.
+# Anything but "yes" means no.
 
 set -u
 HARNESS_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -58,10 +59,10 @@ done
 command -v jq >/dev/null 2>&1 || { echo "branch-rules: needs jq" >&2; exit 3; }
 
 if [ -z "$UP_TO_DATE" ] && al_find_run_dir "$PWD"; then
-  UP_TO_DATE=$(al_setting require-up-to-date yes)
+  UP_TO_DATE=$(al_setting require-up-to-date no)
 fi
-UP_TO_DATE=$(printf '%s' "${UP_TO_DATE:-yes}" | tr '[:upper:]' '[:lower:]')
-[ "$UP_TO_DATE" = no ] || UP_TO_DATE=yes
+UP_TO_DATE=$(printf '%s' "${UP_TO_DATE:-no}" | tr '[:upper:]' '[:lower:]')
+[ "$UP_TO_DATE" = yes ] || UP_TO_DATE=no
 STRICT=true
 [ "$UP_TO_DATE" = yes ] || STRICT=false
 
@@ -138,12 +139,12 @@ elif printf '%s' "$RULES" | jq -e 'any(.[]; .type == "required_status_checks" an
   || prot '.required_status_checks.strict == true'; then
   if [ "$UP_TO_DATE" = no ]; then
     # The gate would pass a branch behind main that the host then refuses.
-    report missing "require-up-to-date is no, but $BRANCH's rules require an up-to-date branch, so the host refuses merges the gate allows: turn that rule off, or set require-up-to-date: yes"
+    report missing "$BRANCH's rules require an up-to-date branch, but the loop merges branches behind $BRANCH, so the host refuses merges the gate allows: turn that rule off, or set require-up-to-date: yes"
   else
     report ok "status checks must pass on a branch up to date with $BRANCH"
   fi
 elif [ "$UP_TO_DATE" = no ]; then
-  report ok "status checks must pass (require-up-to-date: no, so the branch needn't be up to date with $BRANCH)"
+  report ok "status checks must pass (the branch needn't be up to date with $BRANCH)"
 else
   report missing "status checks must pass on a branch up to date with $BRANCH"
 fi

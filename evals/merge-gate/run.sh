@@ -286,26 +286,22 @@ expect "PR: unless GOAL.md says require-ci: no" "$(verdict)" merge
 
 # --- The rest of the gate, on the recording ----------------------------------------
 
-fresh
-edit "compare~main...$HEAD_SHA.json" '.behind_by = 2'
-expect "a branch behind main" "$(says "$(verdict)" "2 commits behind main")" "refused: 2 commits behind main"
-
-# Issue 73. GitHub's pull request "mergeable" field says whether a PR merges
-# into its base without conflicts: MERGEABLE, CONFLICTING, or UNKNOWN while
-# GitHub is still working it out. By default a branch behind main is refused
-# however it merges. With "- require-up-to-date: no", a branch behind main
-# merges only when GitHub says MERGEABLE; the rest of the gate still applies.
+# Issue 73 and docs/decisions/0007. GitHub's pull request "mergeable" field
+# says whether a PR merges into its base without conflicts: MERGEABLE,
+# CONFLICTING, or UNKNOWN while GitHub is still working it out. By default a
+# branch behind main merges when GitHub says MERGEABLE; the rest of the gate
+# still applies. "- require-up-to-date: yes" refuses any branch behind main.
 behind_case() { fresh; edit "compare~main...$HEAD_SHA.json" '.behind_by = 2'; edit pr-view.json --arg m "$1" '.mergeable = $m'; }
 behind_case MERGEABLE
-expect "behind main, clean, setting unset" "$(says "$(verdict)" "2 commits behind main")" "refused: 2 commits behind main"
-behind_case MERGEABLE; setting require-up-to-date "no [given]"
-expect "behind main, clean, require-up-to-date: no" "$(verdict)" merge
-behind_case CONFLICTING; setting require-up-to-date "no [given]"
-expect "behind main, conflicting, require-up-to-date: no" "$(says "$(verdict)" "conflicts with it")" "refused: conflicts with it"
-behind_case UNKNOWN; setting require-up-to-date "no [given]"
-expect "behind main, mergeability unknown, require-up-to-date: no" "$(says "$(verdict)" "hasn't said yet")" "refused: hasn't said yet"
-behind_case MERGEABLE; setting require-up-to-date "no [given]"; add_pr_check COMPLETED FAILURE
-expect "behind main, clean, require-up-to-date: no, a failed check" "$(says "$(verdict)" "is FAILURE on the PR")" "refused: is FAILURE on the PR"
+expect "behind main, clean, setting unset" "$(verdict)" merge
+behind_case MERGEABLE; setting require-up-to-date "yes [given]"
+expect "behind main, clean, require-up-to-date: yes" "$(says "$(verdict)" "2 commits behind main")" "refused: 2 commits behind main"
+behind_case CONFLICTING
+expect "behind main, conflicting" "$(says "$(verdict)" "conflicts with it")" "refused: conflicts with it"
+behind_case UNKNOWN
+expect "behind main, mergeability unknown" "$(says "$(verdict)" "hasn't said yet")" "refused: hasn't said yet"
+behind_case MERGEABLE; add_pr_check COMPLETED FAILURE
+expect "behind main, clean, a failed check" "$(says "$(verdict)" "is FAILURE on the PR")" "refused: is FAILURE on the PR"
 
 fresh
 edit pr-view.json '.isDraft = true'

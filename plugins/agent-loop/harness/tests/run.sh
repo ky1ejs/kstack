@@ -1044,32 +1044,34 @@ gate() {
 good_state; gate 0 "all green"
 good_state; out=$(PATH="$FAKE/bin:$PATH" "$HARNESS/review-verdict.sh" 7 "$REPO" 2>&1)
 if [ "$(printf '%s' "$out" | jq -r '.review_id' 2>/dev/null)" = 102 ]; then ok; else bad "review-verdict: prints the counted review's id" "$out"; fi
-good_state; echo 3 > "$FAKE/behind"; gate 1 "behind main"
-# Issue 73: "- require-up-to-date: no" lets a branch behind main merge when the
-# host says it merges without conflicts. CI and the review still have to pass.
+# Issue 73 and docs/decisions/0007: a branch behind main merges when the host
+# says it merges without conflicts; "- require-up-to-date: yes" turns the
+# rebase rule back on. CI and the review still have to pass.
 pr_set() { jq "$@" "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"; }
 behind_ok() { good_state; echo 3 > "$FAKE/behind"; pr_set --arg m "$1" '. + {mergeable: $m}'; }
 up_to_date() { printf -- '- require-up-to-date: %s\n' "$1" >> "$RUN/GOAL.md"; }
-behind_ok MERGEABLE; gate 1 "behind main, clean, setting unset"
-behind_ok MERGEABLE; up_to_date "yes [default]"; gate 1 "behind main, clean, require-up-to-date: yes"
-behind_ok MERGEABLE; up_to_date "no [given]"; gate 0 "behind main, clean, require-up-to-date: no"
-behind_ok MERGEABLE; up_to_date "No [given]"; gate 0 "behind main, clean, require-up-to-date: No"
-behind_ok MERGEABLE; up_to_date "nope"; gate 1 "behind main, clean, a setting that isn't a plain no"
-behind_ok CONFLICTING; up_to_date "no [given]"
+behind_ok MERGEABLE; gate 0 "behind main, clean, setting unset"
+behind_ok MERGEABLE; up_to_date "no [default]"; gate 0 "behind main, clean, require-up-to-date: no"
+behind_ok MERGEABLE; up_to_date "nope"; gate 0 "behind main, clean, a setting that isn't a plain yes"
+behind_ok MERGEABLE; up_to_date "yes [given]"
 out=$(PATH="$FAKE/bin:$PATH" "$HARNESS/merge-gate.sh" 7 "$REPO" 2>&1); code=$?
-if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'behind main and conflicts with it. Rebase it'; then ok; else bad "merge gate: behind main and conflicting, require-up-to-date: no (exit $code)" "$out"; fi
-behind_ok CONFLICTING; gate 1 "behind main and conflicting, setting unset"
-behind_ok UNKNOWN; up_to_date "no [given]"
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'commits behind main. Rebase it'; then ok; else bad "merge gate: behind main, clean, require-up-to-date: yes (exit $code)" "$out"; fi
+behind_ok MERGEABLE; up_to_date "Yes [given]"; gate 1 "behind main, clean, require-up-to-date: Yes"
+behind_ok CONFLICTING
+out=$(PATH="$FAKE/bin:$PATH" "$HARNESS/merge-gate.sh" 7 "$REPO" 2>&1); code=$?
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'behind main and conflicts with it. Rebase it'; then ok; else bad "merge gate: behind main and conflicting, setting unset (exit $code)" "$out"; fi
+behind_ok CONFLICTING; up_to_date "yes [given]"; gate 1 "behind main and conflicting, require-up-to-date: yes"
+behind_ok UNKNOWN
 out=$(PATH="$FAKE/bin:$PATH" "$HARNESS/merge-gate.sh" 7 "$REPO" 2>&1); code=$?
 if [ "$code" = 1 ] && printf '%s' "$out" | grep -q "hasn't said yet whether it merges"; then ok; else bad "merge gate: behind main, mergeability unknown (exit $code)" "$out"; fi
-behind_ok UNKNOWN; up_to_date "no [given]"; echo MERGEABLE > "$FAKE/mergeable-again"; gate 0 "behind main, mergeable once the host has worked it out"
-behind_ok UNKNOWN; up_to_date "no [given]"; echo CONFLICTING > "$FAKE/mergeable-again"; gate 1 "behind main, conflicting once the host has worked it out"
-good_state; echo 3 > "$FAKE/behind"; up_to_date "no [given]"; gate 1 "behind main, require-up-to-date: no, no mergeable field"
-behind_ok MERGEABLE; up_to_date "no [given]"; pr_set '.statusCheckRollup[0].conclusion="FAILURE"'; gate 1 "behind main, clean, require-up-to-date: no, failed check"
-behind_ok MERGEABLE; up_to_date "no [given]"; pr_set '.statusCheckRollup[0].status="IN_PROGRESS"'; gate 1 "behind main, clean, require-up-to-date: no, running check"
-behind_ok MERGEABLE; up_to_date "no [given]"; pr_set '.headRefOid="def"'; echo '["changed"]' > "$FAKE/changes-def"; gate 1 "behind main, clean, require-up-to-date: no, review on older changes"
-behind_ok MERGEABLE; up_to_date "no [given]"; echo '{"check_runs":[{"name":"build","status":"completed","conclusion":"failure"}]}' > "$FAKE/main-runs.json"; gate 1 "behind main, clean, require-up-to-date: no, main red"
-good_state; echo null > "$FAKE/behind"; up_to_date "no [given]"; gate 1 "require-up-to-date: no, a compare that isn't a number"
+behind_ok UNKNOWN; echo MERGEABLE > "$FAKE/mergeable-again"; gate 0 "behind main, mergeable once the host has worked it out"
+behind_ok UNKNOWN; echo CONFLICTING > "$FAKE/mergeable-again"; gate 1 "behind main, conflicting once the host has worked it out"
+good_state; echo 3 > "$FAKE/behind"; gate 1 "behind main, no mergeable field"
+behind_ok MERGEABLE; pr_set '.statusCheckRollup[0].conclusion="FAILURE"'; gate 1 "behind main, clean, failed check"
+behind_ok MERGEABLE; pr_set '.statusCheckRollup[0].status="IN_PROGRESS"'; gate 1 "behind main, clean, running check"
+behind_ok MERGEABLE; pr_set '.headRefOid="def"'; echo '["changed"]' > "$FAKE/changes-def"; gate 1 "behind main, clean, review on older changes"
+behind_ok MERGEABLE; echo '{"check_runs":[{"name":"build","status":"completed","conclusion":"failure"}]}' > "$FAKE/main-runs.json"; gate 1 "behind main, clean, main red"
+good_state; echo null > "$FAKE/behind"; gate 1 "a compare that isn't a number"
 good_state
 good_state; jq '.isDraft=true' "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"; gate 1 "draft"
 good_state; jq '.statusCheckRollup[0].conclusion="FAILURE"' "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"; gate 1 "failed check"
@@ -1474,34 +1476,47 @@ rm -f "$BR/bypass"
 out=$(br --check ci --check loop-review); code=$?
 if [ "$code" = 1 ] && printf '%s' "$out" | grep -q '^missing: required check: loop-review'; then ok; else bad "branch-rules: a check that isn't required is a gap (exit $code)" "$out"; fi
 
-# Issue 73: a repo that merges branches behind main.
-"$HARNESS/branch-rules.sh" --print-ruleset --check ci --require-up-to-date no | jq '[.rules[] | {type: .type, parameters: .parameters, ruleset_id: 5}]' > "$BR/rules.json"
-strict=$(jq -c '[.[] | select(.type == "required_status_checks") | .parameters.strict_required_status_checks_policy]' "$BR/rules.json")
-if [ "$strict" = '[false]' ]; then ok; else bad "branch-rules: --print-ruleset --require-up-to-date no turns the up-to-date rule off" "$strict"; fi
-out=$(br --check ci --require-up-to-date no); code=$?
-if [ "$code" = 0 ] && printf '%s' "$out" | grep -q "^ok: status checks must pass (require-up-to-date: no"; then ok; else bad "branch-rules: no up-to-date rule is fine with require-up-to-date: no (exit $code)" "$out"; fi
+# Issue 73 and docs/decisions/0007: the loop merges branches behind main by
+# default; --require-up-to-date yes (or GOAL.md) turns the rule on.
+strict_of() { jq -c '[.[] | select(.type == "required_status_checks") | .parameters.strict_required_status_checks_policy]' "$1"; }
+strict=$(strict_of "$BR/rules.json")
+if [ "$strict" = '[false]' ]; then ok; else bad "branch-rules: --print-ruleset leaves the up-to-date rule off by default" "$strict"; fi
 out=$(br --check ci); code=$?
-if [ "$code" = 1 ] && printf '%s' "$out" | grep -q "^missing: status checks must pass on a branch up to date"; then ok; else bad "branch-rules: no up-to-date rule is a gap by default (exit $code)" "$out"; fi
-out=$(BR_DIR=$BR PATH="$BR/bin:$PATH" "$HARNESS/branch-rules.sh" --print-ruleset --check ci | jq '[.rules[] | {type: .type, parameters: .parameters, ruleset_id: 5}]' > "$BR/strict.json"; cp "$BR/rules.json" "$BR/loose.json"; cp "$BR/strict.json" "$BR/rules.json"; br --check ci --require-up-to-date no); code=$?
-if [ "$code" = 1 ] && printf '%s' "$out" | grep -q "^missing: require-up-to-date is no, but main's rules require an up-to-date branch"; then ok; else bad "branch-rules: require-up-to-date: no against a rule that demands it is a gap (exit $code)" "$out"; fi
-cp "$BR/loose.json" "$BR/rules.json"
-printf -- '- require-up-to-date: no [confirmed]\n' >> "$RUN/GOAL.md"
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q "^ok: status checks must pass (the branch needn't be up to date"; then ok; else bad "branch-rules: no up-to-date rule is fine by default (exit $code)" "$out"; fi
+cp "$BR/rules.json" "$BR/loose.json"
+"$HARNESS/branch-rules.sh" --print-ruleset --check ci --require-up-to-date yes | jq '[.rules[] | {type: .type, parameters: .parameters, ruleset_id: 5}]' > "$BR/strict.json"
+strict=$(strict_of "$BR/strict.json")
+if [ "$strict" = '[true]' ]; then ok; else bad "branch-rules: --print-ruleset --require-up-to-date yes turns the up-to-date rule on" "$strict"; fi
+out=$(br --check ci --require-up-to-date yes); code=$?
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q "^missing: status checks must pass on a branch up to date"; then ok; else bad "branch-rules: no up-to-date rule is a gap with require-up-to-date: yes (exit $code)" "$out"; fi
+cp "$BR/strict.json" "$BR/rules.json"
+out=$(br --check ci); code=$?
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q "^missing: main's rules require an up-to-date branch, but the loop merges branches behind main"; then ok; else bad "branch-rules: a rule that demands an up-to-date branch is a gap by default (exit $code)" "$out"; fi
+out=$(br --check ci --require-up-to-date yes); code=$?
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q "^ok: status checks must pass on a branch up to date"; then ok; else bad "branch-rules: the up-to-date rule is fine with require-up-to-date: yes (exit $code)" "$out"; fi
+printf -- '- require-up-to-date: yes [given]\n' >> "$RUN/GOAL.md"
 out=$(AGENT_LOOP_RUN_DIR=$RUN br --check ci); code=$?
-if [ "$code" = 0 ]; then ok; else bad "branch-rules: reads require-up-to-date: no from GOAL.md (exit $code)" "$out"; fi
-out=$(AGENT_LOOP_RUN_DIR=$RUN br --check ci --require-up-to-date yes); code=$?
-if [ "$code" = 1 ]; then ok; else bad "branch-rules: --require-up-to-date yes wins over GOAL.md (exit $code)" "$out"; fi
+if [ "$code" = 0 ]; then ok; else bad "branch-rules: reads require-up-to-date: yes from GOAL.md (exit $code)" "$out"; fi
+out=$(AGENT_LOOP_RUN_DIR=$RUN br --check ci --require-up-to-date no); code=$?
+if [ "$code" = 1 ]; then ok; else bad "branch-rules: --require-up-to-date no wins over GOAL.md (exit $code)" "$out"; fi
 strict=$(AGENT_LOOP_RUN_DIR=$RUN "$HARNESS/branch-rules.sh" --print-ruleset --check ci | jq -c '[.rules[] | select(.type == "required_status_checks") | .parameters.strict_required_status_checks_policy]')
-if [ "$strict" = '[false]' ]; then ok; else bad "branch-rules: --print-ruleset follows GOAL.md's require-up-to-date: no" "$strict"; fi
+if [ "$strict" = '[true]' ]; then ok; else bad "branch-rules: --print-ruleset follows GOAL.md's require-up-to-date: yes" "$strict"; fi
 sed -i.bak '/require-up-to-date/d' "$RUN/GOAL.md"
 out=$(br --check ci --require-up-to-date maybe); code=$?
-if [ "$code" = 1 ]; then ok; else bad "branch-rules: a value that isn't no counts as yes (exit $code)" "$out"; fi
+if [ "$code" = 1 ]; then ok; else bad "branch-rules: a value that isn't yes counts as no (exit $code)" "$out"; fi
+cp "$BR/loose.json" "$BR/rules.json"
 
 echo '[]' > "$BR/rules.json"
 cat > "$BR/prot.json" <<'JSON'
-{"url":"x","required_pull_request_reviews":{},"required_conversation_resolution":{"enabled":true},"allow_force_pushes":{"enabled":false},"allow_deletions":{"enabled":false},"required_status_checks":{"strict":true,"contexts":["ci"],"checks":[{"context":"ci"}]},"enforce_admins":{"enabled":false}}
+{"url":"x","required_pull_request_reviews":{},"required_conversation_resolution":{"enabled":true},"allow_force_pushes":{"enabled":false},"allow_deletions":{"enabled":false},"required_status_checks":{"strict":false,"contexts":["ci"],"checks":[{"context":"ci"}]},"enforce_admins":{"enabled":false}}
 JSON
 out=$(br --check ci); code=$?
 if [ "$code" = 1 ] && [ "$(printf '%s\n' "$out" | grep '^missing:')" = "missing: branch protection binds admins" ]; then ok; else bad "branch-rules: classic protection read, admins not bound (exit $code)" "$out"; fi
+jq '.required_status_checks.strict = true' "$BR/prot.json" > "$BR/x" && mv "$BR/x" "$BR/prot.json"
+out=$(br --check ci); code=$?
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q "^missing: main's rules require an up-to-date branch"; then ok; else bad "branch-rules: classic protection's up-to-date rule is a gap by default (exit $code)" "$out"; fi
+out=$(br --check ci --require-up-to-date yes); code=$?
+if [ "$code" = 1 ] && [ "$(printf '%s\n' "$out" | grep '^missing:')" = "missing: branch protection binds admins" ]; then ok; else bad "branch-rules: classic protection's up-to-date rule is fine with require-up-to-date: yes (exit $code)" "$out"; fi
 cat > "$BR/prot.json" <<'JSON'
 {"url":"x","required_pull_request_reviews":{"bypass_pull_request_allowances":{"users":[{"login":"bot"}],"teams":[],"apps":[]}},"required_conversation_resolution":{"enabled":true},"allow_force_pushes":{"enabled":false},"allow_deletions":{"enabled":false},"required_status_checks":{"strict":true,"contexts":["ci"]},"enforce_admins":{"enabled":true}}
 JSON
