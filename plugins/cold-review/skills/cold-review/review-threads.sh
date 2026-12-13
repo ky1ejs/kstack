@@ -22,12 +22,12 @@ set -euo pipefail
 # Outputs one JSON object:
 #   {
 #     "pr":     { host, owner, repo, number },
-#     "review": { id, url, commit, body },
+#     "review": { id, url, commit, body, submittedAt },
 #     "resolvedKnown": true | false,
 #     "rounds": { full, delta },
 #     "threads": [ { commentId, reviewId, path, line, side, label,
 #                    originalLabel, body, url,
-#                    resolved, replies: [ { id, author, body } ] } ]
+#                    resolved, replies: [ { id, author, body, createdAt } ] } ]
 #   }
 # "label" is "blocking", "non-blocking" or null, read from the comment's
 # opening "**blocking**" or "**non-blocking**", unless a reply from the
@@ -36,9 +36,14 @@ set -euo pipefail
 # round 3). Anyone else's reply never changes it. "originalLabel" is the
 # comment's own.
 # "commentId" is the comment to reply to and the one resolve-thread.sh takes.
-# "reviewId" is the review that opened the thread. Replies are oldest first. "rounds" counts every cold
-# review on the PR, whatever REVIEW_ID says (lib/cold-reviews.jq): "full" is the
-# round the newest full review was, which ACTION.md's "From round 3" turns on.
+# "reviewId" is the review that opened the thread. Replies are oldest first.
+# "submittedAt" and "createdAt" are the host's UTC timestamps, so a reply
+# posted after the review compares later as a string. A reviewer posts its
+# re-labels before its review (REVIEW.md: From round 3), so a re-label newer
+# than the newest cold review came from a reviewer that posted none.
+# "rounds" counts every cold review on the PR, whatever REVIEW_ID says
+# (lib/cold-reviews.jq): "full" is the round the newest full review was, which
+# ACTION.md's "From round 3" turns on.
 #
 # Requires: gh (authenticated), jq
 
@@ -150,7 +155,7 @@ jq -n -L "$JQ_LIB" \
              else null end;
   {
     pr: {host: $host, owner: $owner, repo: $repo, number: $number},
-    review: ($review[0] | {id, url: .html_url, commit: .commit_id, body: (.body // "")}),
+    review: ($review[0] | {id, url: .html_url, commit: .commit_id, body: (.body // ""), submittedAt: .submitted_at}),
     resolvedKnown: $known,
     rounds: $rounds[0],
     threads: [
@@ -169,7 +174,7 @@ jq -n -L "$JQ_LIB" \
         url: .html_url,
         resolved: (if $known then ($resolved[0][(.id | tostring)] // false) else null end),
         replies: [$all[0][] | select(.in_reply_to_id == $c.id)] | sort_by(.id)
-                 | map({id, author: .user.login, body: (.body // "")})
+                 | map({id, author: .user.login, body: (.body // ""), createdAt: .created_at})
       }
     ]
   }'
