@@ -1,35 +1,36 @@
 ---
 name: engineering
-description: Engineering rules, each with its reason; three are required in every repo. Use when writing or changing code, starting a project or repo, changing a repo's settings, adding or upgrading a dependency, working through Dependabot or Renovate pull requests, setting up or changing CI, the build or a release, adding or changing a token or secret, adding a platform service, writing a repo's agent guidance, or reviewing a pull request. Covers shipping (update channel, release checks, notes, crash reporting), the repository (pinned toolchain, scripts, README screenshots, Git LFS, decision records), dead code checks, dependencies and major updates, API schemas with generated server and client code, CI that tests only affected targets, designing so an agent can verify its work (fake data, services behind interfaces), least-privilege tokens and secrets, GitHub repo setup (rulesets, review gate, Actions, Dependabot), and iOS and macOS setup (generated Xcode project, signing, notarization, entitlements, modules).
+description: Engineering rules, each with its reason; four are required in every repo. Use when writing or changing code, starting a project or repo, changing a repo's settings, adding or upgrading a dependency, working through Dependabot or Renovate pull requests, setting up or changing CI, the build or a release, adding or changing a token or secret, adding a platform service, writing a repo's agent guidance, or reviewing a pull request. Covers shipping (update channel, forced updates, release checks, notes, crash reporting), the repository (pinned toolchain, scripts, README screenshots, Git LFS, decision records), dead code checks, dependencies and major updates, API schemas with generated server and client code, CI that tests only affected targets, design for verification (fake data, services behind interfaces), least-privilege tokens and secrets, GitHub repo setup (rulesets, review gate, Actions, Dependabot), and iOS and macOS setup (generated Xcode project, signing, notarization, entitlements, modules).
 ---
 
 # Engineering rules
 
-Defaults for agents and people starting or extending a project, and three rules every repo follows (Required rules, below). Each rule carries its reason, so you can tell when a default doesn't apply.
+Defaults for agents and people starting or extending a project, and four rules every repo follows (Required rules, below). Each rule carries its reason, so you can tell when a default doesn't apply.
 
 Read only the area your task touches. Each file beside this one is one area:
 
 | File | Read it when the task touches |
 |---|---|
-| `any-tech.md` | any project: shipping and releases, the repo's layout and scripts, dead code, API schemas and generated code, CI and which targets it tests, dependencies, testability, tokens and secrets |
+| `any-tech.md` | any project: shipping and releases, forced updates for installed clients, the repo's layout and scripts, dead code, API schemas and generated code, CI and which targets it tests, dependencies, testability, tokens and secrets |
 | `github.md` | a repository on GitHub: its settings, rulesets, how pull requests get approved and labelled, Actions permissions, environments and secrets, Dependabot. `github-setup.md` has the commands that apply it |
 | `dependency-updates.md` | an update pull request that waits for a person (a major, an action CI runs, a stuck minor) or a major upgrade: the procedure to group, read, adopt, get CI green and hand over. Read the Dependencies sections of `any-tech.md` and `github.md` too |
-| `apple.md` | an iOS or macOS app: the Xcode project, signing, notarization, distribution, entitlements, platform services. Read `any-tech.md` too |
+| `apple.md` | an iOS or macOS app: the Xcode project, signing, notarization, distribution, the forced update screen, entitlements, platform services. Read `any-tech.md` too |
 | `apple-modules.md` | an iOS or macOS app's modules: adding or splitting a module, what it makes public, adding a target such as an extension, widget, watch app or App Clip, a module's resources, tests, fakes and previews. Read `apple.md` too |
 
 ## Required rules
 
-Three rules hold in every repo, whether or not the repo adopts them, and each is marked **Required** where it is written in `any-tech.md`:
+Four rules hold in every repo, whether or not the repo adopts them, and each is marked **Required** where it is written in `any-tech.md`:
 
 - **Dead code:** CI fails on dead code in every app, service and package (Dead code).
 - **APIs:** every API you own that goes over the network is declared in a schema, and both the server's and the clients' code are generated from it (APIs).
 - **CI:** a pull request builds and tests only the targets its change affects, and a schema change tests the server and every client (CI).
+- **Forced updates:** every client installed on devices you don't control checks at launch whether its version is still supported and shows a blocking update screen when it isn't, from its first build that reaches a user (Forced updates).
 
 Their reasons cost more to rediscover than the rules cost to follow, so they don't bend case by case:
 
 - **An agent doesn't depart from a required rule on its own judgment,** even where its reason seems not to hold. It asks the person who owns the repo. Only that person decides to depart, and the choice goes in the repo's decision records, or its agent guidance, naming the rule and the reason. That written departure is the only way a repo departs, so "the repo's own guidance wins" (below) applies to a required rule only where the guidance names it.
 - **A repo that doesn't meet one yet isn't blocked by it.** Bring the part your task touches up to the rule when that fits in your change, such as the dead code check for the package you are adding. Otherwise name the gap in the pull request as a follow-up.
-- **New work meets them from its first pull request.** A new app, service, package or API arrives with its dead code check, its schema and generated code, and its place in CI's map of targets.
+- **New work meets them from its first pull request.** A new app, service, package or API arrives with its dead code check, its schema and generated code, and its place in CI's map of targets, and a new client arrives with its version check and update screen.
 
 ## How to apply them
 
