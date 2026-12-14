@@ -22,6 +22,14 @@ Rules for Apple-platform apps. `any-tech.md` applies too. Splitting an app into 
 - **Verify the shipped artifact in the release job.** Run `codesign --verify`, `stapler validate` and `spctl --assess` on each archive and disk image, and fail the release if any fails. A signing or notarization fault otherwise shows up only when a user's Mac refuses to open the app.
 - **Distribute macOS apps as a disk image with a drag-to-Applications window**, plus a zip for the updater. The disk image shows a first-time user where the app goes, so it isn't run from Downloads; updaters such as Sparkle install most reliably from a zip.
 
+## Forced updates
+
+`any-tech.md` (Forced updates) has the rule; these are the Apple parts.
+
+- **Compare against `CFBundleShortVersionString`, and set the minimum per platform.** It is the version users see and it only goes up, so compare it part by part. `CFBundleVersion`, the build number, only has to be unique within one version, so compare it only if the repo keeps it rising across every version, such as from the CI run number. Send both with the platform: the build number tells two builds of one version apart. An iOS app and its Mac version can ship on different schedules, so one minimum for both would lock out one of them or neither.
+- **Point the update button at the build's own install source.** An App Store build opens its App Store page, a macOS build with Sparkle starts Sparkle's update check, and a TestFlight build sends the user to TestFlight.
+- **Put the version check in a services module, behind a protocol, with the screen in shared UI.** The app, and any extension or widget that calls the API, reach it from one place, and tests and previews use a fake (`apple-modules.md`). An extension or widget can't show a blocking screen, so it shows the "update the app" state instead.
+
 ## Platform services
 
 - **Put the keychain, notifications, launch-at-login and similar services behind protocols.** Tests must not write to the real keychain, post real notifications or register login items, least of all on a shared machine.

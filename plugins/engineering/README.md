@@ -1,6 +1,6 @@
 # engineering
 
-Engineering defaults for starting or extending a project, each with the reason behind it: shipping, the repository, dead code, APIs, CI, dependencies, designing so an agent can verify its own work, security, GitHub repository setup, and iOS and macOS setup. Three of them are required in every repo, not defaults: dead code checks on every app and service, APIs declared in a schema with server and client code generated from it, and CI that tests only the targets a change affects, with a schema change testing every side. `SKILL.md` (Required rules) and [decision record 0015](../../docs/decisions/0015-engineering-required-rules.md) say how they differ.
+Engineering defaults for starting or extending a project, each with the reason behind it: shipping, the repository, dead code, APIs, CI, dependencies, designing so an agent can verify its own work, security, GitHub repository setup, and iOS and macOS setup. Four of them are required in every repo, not defaults: dead code checks on every app and service, APIs declared in a schema with server and client code generated from it, CI that tests only the targets a change affects, with a schema change testing every side, and a forced update screen with a version check at launch in every client installed on devices you don't control. `SKILL.md` (Required rules) and decision records [0015](../../docs/decisions/0015-engineering-required-rules.md) and [0019](../../docs/decisions/0019-engineering-forced-updates-required.md) say how they differ.
 
 The rules are plain text in one skill. They reach a session in four ways, and none of them needs the agent loop's harness:
 
@@ -23,11 +23,11 @@ engineering/
   cursor/hooks.json                 empty, so Cursor runs none of the other agents' hooks
   skills/engineering/
     SKILL.md                        the index: which area to read, how to apply and review the rules
-    any-tech.md                     shipping, repository, dead code, APIs, CI, dependencies, design for verification, security
+    any-tech.md                     shipping, repository, dead code, APIs, forced updates, CI, dependencies, design for verification, security
     dependency-updates.md           procedure for majors and other updates that wait for a person
     github.md                       GitHub: settings, rulesets, review gate and approver app, pull request labels, Actions, environments, Dependabot
     github-setup.md                 the commands that apply github.md to a repo, in order
-    apple.md                        iOS and macOS: project, signing, release, platform services
+    apple.md                        iOS and macOS: project, signing, release, forced updates, platform services
     apple-modules.md                iOS and macOS modules: one local Swift package, splitting, access control, extension-safe code, targets that link a subset, resources, tests and previews
   checks/                           optional scripts a repo copies in or a person runs (below)
     verify-release-artifacts.sh     every expected artifact exists; Apple ones signed, stapled, accepted
@@ -141,7 +141,7 @@ It prints `current`, `differs` or `can't read` for each file with a `Source:` li
 | Pin each dependency to an exact version or revision | `check-actions-pinned.sh` for GitHub Actions (commit SHA) and `docker://` images (`@sha256:` digest); package managers' own lockfile checks for the rest |
 | Required: CI fails on dead code in every app, service and package | `check-dead-code.sh`: each `package.json`, `go.mod`, XcodeGen, Tuist or Swift package project and committed `.xcodeproj` has its checker set up, and a workflow runs a checker for each of those stacks. Other stacks are printed as notes, not failures. The checkers themselves run in `templates/dead-code/dead-code.yml` |
 
-No script checks the other two required rules. Whether an API's code is generated from its schema, and whether CI's map of targets misses a dependency, depend on each repo's layout, which a generic script can't read; the cold reviewer checks both, and `templates/affected-ci.yml` gives CI the safe layout. One part of the CI rule doesn't depend on layout, no `paths:` filter on a workflow a required check comes from, but which checks are required lives in the ruleset, which CI's token can't read, and a filter on a workflow nothing requires is harmless. So no script flags filters; review does. These scripts don't cover the other rules yet either, though some could be scripted later, such as strict concurrency and pinning the project generator and toolchain versions. Until then the cold reviewer checks them on every pull request. Two Security rules sit in the repo host's settings rather than in CI: restricting the signing environment to the default branch, and withholding pull request credentials from forks. On GitHub, `check-github-repo.sh` checks both.
+No script checks the other three required rules. Whether an API's code is generated from its schema, whether CI's map of targets misses a dependency, and whether a client checks its version at launch and on the server's refusal, depend on each repo's layout and code, which a generic script can't read; the cold reviewer checks all three, and `templates/affected-ci.yml` gives CI the safe layout. One part of the CI rule doesn't depend on layout, no `paths:` filter on a workflow a required check comes from, but which checks are required lives in the ruleset, which CI's token can't read, and a filter on a workflow nothing requires is harmless. So no script flags filters; review does. These scripts don't cover the other rules yet either, though some could be scripted later, such as strict concurrency and pinning the project generator and toolchain versions. Until then the cold reviewer checks them on every pull request. Two Security rules sit in the repo host's settings rather than in CI: restricting the signing environment to the default branch, and withholding pull request credentials from forks. On GitHub, `check-github-repo.sh` checks both.
 
 ## Checking a GitHub repo's settings
 
