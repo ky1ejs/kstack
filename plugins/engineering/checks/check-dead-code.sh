@@ -134,7 +134,9 @@ if [ "$PARTS" -gt 0 ]; then
   WORD='(^|[^A-Za-z0-9_-])dead-code([^A-Za-z0-9_-]|$)'
   PM='(^|[^A-Za-z0-9_-])(npm|pnpm|yarn|bun|npx)[[:space:]]'
   GRAPH='(^|[^A-Za-z0-9_-])(nx|turbo)[[:space:]]'
-  DC=$(printf '%s\n' "$WF" | grep -E "$WORD")
+  # Split each line into its commands (&&, ||, ;, |), so a package manager in
+  # one command (npm ci && make dead-code) doesn't decide another's stack.
+  DC=$(printf '%s\n' "$WF" | awk '{ gsub(/&&|\|\||;|\|/, "\n"); print }' | grep -E "$WORD")
   ANY=0 JS=0
   if printf '%s\n' "$DC" | grep -E "$PM" | grep -Evq "$GRAPH"; then JS=1; fi
   if printf '%s\n' "$DC" | grep -Ev "$PM" | grep -q .; then ANY=1; fi

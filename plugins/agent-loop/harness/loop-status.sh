@@ -102,6 +102,88 @@ if [ -n "$failed" ]; then
 fi
 
 echo
+echo "\$ run settings"
+# GOAL.md is locked once the run starts, so a change merged to
+# .loop/settings.md, or a new harness default, doesn't reach this run. The
+# differences are printed for the loop to raise with the human, who edits
+# GOAL.md (LOOP.md: Keeping settings current). They don't count against done.
+marker_line() {
+  if [ -n "${AGENT_LOOP_RUN_DIR:-}" ]; then
+    echo "  named by AGENT_LOOP_RUN_DIR"
+  elif common=$(al_common_dir "$DIR") && [ -n "$common" ]; then
+    echo "  marker: $common/loop/active (stays after the run stops; the human removes it)"
+  fi
+}
+if [ -z "$AL_RUN_DIR" ]; then
+  echo "  (no run: no loop/active marker in this clone)"
+elif [ ! -f "$AL_RUN_DIR/GOAL.md" ]; then
+  echo "  run folder: $AL_RUN_DIR has no GOAL.md, but the hooks stay on while it is named"
+  marker_line
+else
+  echo "  run folder: $AL_RUN_DIR"
+  marker_line
+  repo_settings=""; settings_seen=""
+  if settings=$(gh api -H "Accept: application/vnd.github.raw" "repos/{owner}/{repo}/contents/.loop/settings.md?ref=$main" 2>&1); then
+    repo_settings=$(mktemp) || exit 2
+    settings_seen=1
+    printf '%s\n' "$settings" > "$repo_settings"
+  else
+    echo "  couldn't read .loop/settings.md on $main, so only defaults are compared: $(printf '%s' "$settings" | head -n 1)"
+  fi
+  report=$(al_settings_report "$AL_RUN_DIR/GOAL.md" "$repo_settings")
+  [ -z "$repo_settings" ] || rm -f "$repo_settings"
+  if [ -z "$report" ]; then
+    echo "  GOAL.md is current"
+  else
+    printf '%s\n' "$report" | sed 's/^/  /'
+    # Every commit to .loop/settings.md on main since the run started (the
+    # marker's time), each with the PR it came from and whether that PR's
+    # branch is a loop branch, so a loosening a loop PR merged is seen as one
+    # before the human copies it into GOAL.md. A later commit can't hide it.
+    if [ -n "$settings_seen" ]; then
+      since=""
+      if [ -z "${AGENT_LOOP_RUN_DIR:-}" ] && common=$(al_common_dir "$DIR") && [ -f "$common/loop/active" ]; then
+        since=$(date -u -r "$common/loop/active" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) || since=""
+      fi
+      # A failed read is said as one: an empty list would read as "nothing
+      # changed since the run started", which LOOP.md treats as an override.
+      jq_commit='.[] | "\(.sha) \(.commit.author.date) \(.commit.message | split("\n")[0])"'
+      if [ -n "$since" ]; then
+        if ! changes=$(gh api "repos/{owner}/{repo}/commits?path=.loop/settings.md&sha=$main&since=$since&per_page=30" --jq "$jq_commit" 2>&1); then
+          echo "  couldn't read .loop/settings.md's commits on $main since the run started ($since), so whether these lines changed since then is unknown: $(printf '%s' "$changes" | head -n 1)"
+          changes=""
+        elif [ -z "$changes" ]; then
+          echo "  .loop/settings.md hasn't changed on $main since the run started ($since)"
+        else
+          echo "  .loop/settings.md commits on $main since the run started ($since):"
+        fi
+      else
+        if ! changes=$(gh api "repos/{owner}/{repo}/commits?path=.loop/settings.md&sha=$main&per_page=5" --jq "$jq_commit" 2>&1); then
+          echo "  couldn't read .loop/settings.md's commits on $main or when the run started: $(printf '%s' "$changes" | head -n 1)"
+          changes=""
+        elif [ -n "$changes" ]; then
+          echo "  .loop/settings.md's newest commits on $main (couldn't read when the run started):"
+        fi
+      fi
+      printf '%s\n' "$changes" | while read -r sha when subject; do
+        [ -n "$sha" ] || continue
+        if ! pr=$(gh api "repos/{owner}/{repo}/commits/$sha/pulls" --jq '.[0] | "\(.number) \(.head.ref)"' 2>/dev/null); then
+          pr="unread"
+        fi
+        case "$pr" in
+          unread) from="couldn't read its PR" ;;
+          ""|null*) from="no PR found" ;;
+          *" $prefix"*) from="PR #${pr%% *} from ${pr#* }, a loop branch" ;;
+          *) from="PR #${pr%% *} from ${pr#* }" ;;
+        esac
+        echo "    ${sha:0:7} $when $subject ($from)"
+      done
+    fi
+    echo "  GOAL.md is locked: these reach the run only when the human edits it"
+  fi
+fi
+
+echo
 echo "\$ open PRs on $prefix branches"
 if prs=$(gh pr list --state open --limit 100 --json number,headRefName,isDraft,title --jq ".[] | select(.headRefName | startswith(\"$prefix\")) | \"#\(.number)\t\(.headRefName)\t\(if .isDraft then \"draft\" else \"ready\" end)\t\(.title)\"" 2>&1); then
   if [ -z "$prs" ]; then

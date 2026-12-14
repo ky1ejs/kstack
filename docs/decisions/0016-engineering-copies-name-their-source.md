@@ -1,4 +1,4 @@
-# 0015: Files a repo copies from the engineering plugin name their source, and the AGENTS.md line names no tasks
+# 0016: Files a repo copies from the engineering plugin name their source, and the AGENTS.md line names no tasks
 
 Date: 2026-12-13
 

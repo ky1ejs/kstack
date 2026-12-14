@@ -389,6 +389,11 @@ for cmd in "pnpm -r run dead-code" "pnpm --filter web dead-code" "npm run --work
   expect "TypeScript and Go, a package script with flags counts for TypeScript only: $cmd" 1 "$D" "$R"
 done
 
+for cmd in "npm ci && make dead-code" "pnpm install && just dead-code" "pnpm install; make dead-code"; do
+  dc_ts_go "$cmd"
+  expect "TypeScript and Go, an install then a make or just target counts for every stack: $cmd" 0 "$D" "$R"
+done
+
 dc_ts_go "pnpm knip"
 printf 'jobs:\n  ci:\n    needs: # gates\n      - lint\n\n      - "dead-code" # checker\n    steps:\n      - run: echo ok\n  call:\n    uses: ./.github/workflows/dead-code.yml\n' >"$R/.github/workflows/gate.yml"
 commit_all "$R"

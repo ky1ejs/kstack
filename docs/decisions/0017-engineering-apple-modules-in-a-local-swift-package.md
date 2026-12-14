@@ -1,4 +1,4 @@
-# 0016: Apple-platform apps keep their modules in one local Swift package, extension-safe by default
+# 0017: Apple-platform apps keep their modules in one local Swift package, extension-safe by default
 
 Date: 2026-12-13
 
