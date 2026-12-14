@@ -26,6 +26,10 @@ expect() { # expect <name> <want exit> <command...>
   fi
 }
 
+expect_out() { # expect_out <name> <text the last run printed>
+  if grep -Fq -- "$2" "$WORK/out"; then PASS=$((PASS + 1)); else FAILS=$((FAILS + 1)); echo "FAIL: $1 (no \"$2\")"; sed 's/^/    /' "$WORK/out"; fi
+}
+
 # Stub tools. STUB_OS sets uname -s; FAIL_<TOOL>=1 makes a tool fail.
 BIN="$WORK/bin"
 mkdir -p "$BIN"
@@ -58,6 +62,7 @@ cat >"$BIN/unzip" <<'STUB'
 case "$2" in *noapp*) echo "notes.txt" ;; *) printf 'Example.app/\nExample.app/Contents/\n' ;; esac
 STUB
 chmod +x "$BIN"/*
+REAL_SWIFT=$(command -v swift 2>/dev/null || true)
 export PATH="$BIN:$PATH"
 
 # verify-release-artifacts.sh
@@ -424,6 +429,228 @@ commit_all "$R"
 expect "repo with no code" 0 "$D" "$R"
 expect "dead code check outside a git checkout" 2 "$D" "$WORK/artifacts"
 
+# check-swift-modules.sh, with a stub swift that prints the stub-dump.json in
+# the package's folder, and with the real swift when it's installed.
+S="$CHECKS/check-swift-modules.sh"
+in_dir() { (cd "$1" && shift && "$@"); }
+# A dump-package target: sm_target <name> <type> <safe 0|1> [dependency...]
+sm_target() {
+  local name=$1 type=$2 safe=$3 deps="" d settings="[]"
+  shift 3
+  for d in "$@"; do deps="$deps${deps:+,}{\"byName\":[\"$d\",null]}"; done
+  [ "$safe" = 1 ] && settings='[{"kind":{"unsafeFlags":{"_0":["-application-extension"]}},"tool":"swift"}]'
+  printf '{"name":"%s","type":"%s","dependencies":[%s],"settings":%s,"resources":[],"exclude":[]}' "$name" "$type" "$deps" "$settings"
+}
+# sm_dump <dir> <target json>...: a manifest with those targets and a
+# product for each regular one
+sm_dump() {
+  local dir=$1 targets products
+  shift
+  mkdir -p "$dir"
+  targets=$(printf '%s,' "$@"); targets="[${targets%,}]"
+  products=$(echo "$targets" | jq -c '[.[] | select(.type == "regular") | {name, targets: [.name], type: {library: ["automatic"]}, settings: []}]')
+  printf '{"name":"Modules","products":%s,"targets":%s,"toolsVersion":{"_version":"5.9.0"}}\n' "$products" "$targets" >"$dir/stub-dump.json"
+}
+cat >"$BIN/swift" <<'STUB'
+#!/usr/bin/env bash
+[ "$1 $2" = "package dump-package" ] || { echo "stub swift: $*" >&2; exit 64; }
+[ -f stub-dump.json ] || { echo "error: Could not find Package.swift" >&2; exit 1; }
+cat stub-dump.json
+STUB
+chmod +x "$BIN/swift"
+good_modules() { # good_modules: a repo whose package follows the rules
+  new_repo "$R"
+  sm_dump "$R/Modules" \
+    "$(sm_target Core regular 1)" \
+    "$(sm_target Keychain regular 1 Core)" \
+    "$(sm_target KeychainLive regular 0 Keychain)" \
+    "$(sm_target ShareFeature regular 1 Core Keychain)" \
+    "$(sm_target SettingsFeature regular 0 Core KeychainLive)" \
+    "$(sm_target AppRoot regular 0 ShareFeature SettingsFeature)" \
+    "$(sm_target CoreTesting regular 1 Core)" \
+    "$(sm_target CoreTests test 0 Core CoreTesting)" \
+    "$(sm_target KeychainTests test 0 Keychain)" \
+    "$(sm_target KeychainLiveTests test 0 KeychainLive)" \
+    "$(sm_target ShareFeatureTests test 0 ShareFeature CoreTesting)" \
+    "$(sm_target SettingsFeatureTests test 0 SettingsFeature)" \
+    "$(sm_target AppRootTests test 0 AppRoot)"
+  echo '// swift-tools-version:5.9' >"$R/Modules/Package.swift"
+  cat >"$R/project.yml" <<'YML'
+name: App
+packages:
+  Modules:
+    path: Modules
+targets:
+  App:
+    type: application
+    dependencies:
+      - package: Modules
+        product: AppRoot
+  ShareExtension:
+    dependencies:
+      - package: Modules
+        products:
+          - ShareFeature
+          - Core
+    type: app-extension
+  Widget:
+    type: "app-extension"
+    dependencies:
+      - package: Modules
+        products: [Core, Keychain]   # shared data
+      - target: App
+YML
+  commit_all "$R"
+}
+
+good_modules
+expect "modules that follow the rules" 0 in_dir "$R" "$S"
+expect_out "checks an extension's block list of products" "app extension ShareExtension links ShareFeature, which is extension-safe"
+expect_out "checks an extension's inline list of products" "app extension Widget links Keychain, which is extension-safe"
+expect "a package named on the command line" 0 in_dir "$R" "$S" Modules
+
+good_modules
+sm_dump "$R/Modules" "$(sm_target Core regular 1 KeychainLive)" "$(sm_target KeychainLive regular 0)" \
+  "$(sm_target CoreTests test 0 Core)" "$(sm_target KeychainLiveTests test 0 KeychainLive)"
+commit_all "$R"
+expect "extension-safe module on an unsafe one" 1 in_dir "$R" "$S"
+expect_out "names the unsafe dependency" "extension-safe module Core depends on KeychainLive"
+
+good_modules
+sm_dump "$R/Modules" "$(sm_target ShareFeature regular 1 SettingsFeature)" "$(sm_target SettingsFeature regular 1)" \
+  "$(sm_target AppRoot regular 0 ShareFeature)"
+commit_all "$R"
+expect "feature on a feature" 1 in_dir "$R" "$S"
+expect_out "names the feature dependency" "ShareFeature depends on feature module SettingsFeature"
+if grep -q "AppRoot depends" "$WORK/out"; then FAILS=$((FAILS + 1)); echo "FAIL: a Root module may depend on features"; else PASS=$((PASS + 1)); fi
+expect_out "notes a module with no test target" "note: Modules: AppRoot has no test target named AppRootTests"
+
+good_modules
+sm_dump "$R/Modules" "$(sm_target Core regular 1 CoreTesting)" "$(sm_target CoreTesting regular 1)" \
+  "$(sm_target CoreTests test 0 Core CoreTesting)"
+commit_all "$R"
+expect "shipping module on a Testing module" 1 in_dir "$R" "$S"
+expect_out "names the Testing dependency" "Core depends on CoreTesting"
+
+good_modules
+sed 's/product: AppRoot/product: SettingsFeature/; s/ShareFeature$/SettingsFeature/' "$R/project.yml" >"$R/p" && mv "$R/p" "$R/project.yml"
+commit_all "$R"
+expect "app extension linking an unsafe product" 1 in_dir "$R" "$S"
+expect_out "names the extension and module" "app extension ShareExtension links SettingsFeature, whose module SettingsFeature isn't compiled with -application-extension"
+if grep -q "extension App links" "$WORK/out"; then FAILS=$((FAILS + 1)); echo "FAIL: the app target isn't an extension"; else PASS=$((PASS + 1)); fi
+
+good_modules
+printf 'name: App\ninclude:\n  - targets.yml\npackages:\n  Mods:\n    path: ./Modules/\ntargets:\n  Ext:\n    type: app-extension\n    dependencies:\n      - package: Mods\n' >"$R/project.yml"
+commit_all "$R"
+expect "extension linking a product the package lacks" 0 in_dir "$R" "$S"
+expect_out "notes the missing product" "Ext links Mods, which Modules/Package.swift doesn't declare as a product"
+expect_out "notes an include" "project.yml includes other files"
+
+good_modules
+sm_dump "$R/Modules" "$(sm_target Core regular 1 CoreMacros VendorSDK)" "$(sm_target CoreMacros macro 0)" \
+  "$(sm_target VendorSDK binary 0)" "$(sm_target CoreTests test 0 Core)"
+commit_all "$R"
+expect "extension-safe module on a macro and a binary target" 0 in_dir "$R" "$S"
+expect_out "notes the binary target for review" "extension-safe module Core depends on VendorSDK, a binary or system target"
+if grep -q "depends on CoreMacros" "$WORK/out"; then FAILS=$((FAILS + 1)); echo "FAIL: a macro target isn't a module to check"; else PASS=$((PASS + 1)); fi
+
+good_modules
+sm_dump "$R/Modules" "$(sm_target ShareFeature regular 1)" "$(sm_target ShareFeatureTesting regular 1 ShareFeature)" \
+  "$(sm_target ShareFeatureTests test 0 ShareFeature ShareFeatureTesting)"
+commit_all "$R"
+expect "a feature's Testing module on the feature" 0 in_dir "$R" "$S"
+
+good_modules
+printf 'packages:\n  Modules:\n    path: Modules\ntargets:\n  Ext:\n    dependencies:\n    - package: Modules\n      products:\n      - ShareFeature\n      - SettingsFeature\n    type: app-extension\n' >"$R/project.yml"
+commit_all "$R"
+expect "dependencies listed at the key's indent" 1 in_dir "$R" "$S"
+expect_out "reads each product of a compact list" "app extension Ext links SettingsFeature, whose module SettingsFeature isn't"
+expect_out "and the first product" "app extension Ext links ShareFeature, which is extension-safe"
+
+good_modules
+printf 'packages:\n  Modules:\n    path: Modules\ntargets:\n  Ext:\n    type: app-extension\n    dependencies: [{package: Modules, product: SettingsFeature}]\n' >"$R/project.yml"
+commit_all "$R"
+expect "dependencies in flow style" 0 in_dir "$R" "$S"
+expect_out "notes what it can't read" "note: project.yml: Ext lists its dependencies in flow style"
+
+new_repo "$R"
+echo readme >"$R/README.md"
+commit_all "$R"
+expect "repo with no package" 1 in_dir "$R" "$S"
+expect "outside a git checkout" 2 in_dir "$WORK/artifacts" "$S"
+good_modules
+echo '{' >"$R/Modules/stub-dump.json"
+expect "manifest that doesn't parse" 1 in_dir "$R" "$S"
+rm "$R/Modules/stub-dump.json"
+expect "manifest that swift can't read" 1 in_dir "$R" "$S"
+
+# The real swift: dump-package's JSON, and an unsafe flag in a package that
+# another depends on by path, which SwiftPM allows.
+if [ -n "$REAL_SWIFT" ]; then
+  new_repo "$R"
+  mkdir -p "$R/Modules/Sources/Core" "$R/Modules/Sources/CoreLive" "$R/Modules/Sources/ShareFeature" \
+    "$R/Modules/Tests/CoreTests" "$R/Modules/Tests/ShareFeatureTests" "$R/Modules/Tests/CoreLiveTests" \
+    "$R/Host/Sources/Host"
+  cat >"$R/Modules/Package.swift" <<'SWIFT'
+// swift-tools-version:5.9
+import PackageDescription
+
+let extensionSafe: [SwiftSetting] = [.unsafeFlags(["-application-extension"])]
+
+let package = Package(
+    name: "Modules",
+    platforms: [.iOS(.v17), .macOS(.v14)],
+    products: [
+        .library(name: "Core", targets: ["Core"]),
+        .library(name: "CoreLive", targets: ["CoreLive"]),
+        .library(name: "ShareFeature", targets: ["ShareFeature"]),
+    ],
+    targets: [
+        .target(name: "Core", swiftSettings: extensionSafe),
+        .target(name: "CoreLive", dependencies: ["Core"]),
+        .target(name: "ShareFeature", dependencies: [.target(name: "Core")], swiftSettings: extensionSafe),
+        .testTarget(name: "CoreTests", dependencies: ["Core"]),
+        .testTarget(name: "CoreLiveTests", dependencies: ["CoreLive"]),
+        .testTarget(name: "ShareFeatureTests", dependencies: ["ShareFeature"]),
+    ]
+)
+SWIFT
+  echo 'public struct Item { public init() {} }' >"$R/Modules/Sources/Core/Core.swift"
+  echo 'import Core
+public func liveItem() -> Item { Item() }' >"$R/Modules/Sources/CoreLive/CoreLive.swift"
+  echo 'import Core
+public func shareItem() -> Item { Item() }' >"$R/Modules/Sources/ShareFeature/ShareFeature.swift"
+  cat >"$R/Host/Package.swift" <<'SWIFT'
+// swift-tools-version:5.9
+import PackageDescription
+
+let package = Package(
+    name: "Host",
+    platforms: [.macOS(.v14)],
+    dependencies: [.package(path: "../Modules")],
+    targets: [.executableTarget(name: "Host", dependencies: [.product(name: "ShareFeature", package: "Modules")])]
+)
+SWIFT
+  echo 'import ShareFeature
+_ = shareItem()' >"$R/Host/Sources/Host/main.swift"
+  printf 'packages:\n  Modules:\n    path: Modules\ntargets:\n  Share:\n    type: app-extension\n    dependencies:\n      - package: Modules\n        product: ShareFeature\n' >"$R/project.yml"
+  commit_all "$R"
+  RSWIFT_PATH="$(dirname "$REAL_SWIFT"):$PATH"
+  real_swift() { PATH="$RSWIFT_PATH" "$@"; }
+  expect "real swift: modules that follow the rules" 0 real_swift in_dir "$R" "$S" Modules
+  expect_out "real swift: reads the unsafe flag" "Modules: ShareFeature is extension-safe"
+  expect_out "real swift: reads an extension's product" "app extension Share links ShareFeature, which is extension-safe"
+  sed 's/dependencies: \[.target(name: "Core")\]/dependencies: ["Core", "CoreLive"]/' "$R/Modules/Package.swift" >"$R/p" && mv "$R/p" "$R/Modules/Package.swift"
+  commit_all "$R"
+  expect "real swift: extension-safe module on an unsafe one" 1 real_swift in_dir "$R" "$S" Modules
+  expect_out "real swift: names the unsafe dependency" "extension-safe module ShareFeature depends on CoreLive"
+  git -C "$R" checkout -q HEAD~1 -- Modules/Package.swift
+  expect "real swift: a package may use an unsafe flag in a package it depends on by path" 0 \
+    real_swift swift build --package-path "$R/Host" -q
+else
+  echo "skipped: check-swift-modules.sh with the real swift (not installed)"
+fi
+
 # check-copies.sh, with a stub fetch that serves this plugin's own files by
 # their path under plugins/engineering/, and fails for any other address.
 C="$CHECKS/check-copies.sh"
@@ -566,9 +793,6 @@ good_repo() { # every setting as github.md wants it
   fix_file .github/dependabot.yml 'version: 2\nupdates:\n  - package-ecosystem: "github-actions"\n    directory: /\n    cooldown:\n      default-days: 7\n'
   fix 'repos/o/r/contents/.github/workflows?ref=main' '[{"type": "file", "name": "ci.yml", "path": ".github/workflows/ci.yml"}]'
   fix_file .github/workflows/ci.yml 'on: pull_request\npermissions:\n  contents: read\njobs: {}\n'
-}
-expect_out() { # expect_out <name> <text the last run printed>
-  if grep -Fq -- "$2" "$WORK/out"; then PASS=$((PASS + 1)); else FAILS=$((FAILS + 1)); echo "FAIL: $1 (no \"$2\")"; sed 's/^/    /' "$WORK/out"; fi
 }
 
 good_repo

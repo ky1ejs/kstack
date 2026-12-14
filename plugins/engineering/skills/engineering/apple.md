@@ -1,6 +1,6 @@
 # iOS and macOS
 
-Rules for Apple-platform apps. `any-tech.md` applies too.
+Rules for Apple-platform apps. `any-tech.md` applies too. Splitting an app into modules, and which modules each target links, is in `apple-modules.md`.
 
 ## Project
 

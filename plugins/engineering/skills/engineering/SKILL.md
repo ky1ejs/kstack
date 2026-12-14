@@ -1,6 +1,6 @@
 ---
 name: engineering
-description: Engineering rules, each with its reason; three are required in every repo. Use when writing or changing code, starting a project or repo, changing a repo's settings, adding or upgrading a dependency, working through Dependabot or Renovate pull requests, setting up or changing CI, the build or a release, adding or changing a token or secret, adding a platform service, writing a repo's agent guidance, or reviewing a pull request. Covers shipping (update channel, release checks, notes, crash reporting), the repository (pinned toolchain, scripts, README screenshots, Git LFS, decision records), dead code checks, dependencies and major updates, API schemas with generated server and client code, CI that tests only affected targets, designing so an agent can verify its work (fake data, services behind interfaces), least-privilege tokens and secrets, GitHub repo setup (rulesets, review gate, Actions, Dependabot), and iOS and macOS setup (generated Xcode project, signing, notarization, entitlements).
+description: Engineering rules, each with its reason; three are required in every repo. Use when writing or changing code, starting a project or repo, changing a repo's settings, adding or upgrading a dependency, working through Dependabot or Renovate pull requests, setting up or changing CI, the build or a release, adding or changing a token or secret, adding a platform service, writing a repo's agent guidance, or reviewing a pull request. Covers shipping (update channel, release checks, notes, crash reporting), the repository (pinned toolchain, scripts, README screenshots, Git LFS, decision records), dead code checks, dependencies and major updates, API schemas with generated server and client code, CI that tests only affected targets, designing so an agent can verify its work (fake data, services behind interfaces), least-privilege tokens and secrets, GitHub repo setup (rulesets, review gate, Actions, Dependabot), and iOS and macOS setup (generated Xcode project, signing, notarization, entitlements, modules).
 ---
 
 # Engineering rules
@@ -15,6 +15,7 @@ Read only the area your task touches. Each file beside this one is one area:
 | `github.md` | a repository on GitHub: its settings, rulesets, how pull requests get approved and labelled, Actions permissions, environments and secrets, Dependabot. `github-setup.md` has the commands that apply it |
 | `dependency-updates.md` | an update pull request that waits for a person (a major, an action CI runs, a stuck minor) or a major upgrade: the procedure to group, read, adopt, get CI green and hand over. Read the Dependencies sections of `any-tech.md` and `github.md` too |
 | `apple.md` | an iOS or macOS app: the Xcode project, signing, notarization, distribution, entitlements, platform services. Read `any-tech.md` too |
+| `apple-modules.md` | an iOS or macOS app's modules: adding or splitting a module, what it makes public, adding a target such as an extension, widget, watch app or App Clip, a module's resources, tests, fakes and previews. Read `apple.md` too |
 
 ## Required rules
 
