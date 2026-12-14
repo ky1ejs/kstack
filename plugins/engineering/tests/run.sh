@@ -599,6 +599,24 @@ expect_out "reads the flow package entry and every listed product" "app extensio
 expect_out "and the first listed product" "app extension Ext links Core, which is extension-safe"
 
 good_modules
+printf 'packages: {Modules: {path: Modules}}\ntargets:\n  Ext:\n    type: app-extension\n' >"$R/project.yml"
+commit_all "$R"
+expect "a packages section on one line" 0 in_dir "$R" "$S"
+expect_out "notes the packages section" "note: project.yml has packages: but no entry with a path this check could read"
+
+good_modules
+printf 'packages:\n  Modules:\n    path: Modules\ntargets:\n  Ext: {type: app-extension, dependencies: [{package: Modules, product: SettingsFeature}]}\n' >"$R/project.yml"
+commit_all "$R"
+expect "a target on one line" 0 in_dir "$R" "$S"
+expect_out "notes the target" "note: project.yml: Ext has a dependency in flow style"
+
+good_modules
+printf 'packages:\n  Modules:\n    path: Modules\ntargets: {Ext: {type: app-extension}}\n' >"$R/project.yml"
+commit_all "$R"
+expect "a targets section on one line" 0 in_dir "$R" "$S"
+expect_out "notes the targets section" "note: project.yml lists targets: in flow style"
+
+good_modules
 printf 'packages:\n  Pkgs: {url: https://example.invalid/x, from: 1.0.0}\ntargets:\n  Ext:\n    type: app-extension\n' >"$R/project.yml"
 commit_all "$R"
 expect "a spec whose packages have no path" 0 in_dir "$R" "$S"

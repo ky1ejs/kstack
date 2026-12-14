@@ -97,7 +97,7 @@ def safe: any(.settings[]? | select(.tool == "swift") | .. | strings; . == "-app
 # a path, "link<TAB>target<TAB>type<TAB>package<TAB>products" for each package
 # dependency of a target (products comma-separated, empty when the spec names
 # none), "include" when the spec includes other files, "pkgsect" when it has a
-# packages: section, and "unread", "templated" or "nolink" with a target's name
+# packages: section, "flowtargets" when targets: is in flow style, and "unread", "templated" or "nolink" with a target's name
 # when the reader can't see all of that target's links.
 xcodegen_links() {
   tr -d '\r' <"$1" | awk '
@@ -129,6 +129,8 @@ xcodegen_links() {
         flushpkg(); flushtarget()
         sect = keyof(line); secind = -1
         if (sect == "include") print "include"
+        if (sect == "packages" && val(line) != "") print "pkgsect"
+        if (sect == "targets" && val(line) != "") print "flowtargets"
         next
       }
       if (sect == "packages") {
@@ -148,6 +150,7 @@ xcodegen_links() {
       if (ind == secind) {
         flushtarget(); target = keyof(line)
         type = ""; propind = -1; indeps = 0; tunread = 0
+        if (val(line) ~ /^\{/) unread()
         next
       }
       if (propind < 0) propind = ind
@@ -225,6 +228,9 @@ EOF_PKG
         echo "note: $spec has packages: but no entry with a path this check could read"
       fi
       continue
+    fi
+    if echo "$links" | grep -qx flowtargets; then
+      echo "note: $spec lists targets: in flow style, which this check doesn't read"
     fi
     echo "$links" | grep -E "^(unread|templated|nolink)$TAB" | while IFS="$TAB" read -r kind target; do
       case "$kind" in
