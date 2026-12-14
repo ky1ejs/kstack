@@ -608,7 +608,19 @@ good_modules
 printf 'packages:\n  Modules:\n    path: Modules\ntargets:\n  Ext: {type: app-extension, dependencies: [{package: Modules, product: SettingsFeature}]}\n' >"$R/project.yml"
 commit_all "$R"
 expect "a target on one line" 0 in_dir "$R" "$S"
-expect_out "notes the target" "note: project.yml: Ext has a dependency in flow style"
+expect_out "notes the target" "note: project.yml: Ext is written in flow style"
+
+good_modules
+printf 'packages:\n  Modules:\n    path: Modules\nextbase: &extbase\n  type: app-extension\ntargets:\n  Ext:\n    <<: *extbase\n    dependencies:\n      - package: Modules\n        product: SettingsFeature\n' >"$R/project.yml"
+commit_all "$R"
+expect "a target whose type comes from a merge key" 0 in_dir "$R" "$S"
+expect_out "notes the unread type" "note: project.yml: Ext has no type this check could read"
+
+good_modules
+printf 'packages:\n  Modules:\n    path: Modules\ntargets:\n  Ext:\n    type: app-extension\n    dependencies:\n      - package: Modules\n        products:\n          [Core, SettingsFeature]\n' >"$R/project.yml"
+commit_all "$R"
+expect "a products flow list on the next line" 1 in_dir "$R" "$S"
+expect_out "reads that list" "app extension Ext links SettingsFeature, whose module SettingsFeature isn't"
 
 good_modules
 printf 'packages:\n  Modules:\n    path: Modules\ntargets: {Ext: {type: app-extension}}\n' >"$R/project.yml"
