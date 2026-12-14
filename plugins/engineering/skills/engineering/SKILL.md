@@ -24,7 +24,7 @@ Four rules hold in every repo, whether or not the repo adopts them, and each is 
 - **Dead code:** CI fails on dead code in every app, service and package (Dead code).
 - **APIs:** every API you own that goes over the network is declared in a schema, and both the server's and the clients' code are generated from it (APIs).
 - **CI:** a pull request builds and tests only the targets its change affects, and a schema change tests the server and every client (CI).
-- **Forced updates:** every client installed on devices you don't control checks at launch whether its version is still supported and shows a blocking update screen when it isn't, from its first build that reaches a user (Forced updates).
+- **Forced updates:** every client installed on devices you don't control checks at launch whether its version is still supported and shows a blocking update screen when it isn't, built in from the client's first pull request (Forced updates).
 
 Their reasons cost more to rediscover than the rules cost to follow, so they don't bend case by case:
 
