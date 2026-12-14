@@ -571,7 +571,75 @@ good_modules
 printf 'packages:\n  Modules:\n    path: Modules\ntargets:\n  Ext:\n    type: app-extension\n    dependencies: [{package: Modules, product: SettingsFeature}]\n' >"$R/project.yml"
 commit_all "$R"
 expect "dependencies in flow style" 0 in_dir "$R" "$S"
-expect_out "notes what it can't read" "note: project.yml: Ext lists its dependencies in flow style"
+expect_out "notes what it can't read" "note: project.yml: Ext has a dependency in flow style"
+
+good_modules
+printf 'packages:\n  Modules:\n    path: Modules\ntargets:\n  Ext:\n    type: app-extension\n    dependencies:\n      - {package: Modules, product: SettingsFeature}\n' >"$R/project.yml"
+commit_all "$R"
+expect "a dependency written as a flow mapping" 0 in_dir "$R" "$S"
+expect_out "notes the flow mapping" "note: project.yml: Ext has a dependency in flow style"
+
+good_modules
+printf 'packages:\n  Modules:\n    path: Modules\ntargetTemplates:\n  Extension:\n    type: app-extension\ntargets:\n  App:\n    type: application\n    dependencies:\n      - package: Modules\n  Ext:\n    templates: [Extension]\n' >"$R/project.yml"
+commit_all "$R"
+expect "a target typed by a template" 0 in_dir "$R" "$S"
+expect_out "notes the template" "note: project.yml: Ext uses templates:, which this check doesn't read"
+
+good_modules
+printf 'packages:\n  Modules:\n    path: Modules\ntargets:\n  App:\n    type: application\n    dependencies:\n      - package: Modules\n  Ext:\n    type: app-extension\n' >"$R/project.yml"
+commit_all "$R"
+expect "an extension with no package link" 0 in_dir "$R" "$S"
+expect_out "notes the extension" "note: project.yml: app extension Ext links no package this check could read"
+
+good_modules
+printf 'packages:\n  Modules: {path: Modules}\ntargets:\n  Ext:\n    type: app-extension\n    dependencies:\n      - package: Modules\n        products: [\n          Core,\n          SettingsFeature\n        ]\n' >"$R/project.yml"
+commit_all "$R"
+expect "a flow package entry and a products list over several lines" 1 in_dir "$R" "$S"
+expect_out "reads the flow package entry and every listed product" "app extension Ext links SettingsFeature, whose module SettingsFeature isn't"
+expect_out "and the first listed product" "app extension Ext links Core, which is extension-safe"
+
+good_modules
+printf 'packages: {Modules: {path: Modules}}\ntargets:\n  Ext:\n    type: app-extension\n' >"$R/project.yml"
+commit_all "$R"
+expect "a packages section on one line" 0 in_dir "$R" "$S"
+expect_out "notes the packages section" "note: project.yml has packages: but no entry with a path this check could read"
+
+good_modules
+printf 'packages:\n  Modules:\n    path: Modules\ntargets:\n  Ext: {type: app-extension, dependencies: [{package: Modules, product: SettingsFeature}]}\n' >"$R/project.yml"
+commit_all "$R"
+expect "a target on one line" 0 in_dir "$R" "$S"
+expect_out "notes the target" "note: project.yml: Ext is written in flow style"
+
+good_modules
+printf 'packages:\n  Modules:\n    path: Modules\nextbase: &extbase\n  type: app-extension\ntargets:\n  Ext:\n    <<: *extbase\n    dependencies:\n      - package: Modules\n        product: SettingsFeature\n' >"$R/project.yml"
+commit_all "$R"
+expect "a target whose type comes from a merge key" 0 in_dir "$R" "$S"
+expect_out "notes the unread type" "note: project.yml: Ext has no type this check could read"
+
+good_modules
+printf 'packages:\n  Modules:\n    path: Modules\ntargets:\n  Ext:\n    type: app-extension\n    dependencies:\n      - package: Modules\n        products:\n          [Core, SettingsFeature]\n' >"$R/project.yml"
+commit_all "$R"
+expect "a products flow list on the next line" 1 in_dir "$R" "$S"
+expect_out "reads that list" "app extension Ext links SettingsFeature, whose module SettingsFeature isn't"
+
+good_modules
+printf 'packages:\n  Modules:\n    path: Modules\ntargets: {Ext: {type: app-extension}}\n' >"$R/project.yml"
+commit_all "$R"
+expect "a targets section on one line" 0 in_dir "$R" "$S"
+expect_out "notes the targets section" "note: project.yml lists targets: in flow style"
+
+good_modules
+printf 'packages:\n  Pkgs: {url: https://example.invalid/x, from: 1.0.0}\ntargets:\n  Ext:\n    type: app-extension\n' >"$R/project.yml"
+commit_all "$R"
+expect "a spec whose packages have no path" 0 in_dir "$R" "$S"
+expect_out "notes it" "note: project.yml has packages: but no entry with a path this check could read"
+
+good_modules
+printf 'packages:\n  Modules:\n    path: Modules\ntargets:\n  Ext:\n    type: app-extension\n    dependencies:\n      - package: Modules\n        products:\n          - Core\n          - SettingsFeature # settings screen\n' >"$R/project.yml"
+commit_all "$R"
+expect "a commented product in a block list" 1 in_dir "$R" "$S"
+expect_out "still fails the unsafe product" "app extension Ext links SettingsFeature, whose module SettingsFeature isn't"
+if grep -q "links #\|links settings\|links screen" "$WORK/out"; then FAILS=$((FAILS + 1)); echo "FAIL: a comment's words aren't products"; else PASS=$((PASS + 1)); fi
 
 new_repo "$R"
 echo readme >"$R/README.md"

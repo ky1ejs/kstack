@@ -15,9 +15,10 @@
 # in the compiler, and a binary or system target can't take the flag.
 # It also prints notes, which don't fail: a module with no <Name>Tests test
 # target, an extension-safe module that depends on a binary or system target,
-# an extension that links a product the package doesn't declare, an extension
-# whose dependencies the reader couldn't parse (flow style), and a project.yml
-# with include: (included files aren't read). It can't read which
+# an extension that links a product the package doesn't declare, a target
+# whose links the reader can't see (a flow-style dependency, templates:, or an
+# extension with no package link read), and a project.yml with include:
+# (included files aren't read) or with packages: but no path it could read. It can't read which
 # products a Tuist project links; review covers those, and dependencies on
 # other packages' products.
 #
@@ -95,7 +96,10 @@ def safe: any(.settings[]? | select(.tool == "swift") | .. | strings; . == "-app
 # Reads an XcodeGen spec. Prints "pkg<TAB>name<TAB>path" for each package with
 # a path, "link<TAB>target<TAB>type<TAB>package<TAB>products" for each package
 # dependency of a target (products comma-separated, empty when the spec names
-# none), and "include" when the spec includes other files.
+# none), "include" when the spec includes other files, "pkgsect" when it has a
+# packages: section, "flowtargets" when targets: is in flow style, and
+# "unread", "flowtarget", "templated", "notype" or "nolink" with a target's name
+# when the reader can't see all of that target's links.
 xcodegen_links() {
   tr -d '\r' <"$1" | awk '
     function indent(s) { match(s, /^ */); return RLENGTH }
@@ -105,16 +109,20 @@ xcodegen_links() {
     function flushpkg() { if (pkg != "" && pkgpath != "") print "pkg\t" pkg "\t" pkgpath; pkg = ""; pkgpath = "" }
     function flushdep() {
       if (deppkg != "") { nl++; links[nl] = deppkg "\t" depprods }
-      deppkg = ""; depprods = ""; inprods = 0
+      deppkg = ""; depprods = ""; inprods = 0; inflow = 0
     }
     function flushtarget() {
       flushdep()
+      if (target != "" && type == "" && !tunread && !templated) print "notype\t" target
+      if (target != "" && type ~ /extension/ && nl == 0 && !tunread) print "nolink\t" target
       for (i = 1; i <= nl; i++) {
         split(links[i], parts, "\t")
         print "link\t" target "\t" type "\t" parts[1] "\t" parts[2]
       }
-      nl = 0; target = ""
+      nl = 0; target = ""; tunread = 0; templated = 0
     }
+    function unread() { if (!tunread) print "unread\t" target; tunread = 1 }
+    function addprods(v) { sub(/[ \t]+#.*$/, "", v); gsub(/[\[\]]/, "", v); n = split(v, ps, ","); for (j = 1; j <= n; j++) addprod(ps[j]) }
     function addprod(p) { p = strip(p); if (p == "") return; depprods = (depprods == "" ? p : depprods "," p) }
     /^[ \t]*#/ || /^[ \t]*$/ { next }
     {
@@ -123,11 +131,19 @@ xcodegen_links() {
         flushpkg(); flushtarget()
         sect = keyof(line); secind = -1
         if (sect == "include") print "include"
+        if (sect == "packages" && val(line) != "") print "pkgsect"
+        if (sect == "targets" && val(line) != "") print "flowtargets"
         next
       }
       if (sect == "packages") {
-        if (secind < 0) secind = ind
-        if (ind == secind) { flushpkg(); pkg = keyof(line); next }
+        if (secind < 0) { secind = ind; print "pkgsect" }
+        if (ind == secind) {
+          flushpkg(); pkg = keyof(line); v = val(line)
+          if (v ~ /^\{/ && match(v, /path:[ \t]*[^,}]+/)) {
+            pkgpath = substr(v, RSTART, RLENGTH); sub(/^path:[ \t]*/, "", pkgpath); pkgpath = strip(pkgpath)
+          }
+          next
+        }
         if (keyof(line) == "path") pkgpath = val(line)
         next
       }
@@ -135,7 +151,8 @@ xcodegen_links() {
       if (secind < 0) secind = ind
       if (ind == secind) {
         flushtarget(); target = keyof(line)
-        type = ""; propind = -1; indeps = 0
+        type = ""; propind = -1; indeps = 0; tunread = 0
+        if (val(line) ~ /^\{/) { print "flowtarget\t" target; tunread = 1 }
         next
       }
       if (propind < 0) propind = ind
@@ -144,22 +161,28 @@ xcodegen_links() {
         flushdep(); indeps = 0
         k = keyof(line)
         if (k == "type") type = val(line)
+        if (k == "templates") { print "templated\t" target; templated = 1 }
         if (k == "dependencies") {
           indeps = 1; depdash = -1
-          if (val(line) != "" && val(line) != "[]") print "unread\t" target
+          if (val(line) != "" && val(line) != "[]") unread()
         }
         next
       }
       if (!indeps) next
+      if (inflow) { addprods(line); if (line ~ /\]/) inflow = 0; next }
+      if (inprods && line ~ /^ *\[/) { addprods(line); if (line !~ /\]/) inflow = 1; next }
       isdash = (line ~ /^ *- /)
-      if (isdash && (depdash < 0 || ind == depdash)) { flushdep(); depdash = ind }
-      else if (isdash && inprods) { item = line; sub(/^ *- */, "", item); addprod(item); next }
+      if (isdash && (depdash < 0 || ind == depdash)) {
+        flushdep(); depdash = ind
+        if (line ~ /^ *- *\{/) { unread(); next }
+      }
+      else if (isdash && inprods) { item = line; sub(/^ *- */, "", item); sub(/[ \t]+#.*$/, "", item); addprod(item); next }
       k = keyof(line)
       if (k == "package") deppkg = val(line)
       else if (k == "product") { depprods = ""; addprod(val(line)) }
       else if (k == "products") {
-        v = val(line); gsub(/[\[\]]/, "", v)
-        n = split(v, ps, ","); for (j = 1; j <= n; j++) addprod(ps[j])
+        v = val(line); addprods(v)
+        if (v ~ /^\[/ && v !~ /\]/) inflow = 1
         inprods = 1
       }
       else inprods = 0
@@ -169,7 +192,8 @@ xcodegen_links() {
 }
 
 check_package() { # check_package <folder>
-  local pkgdir rel manifest specs spec specdir links names name path p target type pkg products product unsafe
+  local pkgdir rel manifest specs spec specdir links names name path p target type pkg products product unsafe kind
+  local -a prods
   pkgdir=$(abspath "$1") || { echo "FAIL: $1 isn't a folder"; return; }
   rel=${pkgdir#"$ROOTABS"/}
   [ "$pkgdir" = "$ROOTABS" ] && rel=.
@@ -202,16 +226,31 @@ check_package() { # check_package <folder>
     done <<EOF_PKG
 $(echo "$links" | grep "^pkg$TAB")
 EOF_PKG
-    [ -n "$names" ] || continue
-    echo "$links" | grep "^unread$TAB" | while IFS="$TAB" read -r _ target; do
-      echo "note: $spec: $target lists its dependencies in flow style, which this check doesn't read"
+    if [ -z "$names" ]; then
+      if echo "$links" | grep -qx pkgsect && ! echo "$links" | grep -q "^pkg$TAB"; then
+        echo "note: $spec has packages: but no entry with a path this check could read"
+      fi
+      continue
+    fi
+    if echo "$links" | grep -qx flowtargets; then
+      echo "note: $spec lists targets: in flow style, which this check doesn't read"
+    fi
+    echo "$links" | grep -E "^(unread|flowtarget|templated|notype|nolink)$TAB" | while IFS="$TAB" read -r kind target; do
+      case "$kind" in
+        flowtarget) echo "note: $spec: $target is written in flow style, which this check doesn't read" ;;
+        notype) echo "note: $spec: $target has no type this check could read, so it isn't checked as an app extension" ;;
+        unread) echo "note: $spec: $target has a dependency in flow style, which this check doesn't read" ;;
+        templated) echo "note: $spec: $target uses templates:, which this check doesn't read" ;;
+        nolink) echo "note: $spec: app extension $target links no package this check could read; check its dependencies" ;;
+      esac
     done
     while IFS="$TAB" read -r _ target type pkg products; do
       [ -n "$target" ] || continue
       case "$TAB$names" in *"$TAB$pkg$TAB"*) ;; *) continue ;; esac
       case "$type" in *extension*) ;; *) continue ;; esac
       [ -n "$products" ] || products=$pkg
-      for product in $(echo "$products" | tr ',' ' '); do
+      IFS=, read -r -a prods <<<"$products"
+      for product in "${prods[@]}"; do
         unsafe=$(echo "$manifest" | jq -r --arg p "$product" "$PRODUCT_RULE")
         if [ "$unsafe" = MISSING ]; then
           echo "note: $spec: $target links $product, which $rel/Package.swift doesn't declare as a product"
