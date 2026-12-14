@@ -1,0 +1,27 @@
+{
+  "description": "concise: prints the ruleset at session and subagent start, which Codex adds to the agent's context. It prints only where both PLUGIN_ROOT and CLAUDE_PLUGIN_ROOT are set, as Codex documents. Claude Code sets only CLAUDE_PLUGIN_ROOT and has the output style instead; the Copilot CLI sets only PLUGIN_ROOT. Never blocks.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"${PLUGIN_ROOT:-}\" ] && [ -n \"${CLAUDE_PLUGIN_ROOT:-}\" ] || exit 0; cat \"${PLUGIN_ROOT}/skills/concise/rules.md\" 2>/dev/null; exit 0",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"${PLUGIN_ROOT:-}\" ] && [ -n \"${CLAUDE_PLUGIN_ROOT:-}\" ] || exit 0; cat \"${PLUGIN_ROOT}/skills/concise/rules.md\" 2>/dev/null; exit 0",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

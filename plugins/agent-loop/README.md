@@ -34,6 +34,7 @@ agent-loop/
   hooks/hooks.json                   hook wiring for Claude Code and Codex
   cursor/hooks.json                  hook wiring for Cursor
   claude/commands/loop-start.md      Claude Code start command
+  cursor/commands/loop-start.md      Cursor start command
   templates/ci/loop-review.yml       repo-host check that parses the review verdict
 ```
 
@@ -85,7 +86,7 @@ In an interactive session, `/agent-loop:loop-start <goal>` starts or resumes the
 
 **Codex.** Install the plugin manually in the Codex desktop app, then review and trust its hooks: Codex supports plugin hooks only from a manual desktop install, and skips them until you trust them. Then its `/goal` works the same way: give it the condition above.
 
-**Cursor.** No start command yet. Ask the agent to use the `agent-loop` skill on the goal. A `stop` hook that keeps it going is planned (rule 4).
+**Cursor.** `/loop-start` followed by the goal starts or resumes the run, as in Claude Code. A `stop` hook that keeps it going is planned (rule 4).
 
 ### Checking for answers
 
@@ -178,11 +179,11 @@ Each rule below must hold even if the model gets it wrong, so it belongs in a ho
 | 3 | Parsed review verdict | LOOP.md step 7; cold-review's REVIEW.md: Summary | Script | Script | Script | Required check |
 | 4 | Done check, keep going | LOOP.md: Starting a run, When to stop | Stop hook or `/goal` | Stop hook or `/goal` | Stop hook | No |
 | 5 | Turn or budget limit | LOOP.md: Starting a run; GOAL.template.md: Run | Flag + stop hook | Token budget + stop hook | Stop hook | No |
-| 6 | Failure and review-cycle limits | LOOP.md: steps 6, 8, When to stop; GOAL.template.md: Limits | Hook (planned) | Unverified | Hook (planned) | No |
+| 6 | Failure and review-cycle limits | LOOP.md: steps 6, 8, When to stop; GOAL.template.md: Limits | Hook (planned) | Skills only | Hook (planned) | No |
 | 7 | Parallel task limit | LOOP.md step 5; GOAL.template.md: Limits | Hook (planned) | Setting (coarse) | Hook (planned) | No |
-| 8 | Model tier and escalation | LOOP.md step 6; GOAL.template.md: Models | Pinned agents (reviewer only so far); hook planned | Pinned agents (none shipped) | Pinned agents (none shipped); hook planned | No |
+| 8 | Model tier and escalation | LOOP.md step 6; GOAL.template.md: Models | Pinned reviewer; hook planned | Pinned reviewer, copied by hand | Pinned reviewer; hook planned | No |
 | 9 | Ask before a merge that deploys | LOOP.md: When to ask; GOAL.template.md: Repo | Merge gate | Merge gate | Merge gate | Environment approval |
-| 10 | Reviewer is read-only | cold-review's REVIEW.md: Rules | Agent tools + hook | Unverified | `readonly` agent | Comment-only identity |
+| 10 | Reviewer is read-only | cold-review's REVIEW.md: Rules | Agent tools + hook | Instructions only | Instructions only | Comment-only identity |
 | 11 | Author stays on its own branch, starts no subagents | LOOP.md step 6 | Hook + tool list | Hook; depth unverified | Hook; one nesting level | Partial |
 | 12 | Only remove the loop's own worktrees | LOOP.md: Worktrees | Hook | Hook | Hook | No |
 | 13 | Hooks cover subagents too | LOOP.md: Hard stops | Yes | Unverified | Unverified | n/a |
@@ -245,7 +246,7 @@ Any other workflow is the loop's to write. Weakening an existing check needs the
 **Script.** `harness/subagent-gate.sh` (planned, not built yet) reads the task's `loop-state` (`tries`, `review_cycle`) from the tracker and the latest verdict from `review-verdict.sh`, and refuses to start another author or reviewer on a task at a limit as LOOP.md's "Limits" defines it: `tries` at the failure limit, or `review_cycle` (full reviews only) at its limit when the next check would be another full review. An author is let through while the review that brought `review_cycle` to its limit isn't yet the task's `handled_review`, since that review is actioned before the task stops, and while it answers non-blocking findings. The author owns its task's status and stage, but only the parent writes these two counts, so an author can't reset its own limit. A hook can't tell which agent wrote a tracker field, so that split rests on the brief.
 
 - **Claude Code:** `PreToolUse` on the `Agent` tool runs the gate. Partial: the gate needs to know which task a subagent is for, so the parent must put the task ID in the description, and that's a convention the model has to follow.
-- **Codex:** has `SubagentStart`; whether it can deny isn't documented in what I read.
+- **Codex:** `SubagentStart` can't deny a subagent, so no gate is possible there. The limits rest on the skills.
 - **Cursor:** `subagentStart` can deny. Partial for the same reason as Claude Code.
 - **Repo host:** nothing.
 
@@ -261,10 +262,10 @@ Any other workflow is the loop's to write. Weakening an existing check needs the
 
 **Rule.** Small tasks get the fast tier, large tasks and every review the strong tier. No router model. A fast-tier task moves to the strong tier when CI fails twice or blocking findings remain after its first review cycle.
 
-- **All three agents:** define the authors and the reviewer as subagents with a pinned model (`model` in Claude Code and Cursor agent frontmatter, in Codex's agent TOML). Picking the right agent is then a name, not a model choice. Only the Claude Code reviewer agent ships so far, in the `cold-review` plugin; author agents for each tier are planned.
+- **All three agents:** the `cold-review` plugin ships a reviewer agent for each, with a pinned model (`model` in Claude Code and Cursor agent frontmatter, in Codex's agent TOML). Codex plugins can't ship agents, so Codex's is copied into `~/.codex/agents/` by hand. Authors get no pinned agents: `GOAL.md` sets their tier, and a pinned author agent would override it.
 - **Claude Code:** the `Agent` tool input includes `model`, so the subagent gate can check it against the task's size and escalation state. A permission rule like `Agent(model:opus)` can also gate it.
-- **Cursor:** `subagentStart` gate, if its input names the agent (not checked).
-- **Codex:** pinned agents only; a gate on the start is unverified.
+- **Cursor:** a `subagentStart` gate (planned). Its input has `subagent_type` and `subagent_model`, and it can deny.
+- **Codex:** the pinned reviewer only. `SubagentStart` can't deny.
 - The escalation decision itself (when to switch) stays in the skill; the gate only refuses a tier that contradicts the recorded state.
 
 ### 9. Ask before a merge that deploys
@@ -279,8 +280,8 @@ Any other workflow is the loop's to write. Weakening an existing check needs the
 **Rule.** The cold reviewer comments only: no commits, approvals, merges or resolved threads. It never sees the author's brief, report or reasoning.
 
 - **Claude Code:** the reviewer agent's `disallowedTools` (in the `cold-review` plugin) removes `Edit` and `Write`, and this plugin's hard-stop hook denies `git push`, `gh pr merge`, approvals and thread resolution when the hook input's `agent_type` is the reviewer. The hook reads a review's `--input` file before the command runs, so the reviewer must post it in a command of its own, and the file must be JSON. A `-F event=@file` value is read as the file's text, and `gh pr review` short flags with an `a` or `r` in them (`-a`, `-ab ok`, `-r=true`) are refused. Isolation is native: a subagent starts with a fresh context.
-- **Cursor:** `readonly: true` on the reviewer agent. Whether that blocks shell commands like `gh pr review --approve` isn't documented in what I read, so keep the hook too.
-- **Codex:** unverified whether a custom agent can be made read-only or whether hook input names the agent.
+- **Cursor:** the reviewer agent's instructions. `readonly: true` blocks file edits and every state-changing shell command, which would also stop the reviewer's temp worktree, test runs and posted review, so the agent ships without it. The hard-stop hook still runs, but `preToolUse` and `beforeShellExecution` input names no subagent, so it can't tell the reviewer from the parent. Isolation is native: a subagent starts with a clean context.
+- **Codex:** the reviewer agent's instructions. A custom agent can't be made read-only on its own, and `PreToolUse` input has no `agent_id` or `agent_type`, so the hook can't tell the reviewer from the parent. The hook matches `cold_reviewer`, Codex's way of writing the name, for when that changes.
 - **Repo host:** run reviews under a bot identity whose token can comment but not push or merge.
 
 ### 11. Author stays on its own branch and starts no subagents
@@ -319,18 +320,18 @@ These are judgment, or need the model's own reading, so no harness enforces them
 
 ## Not yet verified
 
-- Codex: whether `SubagentStart` can deny (rules 6 to 8), whether a custom agent can be read-only or is named in hook input (rule 10), and whether hooks fire inside subagents (rule 13).
-- Cursor: whether `readonly: true` also blocks shell commands such as approving a PR (rule 10), whether `subagentStart` input names the agent (rule 8), and whether hooks fire inside subagents (rule 13).
+- Codex: whether hooks fire inside subagents (rule 13), and whether the reviewer agent loads from `~/.codex/agents/` and runs on its pinned model (rule 8).
+- Cursor: whether hooks fire inside subagents (rule 13), whether the plugin's reviewer agent and `/loop-start` command load, and whether the reviewer runs on its pinned model or falls back to another (rule 8).
 - Claude Code: whether the `WorktreeRemove` event can block (rule 12), whether a plugin can ship permission deny rules (rule 1), and whether a `claude -p` session stays alive while only a background command is running ("Checking for answers").
 
 - Cursor: whether `.cursor-plugin/plugin.json` ships hooks through its `hooks` field, whether `CURSOR_PLUGIN_ROOT` is set for plugin hooks, and whether `failClosed` applies to every event in `cursor/hooks.json`. Not yet run in Cursor.
 - Codex: the hooks were written to its documented input and exit codes but not yet run in Codex. Codex runs them only once the user trusts the plugin's hooks.
 
-Until these are checked, each subagent's brief repeats the hard stops.
+Until these are checked, each subagent's brief repeats the hard stops. [The live tests](../../docs/live-tests.md) list how to check each one.
 
 ## Sources
 
-Read on 2026-12-09.
+Read on 2026-12-09, and again on 2026-12-14 for rules 6, 8, 10 and 11.
 
 - Claude Code: [hooks](https://code.claude.com/docs/en/hooks), [/goal](https://code.claude.com/docs/en/goal), [subagents](https://code.claude.com/docs/en/sub-agents), [permissions](https://code.claude.com/docs/en/permissions), [CLI](https://code.claude.com/docs/en/cli-reference)
 - Codex: [hooks](https://learn.chatgpt.com/docs/hooks), [rules](https://learn.chatgpt.com/docs/agent-configuration/rules), [subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents), [goals](https://learn.chatgpt.com/use-cases/follow-goals), [config reference](https://learn.chatgpt.com/docs/config-file/config-reference)

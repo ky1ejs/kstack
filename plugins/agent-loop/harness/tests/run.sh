@@ -1183,6 +1183,8 @@ hook 2 "reviewer resolves a thread through the API" "$(bash_in 'gh api -X POST r
 hook 2 "reviewer approves through GraphQL" "$(bash_in 'gh api graphql -f query="mutation { addPullRequestReview(input: {pullRequestId: \"x\", event: APPROVE}) { clientMutationId } }"' "$REPO" cold-reviewer)"
 hook 2 "reviewer merges" "$(bash_in 'gh pr merge 7 --squash' "$REPO" cold-reviewer)"
 hook 2 "reviewer commits" "$(bash_in 'git commit -am fix' "$REPO" cold-reviewer)"
+hook 2 "reviewer named the Codex way commits" "$(bash_in 'git commit -am fix' "$REPO" cold_reviewer)"
+hook 2 "reviewer named the Codex way edits a file" "$(file_in Edit "$REPO/src/a.ts" cold_reviewer)"
 hook 2 "reviewer edits a file" "$(file_in Edit "$REPO/src/a.ts" cold-reviewer)"
 hook 0 "reviewer reads a file" "$(file_in Read "$REPO/src/a.ts" cold-reviewer)"
 hook 2 "reviewer edits a PR" "$(bash_in 'gh pr edit 3 --title x' "$REPO" cold-reviewer)"

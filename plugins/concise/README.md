@@ -1,14 +1,16 @@
 # Concise & Precise
 
-Makes an agent lead with the answer, cut AI tells, and write with controlled-language precision. In Claude Code it applies automatically, in every response.
+Makes an agent lead with the answer, cut AI tells, and write with controlled-language precision. It applies automatically to the main session in Claude Code and Cursor, and in Codex once you trust its hooks. Subagents are a separate case: see Known limit. Codex and Cursor are untested live.
 
 ## What it ships
 
 | Component | Path | What it does |
 |---|---|---|
 | Skill | `skills/concise/SKILL.md` | `/concise` — rewrites existing text against the same rules. Also usable inside subagents. Every agent that reads skills gets it. |
-| Ruleset | `skills/concise/rules.md` | The full ruleset the skill reads. Same text as the output style's body; `scripts/validate.sh` keeps them in sync. |
+| Ruleset | `skills/concise/rules.md` | The full ruleset the skill reads. Same text as the output style's body and the Cursor rule's body; `scripts/validate.sh` keeps them in sync. |
 | Output style | `claude/output-styles/concise.md` | Claude Code only: the always-on ruleset, sent with every request while the plugin is enabled. |
+| Rule | `cursor/rules/concise.mdc` | Cursor only: the same ruleset as an always-applied rule, shipped through `.cursor-plugin/plugin.json`. |
+| Hooks | `hooks/hooks.json` | Codex only: prints the ruleset at session start and subagent start, which Codex adds to the agent's context. Codex runs it only once you trust the plugin's hooks. It prints only where both `PLUGIN_ROOT` and `CLAUDE_PLUGIN_ROOT` are set, which Codex's docs describe: Claude Code, which has the output style, sets only the second, and the Copilot CLI only the first. Cursor reads `cursor/hooks.json`, which is empty. |
 | Chat instructions | `claude/chat/instructions.txt` | Condensed ruleset for Claude chat's Settings > Instructions. |
 
 The output style sets `force-for-plugin: true`, so it applies as soon as the plugin is enabled, with no need to select it in `/config`. It sets `keep-coding-instructions: true`, so Claude's normal software-engineering behavior stays intact — this changes how Claude writes, not how it works.
@@ -89,6 +91,8 @@ In regular chat, clear the text from Settings > Instructions for Claude.
 ## Known limit
 
 Output styles apply to the main conversation and to forks, [not to subagents](https://code.claude.com/docs/en/output-styles#how-output-styles-work), which run their own system prompt. Where subagent output matters, invoke the `concise` skill inside the subagent, or list it in the agent's `skills` frontmatter.
+
+In Codex the hook also runs at subagent start, so subagents get the ruleset there. Whether a Cursor rule with `alwaysApply: true` reaches Cursor's subagents isn't documented; until it's checked, treat it like Claude Code.
 
 ## Prior art
 

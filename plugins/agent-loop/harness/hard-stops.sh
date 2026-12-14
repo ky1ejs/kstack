@@ -119,7 +119,8 @@ if [ -z "$MAIN_BRANCH" ]; then
 fi
 
 IS_REVIEWER=0
-case "$AGENT_TYPE" in *cold-review*) IS_REVIEWER=1 ;; esac
+# Claude Code and Cursor name agents with hyphens; Codex's documented names use underscores.
+case "$AGENT_TYPE" in *cold-review* | *cold_review*) IS_REVIEWER=1 ;; esac
 
 IS_READ=0
 case "$EVENT" in beforeReadFile) IS_READ=1 ;; esac
