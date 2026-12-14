@@ -1,0 +1,27 @@
+{
+  "description": "concise: loads the ruleset into every Codex session and subagent. Claude Code reads this file too, but it gets the rules from the output style, so the command does nothing unless PLUGIN_ROOT, which only Codex sets, is present. Never blocks.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"${PLUGIN_ROOT:-}\" ] || exit 0; cat \"${PLUGIN_ROOT}/skills/concise/rules.md\" 2>/dev/null; exit 0",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"${PLUGIN_ROOT:-}\" ] || exit 0; cat \"${PLUGIN_ROOT}/skills/concise/rules.md\" 2>/dev/null; exit 0",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -12,7 +12,9 @@
 # The payloads in payloads/ are built from the vendors' hook documentation
 # and bug reports as read on 13 Dec 2026, not captured from a running agent:
 #   Claude Code  https://docs.anthropic.com/en/docs/claude-code/hooks
-#   Codex        https://developers.openai.com/codex/hooks
+#   Codex        https://developers.openai.com/codex/hooks (SubagentStart's
+#                fields from https://learn.chatgpt.com/docs/hooks, read on
+#                14 Dec 2026)
 #   Cursor       https://cursor.com/docs/agent/hooks, and two forum reports:
 #                a UTF-8 byte-order mark on Windows, and cursor-agent sending
 #                an empty cwd and tool_name "Shell" to imported Claude Code hooks
@@ -29,9 +31,10 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 PLUGINS="$T/Kyle's Plugins"
 mkdir -p "$PLUGINS"
-cp -R "$REPO_ROOT/plugins/agent-loop" "$REPO_ROOT/plugins/engineering" "$PLUGINS/"
+cp -R "$REPO_ROOT/plugins/agent-loop" "$REPO_ROOT/plugins/engineering" "$REPO_ROOT/plugins/concise" "$PLUGINS/"
 LOOP="$PLUGINS/agent-loop"
 ENG="$PLUGINS/engineering"
+CONCISE="$PLUGINS/concise"
 
 # A repository with an active loop run and no settings.
 REPO="$T/work repo"
@@ -50,6 +53,9 @@ hook_cmd() { jq -r "$2" "$1"; }
 
 CLAUDE_PRE=$(hook_cmd "$LOOP/hooks/hooks.json" '.hooks.PreToolUse[0].hooks[0].command')
 CLAUDE_START=$(hook_cmd "$ENG/hooks/hooks.json" '.hooks.SessionStart[0].hooks[0].command')
+ENG_SUBAGENT=$(hook_cmd "$ENG/hooks/hooks.json" '.hooks.SubagentStart[0].hooks[0].command')
+CONCISE_START=$(hook_cmd "$CONCISE/hooks/hooks.json" '.hooks.SessionStart[0].hooks[0].command')
+CONCISE_SUBAGENT=$(hook_cmd "$CONCISE/hooks/hooks.json" '.hooks.SubagentStart[0].hooks[0].command')
 CURSOR_SHELL=$(hook_cmd "$LOOP/cursor/hooks.json" '.hooks.beforeShellExecution[0].command')
 CURSOR_READ=$(hook_cmd "$LOOP/cursor/hooks.json" '.hooks.beforeReadFile[0].command')
 CURSOR_PRE=$(hook_cmd "$LOOP/cursor/hooks.json" '.hooks.preToolUse[0].command')
@@ -157,11 +163,34 @@ code=$(run "$REPO" "$CLAUDE_START" "$(payload claude-session-start)" "CLAUDE_PLU
 expect "Claude Code: SessionStart prints the pointer" "$code $(pointer_ok '.hookSpecificOutput | select(.hookEventName == "SessionStart") | .additionalContext')" "0 pointer"
 code=$(run "$REPO" "$CLAUDE_START" "$(payload codex-session-start)" "CLAUDE_PLUGIN_ROOT=$ENG" "PLUGIN_ROOT=$ENG")
 expect "Codex: SessionStart prints the pointer" "$code $(pointer_ok '.hookSpecificOutput | select(.hookEventName == "SessionStart") | .additionalContext')" "0 pointer"
+code=$(run "$REPO" "$ENG_SUBAGENT" "$(payload codex-subagent-start)" "CLAUDE_PLUGIN_ROOT=$ENG" "PLUGIN_ROOT=$ENG")
+expect "Codex: SubagentStart prints the pointer" "$code $(pointer_ok '.hookSpecificOutput | select(.hookEventName == "SubagentStart") | .additionalContext')" "0 pointer"
 code=$(run "$REPO" "$COPILOT_START" "$(payload copilot-session-start)" "PLUGIN_ROOT=$ENG")
 expect "Copilot CLI: sessionStart prints the pointer" "$code $(pointer_ok '.additionalContext')" "0 pointer"
 code=$(run "$REPO" "$COPILOT_START" "$(payload copilot-vscode-session-start)" "PLUGIN_ROOT=$ENG")
 expect "Copilot in VS Code: SessionStart prints the pointer" "$code $(pointer_ok '.additionalContext')" "0 pointer"
 code=$(run "$REPO" "$COPILOT_START" "$(payload copilot-session-start)")
 expect "Copilot CLI: with no plugin root it answers {}" "$code $(cat "$T/out")" "0 {}"
+
+# --- Session and subagent start: concise's ruleset --------------------------------------
+# Codex adds a SessionStart or SubagentStart hook's plain stdout to the
+# session's developer context, so the ruleset goes out as it is written.
+# Claude Code reads the same hooks.json but gets the rules from the output
+# style, and sets no PLUGIN_ROOT, so there the hook prints nothing.
+rules_ok() { # "rules" when stdout is concise's ruleset, byte for byte
+  if cmp -s "$T/out" "$CONCISE/skills/concise/rules.md"; then echo rules
+  elif [ -s "$T/out" ]; then echo "printed $(head -c 80 "$T/out")"
+  else echo nothing; fi
+}
+code=$(run "$REPO" "$CONCISE_START" "$(payload codex-session-start)" "CLAUDE_PLUGIN_ROOT=$CONCISE" "PLUGIN_ROOT=$CONCISE")
+expect "Codex: SessionStart loads the concise ruleset" "$code $(rules_ok)" "0 rules"
+code=$(run "$REPO" "$CONCISE_SUBAGENT" "$(payload codex-subagent-start)" "CLAUDE_PLUGIN_ROOT=$CONCISE" "PLUGIN_ROOT=$CONCISE")
+expect "Codex: SubagentStart loads the concise ruleset" "$code $(rules_ok)" "0 rules"
+code=$(run "$REPO" "$CONCISE_START" "$(payload claude-session-start)" "CLAUDE_PLUGIN_ROOT=$CONCISE")
+expect "Claude Code: SessionStart leaves concise to the output style" "$code $(rules_ok)" "0 nothing"
+size=$(wc -c < "$CONCISE/skills/concise/rules.md" | tr -d ' ')
+# Codex cuts each hook's model-visible output at about 2,500 tokens. At about
+# four bytes a token, 9,000 bytes stays under it with room to spare.
+expect "concise's ruleset fits Codex's hook output limit" "$([ "$size" -le 9000 ] && echo fits || echo "$size bytes")" fits
 
 summary

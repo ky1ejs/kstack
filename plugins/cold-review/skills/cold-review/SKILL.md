@@ -25,7 +25,7 @@ The conversation may hold how the change was written, or reasons already accepte
 - that this is a draft: it builds the review, returns the review file, its contents and the command that posts it, and posts nothing;
 - whether drafts and nits are in scope, if the person said.
 
-Nothing else: not the person's other messages, not your view of the change, not what was decided about it. Where your tool has a `cold-reviewer` agent, use it.
+Nothing else: not the person's other messages, not your view of the change, not what was decided about it. Where your tool has a reviewer agent, use it: `cold-reviewer` in Claude Code and Cursor, `cold_reviewer` in Codex.
 
 When the draft comes back, show the person the summary, each inline comment with its file, line and label, and each re-label reply the reviewer returned, with its thread. Say that once it is posted, you'll work through every finding as `ACTION.md` says, unless they want the review alone. Once they say yes, post it with the command the fresh agent returned, the one `build-review.sh` printed. If it returned none, post with `gh api --hostname <host> -X POST repos/<owner>/<repo>/pulls/<n>/reviews --input <absolute path of the review JSON>`, taking the host from the PR's URL, so an Enterprise PR isn't posted to github.com. If it returned re-labels for earlier findings, check every one against its finding's account before you post any, as `REVIEW.md` ("From round 3") says; where `GET /user` is refused, the first reply is that check. If one wouldn't count, post no more of them and no review, and tell the person, as below. Otherwise post the replies, then the review. Then give them the review's URL. One yes is enough: don't ask again before posting, or before working through the findings.
 

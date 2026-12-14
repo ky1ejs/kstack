@@ -1,6 +1,6 @@
 {
   "name": "agent-loop",
-  "version": "0.15.26",
+  "version": "0.15.27",
   "description": "Runs a long goal as a loop of tracked tasks worked to merged PRs: intake that asks only for the gaps, tasks in the team's tracker, author subagents, a cold adversarial review on every PR, and a harness that enforces the hard stops and the merge gate",
   "author": {
     "name": "Kyle Satti",
@@ -18,5 +18,6 @@
     "hooks"
   ],
   "skills": "./skills/",
-  "hooks": "./cursor/hooks.json"
+  "hooks": "./cursor/hooks.json",
+  "commands": "./cursor/commands/"
 }

@@ -15,12 +15,33 @@ It replaces the `pr-reviewer` plugin.
 - **Started by an agent loop or another agent:** that agent is the cold reviewer. It follows `REVIEW.md` and posts.
 - **Asked by a person in a conversation:** the conversation may hold how the change was written, so the agent starts a fresh one that has seen none of it, passing only the PR, any acceptance criteria and the brief. The fresh agent drafts the review; the person sees it and one yes posts it. The conversation then works through every finding as `ACTION.md` says, unless the person asked for the review alone. The fresh reviewer never acts on its own findings.
 
+## Reviewer agents
+
+Each tool gets its own reviewer agent with the same description and the same instructions, pinned to that tool's strongest model. A pinned model ages as tools release new ones, so check the pin when you update the plugin.
+
+- **Claude Code:** `claude/agents/cold-reviewer.md`, named `cold-reviewer`. It ships with the plugin and has no edit tools.
+- **Cursor:** `cursor/agents/cold-reviewer.md`, named `cold-reviewer`. It ships with the plugin through `.cursor-plugin/plugin.json`. It is not `readonly`: Cursor's read-only mode blocks file edits and state-changing shell commands, and the review needs a temp worktree, test runs and a posted review.
+- **Codex:** `codex/agents/cold-reviewer.toml`, named `cold_reviewer`. A Codex plugin can't ship agents, so copy the file into `~/.codex/agents/` for every repo, or into a repo's `.codex/agents/`. A copy doesn't update with the plugin. Codex has no read-only setting for one agent.
+
+To copy the Codex agent from a clone of kstack:
+
+```
+mkdir -p ~/.codex/agents
+```
+
+```
+cp plugins/cold-review/codex/agents/cold-reviewer.toml ~/.codex/agents/
+```
+
+In Cursor and Codex nothing but the agent's instructions keeps it to comments when it runs outside an agent loop. Give the reviewer a GitHub identity that can only comment where that matters.
+
 ## Files
 
 ```
 cold-review/
-  plugin.json                        Agent Plugins manifest
+  plugin.json                        Agent Plugins manifest (Codex reads it)
   .claude-plugin/plugin.json         Claude Code manifest
+  .cursor-plugin/plugin.json         Cursor manifest: the skill and the Cursor agent
   skills/cold-review/
     SKILL.md                         who reviews, and how a person's request is handled
     REVIEW.md                        the reviewer's brief: steps, what to look for, scoring, the verdict line
@@ -33,6 +54,8 @@ cold-review/
     lib/cold-reviews.jq              what a cold review is, its rounds, and label changes
     evals/                           behaviour evals with a stub gh and a fixture PR
   claude/agents/cold-reviewer.md     Claude Code reviewer agent: strong model, no edit tools
+  cursor/agents/cold-reviewer.md     Cursor reviewer agent: strong model
+  codex/agents/cold-reviewer.toml    Codex reviewer agent, copied by hand: strong model
   tests/run.sh                       tests for the scripts against the stub gh
 ```
 
@@ -48,7 +71,7 @@ cold-review/
 
 | Rule | Fallback in the skills | Enforced by |
 |---|---|---|
-| The reviewer only comments: no edits, commits, pushes, approvals, requested changes, merges or resolved threads | REVIEW.md: Rules | During an agent loop, `agent-loop`'s hard-stop hook, for any agent type containing `cold-review`. It lets the reviewer write files only in a temp folder outside the repo, with a file tool or the shell (`cp`, `mv`, `rm`, `touch`, `mkdir` and the like have their paths checked, through symlinks; it names each file, with no glob, brace or `$'...'` string, gives the path in full after `cd`, `pushd` or `popd`, and neither makes links nor copies or moves them), for its findings and summary. Its git commands only read, fetch, or add and remove a detached worktree in a temp folder, and the options and settings known to make git write a file or run a command are refused. Its gh commands are an allow-list of reads, reviews and comments, its REST writes are reviews and comments only, its GraphQL calls are queries, and running `resolve-thread.sh` is refused. A script the reviewer writes can still run commands, so the hook guards against mistakes and is not a sandbox. The hook reads a review's `--input` file before the command runs, so it refuses a post chained, piped, redirected or nested with anything else, and a file that isn't JSON, and `gh pr review` short flags that approve or request changes, grouped or not. The Claude Code agent also has no edit tools. Used alone, nothing but those tools: this plugin ships no hook. |
+| The reviewer only comments: no edits, commits, pushes, approvals, requested changes, merges or resolved threads | REVIEW.md: Rules | During an agent loop, `agent-loop`'s hard-stop hook, for any agent type containing `cold-review`. It lets the reviewer write files only in a temp folder outside the repo, with a file tool or the shell (`cp`, `mv`, `rm`, `touch`, `mkdir` and the like have their paths checked, through symlinks; it names each file, with no glob, brace or `$'...'` string, gives the path in full after `cd`, `pushd` or `popd`, and neither makes links nor copies or moves them), for its findings and summary. Its git commands only read, fetch, or add and remove a detached worktree in a temp folder, and the options and settings known to make git write a file or run a command are refused. Its gh commands are an allow-list of reads, reviews and comments, its REST writes are reviews and comments only, its GraphQL calls are queries, and running `resolve-thread.sh` is refused. A script the reviewer writes can still run commands, so the hook guards against mistakes and is not a sandbox. The hook reads a review's `--input` file before the command runs, so it refuses a post chained, piped, redirected or nested with anything else, and a file that isn't JSON, and `gh pr review` short flags that approve or request changes, grouped or not. The hook knows the reviewer only where the hook input names the agent: Claude Code's does, and matches `cold-reviewer`; Codex's and Cursor's tool-call inputs name no subagent, so there the hook can't tell the reviewer from the agent that started it, and `cold_reviewer` is matched for when Codex does name it. The Claude Code agent also has no edit tools. Used alone, nothing but those tools and the agent's instructions: this plugin ships no hook. |
 | The reviewer never sees the author's reasoning | SKILL.md | A fresh subagent's context. Nothing checks what the starting agent passes on. |
 | Every finding gets an outcome and a reply on its own thread; fixed and handed-on threads are resolved, disputed ones left open | ACTION.md | Nothing in this plugin. During an agent loop, `agent-loop`'s merge gate and the repo host's "conversations resolved" rule refuse a merge with a thread left open. |
 | From round 3, only must-fix findings block, and the rest go to follow-ups | REVIEW.md and ACTION.md: From round 3 | `fetch-pr.sh` and `review-threads.sh` count the rounds. `review-threads.sh` honours a `**now non-blocking**` or `**now blocking**` re-label only from the account that posted the finding. During an agent loop, agent-loop's hook refuses a re-label from any named agent but the reviewer, and the loop's review-cycle limit asks the human before a round past it. Nothing checks that a finding's label fits the bar. |
@@ -74,4 +97,5 @@ Dropped:
 ## Open questions
 
 - **A hook of its own.** Used without `agent-loop`, nothing enforces comment-only beyond the agent's tool list. A small pre-tool hook here would cover it, at the cost of duplicating part of `agent-loop`'s.
-- **Codex and Cursor** read the skill but get no reviewer agent; whether their subagents start with a clean context isn't checked.
+- **Codex and Cursor reviewers are untested live.** Their docs say a Cursor subagent starts with a clean context and a Codex agent file loads from `~/.codex/agents/`. Nobody has run either reviewer yet. [The live tests](../../docs/live-tests.md) list what to check.
+- **Cursor model pins.** Cursor users report that a subagent's pinned model can fall back to another model or fail. If it does, `model: inherit` is the fallback, and the reviewer then runs on the session's model.

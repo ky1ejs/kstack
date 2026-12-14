@@ -5,7 +5,7 @@ This repo holds plugins for coding agents. Each plugin works in several agents, 
 ## Where things go
 
 - Instructions go in `plugins/<plugin>/skills/<skill>/`: `SKILL.md` with `name` and `description`, plus any files it reads beside it. Write them for any agent: no product names, model names or vendor-only commands.
-- Parts only one agent understands go in that agent's folder (`claude/`, `cursor/`) or manifest (`.claude-plugin/`, `.cursor-plugin/`). Vendor wording is fine there.
+- Parts only one agent understands go in that agent's folder (`claude/`, `codex/`, `cursor/`) or manifest (`.claude-plugin/`, `.cursor-plugin/`). Vendor wording is fine there.
 - Rules that must hold even when the model gets them wrong go in a plugin's `harness/` scripts, and are also stated in its skills as a plain instruction. See "Harness rules" in `README.md`.
 - Settled choices are decision records in `docs/decisions/`. Read its `README.md` and open the records that touch your task.
 
@@ -15,7 +15,7 @@ This repo holds plugins for coding agents. Each plugin works in several agents, 
 2. If a catalog's own fields change, bump its `metadata.version` too.
 3. Run `scripts/validate.sh`.
 4. If you changed a plugin's `harness/`, its hooks or its scripts, run its tests, `evals/run.sh` and `shellcheck -x` on the scripts. A known gap in `evals/` that your change fixes fails until you make it a plain `expect`. Keep scripts working on bash 3.2: no `mapfile`, no associative arrays, and guard empty arrays under `set -u`.
-5. In `concise`, `skills/concise/rules.md` and the body of `claude/output-styles/concise.md` are the same text. Change both together.
+5. In `concise`, `skills/concise/rules.md` and the bodies of `claude/output-styles/concise.md` and `cursor/rules/concise.mdc` are the same text. Change all three together. In `cold-review`, the reviewer agents in `claude/`, `cursor/` and `codex/` share one description and one set of instructions. Change them together.
 
 CI runs the version check, `scripts/validate.sh`, shellcheck, the harness, cold-review and engineering tests, the evals in `evals/`, and the action pin check on every pull request.
 
