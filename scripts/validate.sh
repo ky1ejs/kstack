@@ -12,7 +12,7 @@
 #   - files a manifest points at exist
 #   - concise's skill ruleset matches its output style's body and its Cursor
 #     rule's body
-#   - every reviewer agent cold-review ships has the same name and description,
+#   - every reviewer agent cold-review ships has its expected name and the same description and instructions,
 #     and the Codex one parses as TOML where python3 can read it
 #   - agent-loop's answer-check cadences in LOOP.md, DECISIONS.md and its
 #     README match the defaults in GOAL.template.md
@@ -158,15 +158,23 @@ front_field() { # <file> <field>: a markdown agent's frontmatter value
 toml_field() { # <file> <field>: a one-line string value in the Codex agent's TOML
   sed -nE "s/^$2 = \"(.*)\"$/\\1/p" "$1"
 }
+md_body() { # <file>: a markdown agent's text after its frontmatter, from its first non-blank line
+  awk 'NR == 1 && $0 == "---" { infront = 1; next } infront && $0 == "---" { infront = 0; next } !infront { print }' "$1" | sed '/./,$!d'
+}
+toml_instructions() { # <file>: the Codex agent's multi-line developer_instructions, from its first non-blank line
+  sed -n '/^developer_instructions = """$/,/^"""$/p' "$1" | sed '1d;$d' | sed '/./,$!d'
+}
 claude_agent=$agents/claude/agents/cold-reviewer.md
 cursor_agent=$agents/cursor/agents/cold-reviewer.md
 codex_agent=$agents/codex/agents/cold-reviewer.toml
 if [ -f "$claude_agent" ]; then
   want_desc=$(front_field "$claude_agent" description)
+  want_body=$(md_body "$claude_agent")
   if [ -f "$cursor_agent" ]; then
     [ "$(front_field "$cursor_agent" name)" = cold-reviewer ] || err "$cursor_agent should be named cold-reviewer"
     [ "$(front_field "$cursor_agent" description)" = "$want_desc" ] || err "$cursor_agent description differs from $claude_agent"
     [ -n "$(front_field "$cursor_agent" model)" ] || err "$cursor_agent needs a pinned model"
+    [ "$(md_body "$cursor_agent")" = "$want_body" ] || err "$cursor_agent instructions differ from $claude_agent. Change them together."
   else
     err "$cursor_agent is missing"
   fi
@@ -174,7 +182,7 @@ if [ -f "$claude_agent" ]; then
     [ "$(toml_field "$codex_agent" name)" = cold_reviewer ] || err "$codex_agent should be named cold_reviewer"
     [ "$(toml_field "$codex_agent" description)" = "$want_desc" ] || err "$codex_agent description differs from $claude_agent"
     [ -n "$(toml_field "$codex_agent" model)" ] || err "$codex_agent needs a pinned model"
-    grep -q '^developer_instructions = ' "$codex_agent" || err "$codex_agent needs developer_instructions"
+    [ "$(toml_instructions "$codex_agent")" = "$want_body" ] || err "$codex_agent developer_instructions differ from $claude_agent. Write them as a \"\"\" string on lines of their own, and change them together."
     if command -v python3 >/dev/null 2>&1 && python3 -c 'import tomllib' 2>/dev/null; then
       python3 -I -c 'import sys, tomllib; tomllib.load(open(sys.argv[1], "rb"))' "$codex_agent" 2>/dev/null || err "$codex_agent isn't valid TOML"
     fi

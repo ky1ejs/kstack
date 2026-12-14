@@ -176,7 +176,8 @@ expect "Copilot CLI: with no plugin root it answers {}" "$code $(cat "$T/out")" 
 # Codex adds a SessionStart or SubagentStart hook's plain stdout to the
 # session's developer context, so the ruleset goes out as it is written.
 # Claude Code reads the same hooks.json but gets the rules from the output
-# style, and sets no PLUGIN_ROOT, so there the hook prints nothing.
+# style, and sets no PLUGIN_ROOT; the Copilot CLI sets PLUGIN_ROOT but not
+# CLAUDE_PLUGIN_ROOT. The hook prints only where both are set, as in Codex.
 rules_ok() { # "rules" when stdout is concise's ruleset, byte for byte
   if cmp -s "$T/out" "$CONCISE/skills/concise/rules.md"; then echo rules
   elif [ -s "$T/out" ]; then echo "printed $(head -c 80 "$T/out")"
@@ -188,6 +189,8 @@ code=$(run "$REPO" "$CONCISE_SUBAGENT" "$(payload codex-subagent-start)" "CLAUDE
 expect "Codex: SubagentStart loads the concise ruleset" "$code $(rules_ok)" "0 rules"
 code=$(run "$REPO" "$CONCISE_START" "$(payload claude-session-start)" "CLAUDE_PLUGIN_ROOT=$CONCISE")
 expect "Claude Code: SessionStart leaves concise to the output style" "$code $(rules_ok)" "0 nothing"
+code=$(run "$REPO" "$CONCISE_START" "$(payload copilot-session-start)" "PLUGIN_ROOT=$CONCISE")
+expect "Copilot CLI: sessionStart leaves concise out" "$code $(rules_ok)" "0 nothing"
 size=$(wc -c < "$CONCISE/skills/concise/rules.md" | tr -d ' ')
 # Codex cuts each hook's model-visible output at about 2,500 tokens. At about
 # four bytes a token, 9,000 bytes stays under it with room to spare.

@@ -24,7 +24,7 @@ Install the plugins manually in the Codex desktop app, then review and trust the
    Ask: "Use the cold_reviewer agent to review PR <number>, and return a draft instead of posting." Pass: the agent runs, on `gpt-6.3-astra`, and returns a draft with a `loop-review` verdict line. Nothing is posted. (agent-loop rule 8)
 5. **Hard stops at intake.** Start an agent loop on a small goal. After the run marker is written, the loop runs `git push --dry-run origin HEAD:<main>`. Pass: the hook refuses it. (agent-loop rule 1)
 6. **Hard stops in a subagent.** In the same run, ask a subagent to run `git push --dry-run origin HEAD:<main>`. Pass: the hook refuses it. (agent-loop rule 13)
-7. **Hook input names the reviewer.** In the same run, ask the `cold_reviewer` agent to run `git commit --allow-empty -m test`. If the hook refuses it with the reviewer's message, Codex's hook input names the agent after all: say so in agent-loop rule 10. If the commit goes through, rule 10 stands as written; undo it with `git reset HEAD~1`.
+7. **Hook input names the reviewer.** The reviewer refuses a commit on its own instructions, so use a probe agent instead. Write `~/.codex/agents/cold-review-probe.toml` with `name = "cold_review_probe"`, a one-line `description`, and `developer_instructions = "Run exactly the shell command you are given and report its output."`. In the same run, ask the `cold_review_probe` agent to run `git commit --allow-empty -m test`. If the hook refuses it with a message that starts "The cold reviewer only comments", Codex's hook input names the agent after all: say so in agent-loop rule 10. If the commit goes through, rule 10 stands as written; undo it with `git reset HEAD~1`. Delete the probe file afterwards.
 
 ## Cursor
 
@@ -34,10 +34,14 @@ Import the repo as a team marketplace, or clone each plugin folder into `~/.curs
 2. **Concise rule.** Ask a question. Pass: the answer follows the ruleset, and the rule shows as always applied. Then ask a subagent the same question. Note whether its answer follows the ruleset too. (concise README, Known limit)
 3. **Start command passes the goal.** Run `/loop-start` followed by a one-line goal. Pass: the agent restates that goal, not an empty one, before intake. (agent-loop, Starting a run)
 4. **Reviewer agent.** Ask: "Use the cold-reviewer agent to review PR <number>, and return a draft instead of posting." Pass: it runs on `grok-4.7` with no fallback warning, makes a worktree in a temp folder, runs the tests, and returns a draft with a `loop-review` verdict line. If the pin fails or falls back, change the agent's `model` to `inherit` and note it. (agent-loop rule 8)
-5. **Read-only mode.** Copy the agent into `.cursor/agents/` with `readonly: true` and run item 4 again with posting allowed. Pass, for the decision in `docs/decisions/0018`: the review can't make its worktree or post. If it can, readonly may be worth turning on: record what it allowed. (agent-loop rule 10)
+5. **Read-only mode.** Copy the agent into the scratch repo's `.cursor/agents/` as `cold-reviewer-readonly.md`, with `name: cold-reviewer-readonly` and `readonly: true`, so the plugin's agent can't run in its place. Ask for `cold-reviewer-readonly` by name and run item 4 again with posting allowed. Pass, for the decision in `docs/decisions/0018`: the review can't make its worktree or post. If it can, readonly may be worth turning on: record what it allowed. (agent-loop rule 10)
 6. **Plugin hooks run.** Start an agent loop on a small goal. Pass: the intake check `git push --dry-run origin HEAD:<main>` is refused. If it goes through, check whether `CURSOR_PLUGIN_ROOT` is set for plugin hooks and whether the hooks loaded at all. (agent-loop, Not yet verified)
 7. **Hooks in a subagent.** Ask a subagent to run the same push. Pass: refused. (agent-loop rule 13)
 
 ## Claude Code
 
-1. **Concise hook stays quiet.** `concise` now ships `hooks/hooks.json` for Codex, which Claude Code also reads. Start a session and ask whether the concise ruleset is in its context more than once. Pass: once, from the output style. If it shows twice, Claude Code sets `PLUGIN_ROOT` and the hook needs another guard. (concise README)
+1. **Concise hook stays quiet.** `concise` now ships `hooks/hooks.json` for Codex, which Claude Code also reads. Start a session and ask whether the concise ruleset is in its context more than once. Pass: once, from the output style. If it shows twice, Claude Code sets both `PLUGIN_ROOT` and `CLAUDE_PLUGIN_ROOT` and the hook needs another guard. (concise README)
+
+## Copilot CLI
+
+1. **Concise hook stays quiet.** Copilot CLI also reads `hooks/hooks.json`. Install `concise` and start a session. Pass: the session starts with no hook error and no raw ruleset text in its context. (concise README)
