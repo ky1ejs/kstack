@@ -39,7 +39,7 @@ engineering/
     check-copies.sh                 each file a repo copied from this plugin against the plugin's current version
   templates/engineering-checks.yml  GitHub Actions workflow that runs the repo checks
   templates/affected-ci.yml         CI that tests only affected targets, a schema change testing every side, with one aggregate required job
-  templates/github/                 rulesets, Dependabot config, release notes config, review gate and labeler workflows and script, labeler config
+  templates/github/                 rulesets, Dependabot config, release notes config, review gate and labeler workflows and script, labeler config, pull request template
   templates/dead-code/              Knip and Periphery configs, and a CI job per stack that fails on dead code
   tests/run.sh                      tests for the checks, with stub Apple tools and a stub gh, and for the pointer
 ```
@@ -145,7 +145,7 @@ No script checks the other three required rules. Whether an API's code is genera
 
 ## Checking a GitHub repo's settings
 
-`checks/check-github-repo.sh` reads a repo's settings, rulesets, environments, Dependabot and labeler configs, labels and workflows, and prints each rule in `github.md` as `ok`, `missing` or `unknown`. It only reads. With `--plan` it prints the `gh` command that would fix each missing rule, for a person to read and run; `skills/engineering/github-setup.md` walks through them in order. Most settings can be read only by an admin, so run it signed in as one; it doesn't belong in CI, whose token can't read them. It needs `gh` and `jq`.
+`checks/check-github-repo.sh` reads a repo's settings, rulesets, environments, Dependabot and labeler configs, labels, pull request template and workflows, and prints each rule in `github.md` as `ok`, `missing` or `unknown`. It only reads. With `--plan` it prints the `gh` command that would fix each missing rule, for a person to read and run; `skills/engineering/github-setup.md` walks through them in order. Most settings can be read only by an admin, so run it signed in as one; it doesn't belong in CI, whose token can't read them. It needs `gh` and `jq`.
 
 ```
 checks/check-github-repo.sh --repo OWNER/REPO --check build --plan

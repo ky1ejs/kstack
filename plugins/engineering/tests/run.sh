@@ -861,6 +861,7 @@ good_repo() { # every setting as github.md wants it
   fix_file .github/dependabot.yml 'version: 2\nupdates:\n  - package-ecosystem: "github-actions"\n    directory: /\n    cooldown:\n      default-days: 7\n'
   fix 'repos/o/r/contents/.github/workflows?ref=main' '[{"type": "file", "name": "ci.yml", "path": ".github/workflows/ci.yml"}]'
   fix_file .github/workflows/ci.yml 'on: pull_request\npermissions:\n  contents: read\njobs: {}\n'
+  fix 'repos/o/r/contents/.github?ref=main' '[{"type": "dir", "name": "workflows", "path": ".github/workflows"}, {"type": "file", "name": "pull_request_template.md", "path": ".github/pull_request_template.md"}]'
 }
 
 good_repo
@@ -942,6 +943,36 @@ for form in '{backend: [{changed-files: [{any-glob-to-any-file: backend/**}]}]}\
   expect "label names it can't read: $form" 3 "$G" --repo o/r
   expect_out "unreadable names said" "couldn't read its label names"
 done
+
+good_repo
+expect "pull request template in .github" 0 "$G" --repo o/r
+expect_out "template found" "ok: pull requests get a description template (.github/pull_request_template.md)"
+good_repo
+fix 'repos/o/r/contents/.github?ref=main' '[{"type": "dir", "name": "PULL_REQUEST_TEMPLATE", "path": ".github/PULL_REQUEST_TEMPLATE"}]'
+expect "no pull request template, only a folder of them" 1 "$G" --repo o/r --plan
+expect_out "template missing" "missing: pull requests get a description template"
+expect_out "plan copies the template" "# Copy templates/github/pull_request_template.md to .github/pull_request_template.md"
+fix 'repos/o/r/contents?ref=main' '[{"type": "file", "name": "PULL_REQUEST_TEMPLATE.md", "path": "PULL_REQUEST_TEMPLATE.md"}]'
+expect "pull request template at the root, in upper case" 0 "$G" --repo o/r
+expect_out "root template found" "ok: pull requests get a description template (PULL_REQUEST_TEMPLATE.md)"
+good_repo
+rm "$FIX/repos_o_r_contents_.github_ref_main"
+fix repos/o/.github '{"private": false}'
+fix repos/o/.github/contents/.github '[{"type": "file", "name": "pull_request_template.md", "path": ".github/pull_request_template.md"}]'
+expect "pull request template from the owner's .github repository" 0 "$G" --repo o/r
+expect_out "owner default found" "ok: pull requests get a description template (o/.github: .github/pull_request_template.md)"
+fix repos/o/.github '{"private": true}'
+expect "a private .github repository's template doesn't count" 1 "$G" --repo o/r
+expect_out "private default ignored" "missing: pull requests get a description template"
+good_repo
+touch "$FIX/repos_o_r_contents_.github_ref_main.403"
+expect "template folder unreadable" 3 "$G" --repo o/r
+expect_out "unreadable template folder named" "unknown: pull requests get a description template (couldn't list the folders it may be in)"
+good_repo
+rm "$FIX/repos_o_r_contents_.github_ref_main"
+touch "$FIX/repos_o_.github.403"
+expect "owner's .github repository unreadable" 3 "$G" --repo o/r
+expect_out "unreadable owner repo named" "unknown: pull requests get a description template (couldn't read o/.github)"
 
 good_repo
 fix 'repos/o/r/rulesets?targets=tag&per_page=100&page=1' '[]'
