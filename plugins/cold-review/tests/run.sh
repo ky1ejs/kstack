@@ -311,6 +311,25 @@ expect "a reply comes back with its author" "$(GH_REPLY_LOGIN=app-bot gh api --h
 expect "gh api user answers with the account" "$(GH_USER_LOGIN=app-bot gh api --hostname github.acme-corp.com user --jq .login)" app-bot
 expect "gh api user is refused like an App token" "$(GH_USER_REFUSE=1 gh api --hostname github.acme-corp.com user >/dev/null 2>&1; echo $?)" 1
 
+# Exercise a provider upgrade without changing the working tree.
+mkdir -p "$T/scripts" "$T/plugins/cold-review"
+cp "$HERE/../../../scripts/reviewer-models.sh" "$T/scripts/"
+cp -R "$HERE/../claude" "$HERE/../codex" "$HERE/../cursor" "$T/plugins/cold-review/"
+mapping="$T/plugins/cold-review/codex/models.json"
+models_status() {
+  "$T/scripts/reviewer-models.sh" "$@" >/dev/null 2>&1
+  echo $?
+}
+echo '{"orchestrator":"parent","fast":"small","strong":"next-generation"}' > "$mapping"
+expect "a new strong model makes the old pin stale" "$(models_status --check)" 1
+expect "regenerate the reviewer from a new model family" "$(models_status --write)" 0
+expect "the refreshed reviewer matches the new family" "$(models_status --check)" 0
+for invalid in inherit auto parent provider-2-parent small; do
+  jq --arg name "$invalid" '.strong = $name' "$mapping" > "$T/invalid.json"
+  cp "$T/invalid.json" "$mapping"
+  expect "refuse a strong model of $invalid even during regeneration" "$(models_status --write)" 1
+done
+
 echo
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]

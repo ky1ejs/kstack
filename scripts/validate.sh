@@ -167,8 +167,8 @@ toml_instructions() { # <file>: the Codex agent's multi-line developer_instructi
 claude_agent=$agents/claude/agents/cold-reviewer.md
 cursor_agent=$agents/cursor/agents/cold-reviewer.md
 codex_agent=$agents/codex/agents/cold-reviewer.toml
+scripts/reviewer-models.sh --check || err "check the reviewer model mappings"
 if [ -f "$claude_agent" ]; then
-  [ "$(front_field "$claude_agent" model)" = opus ] || err "$claude_agent should pin opus for review"
   want_desc=$(front_field "$claude_agent" description)
   want_body=$(md_body "$claude_agent")
   if [ -f "$cursor_agent" ]; then
@@ -182,10 +182,7 @@ if [ -f "$claude_agent" ]; then
   if [ -f "$codex_agent" ]; then
     [ "$(toml_field "$codex_agent" name)" = cold_reviewer ] || err "$codex_agent should be named cold_reviewer"
     [ "$(toml_field "$codex_agent" description)" = "$want_desc" ] || err "$codex_agent description differs from $claude_agent"
-    case "$(toml_field "$codex_agent" model)" in
-      gpt-*-sol) ;;
-      *) err "$codex_agent should pin a Sol model for review" ;;
-    esac
+    [ -n "$(toml_field "$codex_agent" model)" ] || err "$codex_agent needs a pinned model"
     [ "$(toml_instructions "$codex_agent")" = "$want_body" ] || err "$codex_agent developer_instructions differ from $claude_agent. Write them as a \"\"\" string on lines of their own, and change them together."
     if command -v python3 >/dev/null 2>&1 && python3 -c 'import tomllib' 2>/dev/null; then
       python3 -I -c 'import sys, tomllib; tomllib.load(open(sys.argv[1], "rb"))' "$codex_agent" 2>/dev/null || err "$codex_agent isn't valid TOML"

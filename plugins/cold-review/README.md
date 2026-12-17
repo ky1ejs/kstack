@@ -17,11 +17,19 @@ It replaces the `pr-reviewer` plugin.
 
 ## Reviewer agents
 
-Each tool gets its own reviewer agent with the same description and the same instructions, with a dedicated model pin. Codex uses `gpt-6.2-sol` at high reasoning effort and Claude Code uses `opus`. Check the installed pin after updates. In an agent loop, reserve the top tier for the parent.
+Each tool gets a reviewer with the same description and instructions. Its native model pin comes from the strong tier.
 
 - **Claude Code:** `claude/agents/cold-reviewer.md`, named `cold-reviewer`. It ships with the plugin and has no edit tools.
 - **Cursor:** `cursor/agents/cold-reviewer.md`, named `cold-reviewer`. It ships with the plugin through `.cursor-plugin/plugin.json`. It is not `readonly`: Cursor's read-only mode blocks file edits and state-changing shell commands, and the review needs a temp worktree, test runs and a posted review.
-- **Codex:** `codex/agents/cold-reviewer.toml`, named `cold_reviewer`. A Codex plugin can't ship agents, so copy the file into `~/.codex/agents/` for every repo, or into a repo's `.codex/agents/`. A copy doesn't update with the plugin. Replace old Astra pins in installed copies with `gpt-6.2-sol`. Codex has no read-only setting for one agent.
+- **Codex:** `codex/agents/cold-reviewer.toml`, named `cold_reviewer`. A Codex plugin can't ship agents, so copy the file into `~/.codex/agents/` for every repo, or into a repo's `.codex/agents/`. A copy doesn't update with the plugin. Refresh stale copies after upgrading. Codex has no read-only setting for one agent.
+
+### Model tiers
+
+Each provider has one source for its defaults. See [Claude Code](claude/models.json), [Codex](codex/models.json) and [Cursor](cursor/models.json). The orchestrator value names the parent family selected at session start. Strong and fast are selectable worker IDs or stable aliases. A null value means the account supplies that choice at intake. Strong always needs a concrete ID or alias because the reviewer is also usable outside the loop.
+
+To change a default, edit that provider's `models.json` and run `scripts/reviewer-models.sh --write` from the kstack root. Commit the refreshed pin with the mapping. Run `scripts/validate.sh` to check the files agree. Prefer stable aliases when the provider supports them. Validation checks the shipped defaults. The parent checks availability, alias resolution and installed overrides at launch.
+
+If a repo overrides strong, configure its reviewer to use that same model. A mismatch blocks the review until resolved.
 
 To copy the Codex agent from a clone of kstack:
 

@@ -10,9 +10,9 @@ Every PR gets a review. A change after review can trigger another full review or
 
 ## Choice
 
-Run the parent on Astra or Fable. Keep implementation, advice and reviews below that tier. Use Sol or Opus for large tasks, escalations, fixes to main and independent reviews. Small tasks start on a lighter model. Escalate a failed implementation approach to the strong author for the next approach. Keep existing CI and review thresholds and task state so a resumed loop keeps its place.
+Use the orchestrator tier for the parent. Keep implementation, advice and reviews below that tier. Use the strong tier for large tasks, escalations, fixes to main and independent reviews. Small tasks start on a lighter model. Escalate a failed implementation approach to the strong author for the next approach. Keep existing CI and review thresholds and task state so a resumed loop keeps its place.
 
-Pin the Codex reviewer to Sol and keep Claude Code on Opus. Check installed copies before starting a loop because an old pin can override the goal. Cursor keeps its existing pin subject to the same tier check.
+Keep model names in one mapping per provider. Generate each native reviewer pin from the strong tier and verify it in CI. This keeps provider releases out of the routing rules. The parent checks installed copies and aliases because static validation cannot see runtime inheritance or account availability. Repo overrides are optional and each goal snapshots the resolved tiers.
 
 ## When to revisit
 
