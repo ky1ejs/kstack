@@ -17,11 +17,11 @@ It replaces the `pr-reviewer` plugin.
 
 ## Reviewer agents
 
-Each tool gets its own reviewer agent with the same description and the same instructions, pinned to that tool's strongest model. A pinned model ages as tools release new ones, so check the pin when you update the plugin.
+Each tool gets its own reviewer agent with the same description and the same instructions, with a dedicated model pin. Codex uses `gpt-6.2-sol` at high reasoning effort and Claude Code uses `opus`. Check the installed pin after updates. In an agent loop, reserve the top tier for the parent.
 
 - **Claude Code:** `claude/agents/cold-reviewer.md`, named `cold-reviewer`. It ships with the plugin and has no edit tools.
 - **Cursor:** `cursor/agents/cold-reviewer.md`, named `cold-reviewer`. It ships with the plugin through `.cursor-plugin/plugin.json`. It is not `readonly`: Cursor's read-only mode blocks file edits and state-changing shell commands, and the review needs a temp worktree, test runs and a posted review.
-- **Codex:** `codex/agents/cold-reviewer.toml`, named `cold_reviewer`. A Codex plugin can't ship agents, so copy the file into `~/.codex/agents/` for every repo, or into a repo's `.codex/agents/`. A copy doesn't update with the plugin. Codex has no read-only setting for one agent.
+- **Codex:** `codex/agents/cold-reviewer.toml`, named `cold_reviewer`. A Codex plugin can't ship agents, so copy the file into `~/.codex/agents/` for every repo, or into a repo's `.codex/agents/`. A copy doesn't update with the plugin. Replace old Astra pins in installed copies with `gpt-6.2-sol`. Codex has no read-only setting for one agent.
 
 To copy the Codex agent from a clone of kstack:
 
@@ -98,4 +98,4 @@ Dropped:
 
 - **A hook of its own.** Used without `agent-loop`, nothing enforces comment-only beyond the agent's tool list. A small pre-tool hook here would cover it, at the cost of duplicating part of `agent-loop`'s.
 - **Codex and Cursor reviewers are untested live.** Their docs say a Cursor subagent starts with a clean context and a Codex agent file loads from `~/.codex/agents/`. Nobody has run either reviewer yet. [The live tests](../../docs/live-tests.md) list what to check.
-- **Cursor model pins.** Cursor users report that a subagent's pinned model can fall back to another model or fail. If it does, `model: inherit` is the fallback, and the reviewer then runs on the session's model.
+- **Cursor model pins.** Cursor users report that a subagent's pinned model can fall back to another model or fail. In a loop, check the effective model before continuing. Inheriting a top-tier session model would put the reviewer on the parent tier.

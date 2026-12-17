@@ -48,6 +48,17 @@ How a tracker holds the loop (goal, tasks, decisions, links, statuses, loop stat
 
 The [`cold-review`](../cold-review/README.md) plugin, installed beside this one: its skill is the reviewer's brief, and it ships the Claude Code reviewer agent. The manifests declare no dependency on it, since whether each client reads one isn't checked, so install both; the loop stops before intake if the `cold-review` skill is missing.
 
+Choose the parent model when starting the session. Use these defaults when filling in the goal's model settings.
+
+| Role | Codex | Claude Code |
+| --- | --- | --- |
+| Parent for planning and coordination | Astra | Fable |
+| Fast author for small tasks | Lightweight coding model available to the account | Sonnet |
+| Strong author for large tasks, implementation retries, escalations and fixes to main | Sol | Opus |
+| Independent reviewer for full reviews and delta checks | Sol | Opus |
+
+**Upgrading Codex:** Check both the project and user copies of `cold-reviewer.toml`. The installed reviewer pin can override the goal settings. Update old Astra pins to `gpt-6.2-sol` or [copy the current reviewer](../cold-review/README.md). Updating the plugin alone leaves existing copies unchanged.
+
 Recommended: the [`engineering`](../engineering/README.md) plugin. Intake reads its rules to plan tasks and the human prerequisites they need, each author reads the areas its task touches, and the cold reviewer checks each PR against them. Without it the loop runs and says so at intake.
 
 `git`, `gh` signed in to the repo host, and `jq`. The scripts run on bash 3.2 or later, so macOS's own bash works. While a run is active and `jq` is missing, the hook blocks every step rather than let one through unchecked.
@@ -260,10 +271,10 @@ Any other workflow is the loop's to write. Weakening an existing check needs the
 
 ### 8. Model tier and escalation
 
-**Rule.** Small tasks get the fast tier, large tasks and every review the strong tier. No router model. A fast-tier task moves to the strong tier when CI fails twice or blocking findings remain after its first review cycle.
+**Rule.** The fast tier defaults to a lightweight coding model for small tasks. The strong tier defaults to a mid-tier model for large tasks and fixes to main. Use the mid tier for full reviews and delta checks. Reserve the top tier for the parent. All subagents, including advisers, stay below it. No router model. A fast-tier task moves to the strong tier when an implementation approach fails, CI fails twice or blocking findings remain after its first review cycle.
 
 - **All three agents:** the `cold-review` plugin ships a reviewer agent for each, with a pinned model (`model` in Claude Code and Cursor agent frontmatter, in Codex's agent TOML). Codex plugins can't ship agents, so Codex's is copied into `~/.codex/agents/` by hand. Authors get no pinned agents: `GOAL.md` sets their tier, and a pinned author agent would override it.
-- **Claude Code:** the `Agent` tool input includes `model`, so the subagent gate can check it against the task's size and escalation state. A permission rule like `Agent(model:opus)` can also gate it.
+- **Claude Code:** the `Agent` tool input includes `model`, so the subagent gate can check it against the task's size and escalation state. A permission rule like `Agent(model:fable)` can also gate it.
 - **Cursor:** a `subagentStart` gate (planned). Its input has `subagent_type` and `subagent_model`, and it can deny.
 - **Codex:** the pinned reviewer only. `SubagentStart` can't deny.
 - The escalation decision itself (when to switch) stays in the skill; the gate only refuses a tier that contradicts the recorded state.

@@ -60,8 +60,12 @@ When you write `GOAL.md` or `.loop/settings.md`, follow each value with its sour
 
 ### Models
 
-- Fast tier, for small tasks. **default:** the agent's mid tier
-- Strong tier, for large tasks and every review. **default:** the agent's top tier
+- Parent, for planning, delegation and coordination. **default:** the agent's top tier
+- Fast author, for small tasks. **default:** a lightweight coding model
+- Strong author, for large tasks, implementation retries, escalations and fixes to main. **default:** the agent's mid tier
+- Cold reviewer, for full reviews and delta checks. **default:** the agent's mid tier
+
+Reserve the top tier for the parent. All subagents, including advisers, must stay below it.
 
 ### Limits
 

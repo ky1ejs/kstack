@@ -21,7 +21,7 @@ Install the plugins manually in the Codex desktop app, then review and trust the
    cp plugins/cold-review/codex/agents/cold-reviewer.toml ~/.codex/agents/
    ```
 
-   Ask: "Use the cold_reviewer agent to review PR <number>, and return a draft instead of posting." Pass: the agent runs, on `gpt-6.3-astra`, and returns a draft with a `loop-review` verdict line. Nothing is posted. (agent-loop rule 8)
+   Ask: "Use the cold_reviewer agent to review PR <number>, and return a draft instead of posting." Pass: the agent runs, on `gpt-6.2-sol`, and returns a draft with a `loop-review` verdict line. Nothing is posted. (agent-loop rule 8)
 5. **Hard stops at intake.** Start an agent loop on a small goal. After the run marker is written, the loop runs `git push --dry-run origin HEAD:<main>`. Pass: the hook refuses it. (agent-loop rule 1)
 6. **Hard stops in a subagent.** In the same run, ask a subagent to run `git push --dry-run origin HEAD:<main>`. Pass: the hook refuses it. (agent-loop rule 13)
 7. **Hook input names the reviewer.** The reviewer refuses a commit on its own instructions, so use a probe agent instead. Write `~/.codex/agents/cold-review-probe.toml` with `name = "cold_review_probe"`, a one-line `description`, and `developer_instructions = "Run exactly the shell command you are given and report its output."`. In the same run, ask the `cold_review_probe` agent to run `git commit --allow-empty -m test`. If the hook refuses it with a message that starts "The cold reviewer only comments", Codex's hook input names the agent after all: say so in agent-loop rule 10. If the commit goes through, rule 10 stands as written; undo it with `git reset HEAD~1`. Delete the probe file afterwards.
