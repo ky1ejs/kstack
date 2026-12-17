@@ -60,8 +60,11 @@ When you write `GOAL.md` or `.loop/settings.md`, follow each value with its sour
 
 ### Models
 
-- Fast tier, for small tasks. **default:** the agent's mid tier
-- Strong tier, for large tasks and every review. **default:** the agent's top tier
+- `orchestrator` for the parent only. Plan, delegate and coordinate.
+- `strong` for large tasks, implementation retries, escalations, fixes to main, advisers and all independent reviews including delta checks.
+- `fast` for small tasks.
+
+Use the provider defaults in `cold-review`. Repo settings may override individual tiers under this heading, for example `- fast: <model>`. Record all three resolved models in the run. Never assign the orchestrator family to a subagent.
 
 ### Limits
 

@@ -167,6 +167,7 @@ toml_instructions() { # <file>: the Codex agent's multi-line developer_instructi
 claude_agent=$agents/claude/agents/cold-reviewer.md
 cursor_agent=$agents/cursor/agents/cold-reviewer.md
 codex_agent=$agents/codex/agents/cold-reviewer.toml
+scripts/reviewer-models.sh --check || err "check the reviewer model mappings"
 if [ -f "$claude_agent" ]; then
   want_desc=$(front_field "$claude_agent" description)
   want_body=$(md_body "$claude_agent")

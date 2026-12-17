@@ -48,6 +48,16 @@ How a tracker holds the loop (goal, tasks, decisions, links, statuses, loop stat
 
 The [`cold-review`](../cold-review/README.md) plugin, installed beside this one: its skill is the reviewer's brief, and it ships the Claude Code reviewer agent. The manifests declare no dependency on it, since whether each client reads one isn't checked, so install both; the loop stops before intake if the `cold-review` skill is missing.
 
+Start the session on the orchestrator model. The [provider mappings](../cold-review/README.md#model-tiers) supply the defaults. In the Models section of `.loop/settings.md`, set only the tiers the repo overrides, for example `- fast: <model>`. The loop records the resolved models in each goal. Resuming a goal keeps its snapshot.
+
+| Tier | Work |
+| --- | --- |
+| Orchestrator | Parent only. Plan, delegate and coordinate. |
+| Strong | Large tasks, retries, escalations, fixes to main, advice, full reviews and delta checks |
+| Fast | Small tasks |
+
+Before launching a reviewer, check the installed pin against the strong tier. On Codex, refresh stale project and user copies of `cold-reviewer.toml`. A plugin update leaves those copies unchanged.
+
 Recommended: the [`engineering`](../engineering/README.md) plugin. Intake reads its rules to plan tasks and the human prerequisites they need, each author reads the areas its task touches, and the cold reviewer checks each PR against them. Without it the loop runs and says so at intake.
 
 `git`, `gh` signed in to the repo host, and `jq`. The scripts run on bash 3.2 or later, so macOS's own bash works. While a run is active and `jq` is missing, the hook blocks every step rather than let one through unchecked.
@@ -260,10 +270,10 @@ Any other workflow is the loop's to write. Weakening an existing check needs the
 
 ### 8. Model tier and escalation
 
-**Rule.** Small tasks get the fast tier, large tasks and every review the strong tier. No router model. A fast-tier task moves to the strong tier when CI fails twice or blocking findings remain after its first review cycle.
+**Rule.** The fast tier defaults to a lightweight coding model for small tasks. Use strong for large tasks, fixes to main, advice and all reviews. Reserve the orchestrator for the parent. If a worker model is unavailable or inherits the parent, pause for a same-tier replacement. No router model. A fast-tier task moves to the strong tier when an implementation approach fails, CI fails twice or blocking findings remain after its first review cycle.
 
 - **All three agents:** the `cold-review` plugin ships a reviewer agent for each, with a pinned model (`model` in Claude Code and Cursor agent frontmatter, in Codex's agent TOML). Codex plugins can't ship agents, so Codex's is copied into `~/.codex/agents/` by hand. Authors get no pinned agents: `GOAL.md` sets their tier, and a pinned author agent would override it.
-- **Claude Code:** the `Agent` tool input includes `model`, so the subagent gate can check it against the task's size and escalation state. A permission rule like `Agent(model:opus)` can also gate it.
+- **Claude Code:** the `Agent` tool input includes `model`, so the subagent gate can check it against the task's size and escalation state.
 - **Cursor:** a `subagentStart` gate (planned). Its input has `subagent_type` and `subagent_model`, and it can deny.
 - **Codex:** the pinned reviewer only. `SubagentStart` can't deny.
 - The escalation decision itself (when to switch) stays in the skill; the gate only refuses a tier that contradicts the recorded state.

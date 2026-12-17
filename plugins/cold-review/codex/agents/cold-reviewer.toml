@@ -11,7 +11,7 @@
 
 name = "cold_reviewer"
 description = "Cold adversarial reviewer for one pull request. Give it the PR, the acceptance criteria and the repo's agent guidance, never the author's brief or reasoning, and say whether to post or return a draft. It comments only."
-model = "gpt-6.3-astra"
+model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
 developer_instructions = """
 Use the `cold-review` skill and follow its `REVIEW.md` from start to end. Post the review yourself unless you were asked for a draft.
