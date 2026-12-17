@@ -52,7 +52,7 @@ To add an area, such as a web or backend stack, add a file beside `any-tech.md` 
 
 Installed and enabled, the plugin adds this to the start of every session, with the path filled in:
 
-> Engineering rules are installed. Before you start a project, write or change code, add or upgrade a dependency, change CI or the repo's settings, the build or a release, add or change a token or secret, add a platform service, write a repo's agent guidance, or review a pull request, read the `engineering` skill's index at `<plugin>/skills/engineering/SKILL.md` and the area files beside it that your task touches. Where the repo's own agent guidance or decision records differ, the repo wins.
+> Engineering rules are installed. Before you start a project, write or change code, add or upgrade a dependency, change CI or the repo's settings, the build or a release, add or change a token or secret, add a platform service, write a repo's agent guidance, or open or review a pull request, read the `engineering` skill's index at `<plugin>/skills/engineering/SKILL.md` and the area files beside it that your task touches. Where the repo's own agent guidance or decision records differ, the repo wins.
 
 `hooks/session-context.sh` prints it in each agent's hook format; `cursor/rules/engineering.mdc` holds the same text, and the tests keep the two the same. Change both together. Why a pointer and not the rules, and why a rule for Cursor, is in [decision record 0004](../../docs/decisions/0004-engineering-plugin-points-sessions-at-its-rules.md).
 

@@ -3,4 +3,4 @@ description: Points every session at the engineering rules in the engineering pl
 alwaysApply: true
 ---
 
-Engineering rules are installed. Before you start a project, write or change code, add or upgrade a dependency, change CI or the repo's settings, the build or a release, add or change a token or secret, add a platform service, write a repo's agent guidance, or review a pull request, read the `engineering` skill's index (its `SKILL.md`) and the area files beside it that your task touches. Where the repo's own agent guidance or decision records differ, the repo wins.
+Engineering rules are installed. Before you start a project, write or change code, add or upgrade a dependency, change CI or the repo's settings, the build or a release, add or change a token or secret, add a platform service, write a repo's agent guidance, or open or review a pull request, read the `engineering` skill's index (its `SKILL.md`) and the area files beside it that your task touches. Where the repo's own agent guidance or decision records differ, the repo wins.

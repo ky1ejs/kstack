@@ -1,7 +1,7 @@
 <!-- Source: https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/templates/github/pull_request_template.md. check-copies.sh compares a repo's copy with it. -->
 <!--
 Fill in every section. Write "None" in one that doesn't apply, so a reader can tell it was considered.
-The title says what users get, because release notes come from titles. Label a change users will notice `breaking-change`.
+The title says what users get, because release notes come from titles. Label a breaking change `breaking-change` and a feature `enhancement`.
 These comments don't show on the pull request.
 -->
 
@@ -19,7 +19,7 @@ After:
 
 ## Screenshots and recordings
 
-<!-- For a change a person sees (a screen, page, UI state, generated image or output a person reads): a screenshot for a state, a short video or GIF for a flow or animation, before and after where something changed. Render from fake data, never a real account. If nothing a person sees changes, say so in one line. If a capture couldn't be made, say why. -->
+<!-- For a change a person sees (a screen, page, UI state, generated image or output a person reads): a screenshot for a state, a short video or GIF for a flow or animation, before and after where something changed. Render from fake data, never a real account. Keep captures out of the branch: attach them to this description, or link them from where the repo's CI uploads them; a path inside the repo doesn't render here. If nothing a person sees changes, say so in one line. If a capture couldn't be made, say why. -->
 
 ## Evidence
 
