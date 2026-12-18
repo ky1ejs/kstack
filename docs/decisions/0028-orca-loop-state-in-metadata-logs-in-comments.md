@@ -11,10 +11,10 @@ Orca now has comments that don't move `updatedAt`, `descriptionAppend`, `ifUpdat
 ## Choice
 
 - Each task's loop state is task metadata, one `loop.`-prefixed key per field, written key by key.
-- Task log entries and round comments are Orca comments, on the task and on the goal's project. The project's `## Decisions` notes stay in its description, added with `descriptionAppend`, since the unread-decision check needs every `Raised:` line and a comment list is capped at 200.
+- Task log entries, round comments and the loop's notes on a decision task are Orca comments, on the task and on the goal's project. The project's `## Decisions` notes stay in its description, added with `descriptionAppend`, since the unread-decision check needs every `Raised:` line and a comment list is capped at 200.
 - Writes that depend on the owner (every author write, and the parent's writes that set or clear the owner) send `ifUpdatedAt`. On a `CONFLICT` the writer reads again, checks the owner, and retries once or stops. No write is read back.
 - List reads use `summary: true`; `get_task` is for steps that need the description, links, PRs or blocking decisions.
-- A task from an older run has its `loop-state:` line moved into metadata by the parent before its first write to that task. Old `## Log` and `## Rounds` sections stay as they are.
+- An older run's `loop-state:` lines move into metadata in one pass before its first round on this guide reads any loop state, since a summary list can't see them. Booleans become the strings `"true"` and `"false"`, since Orca takes only text and numbers. Old `## Log` and `## Rounds` sections stay as they are.
 - `LOOP.md` stays tracker-agnostic: it reads a task back only where the tracker guide doesn't say a write there is guarded.
 
 ## Reason
