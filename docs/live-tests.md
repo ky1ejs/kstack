@@ -42,6 +42,8 @@ Import the repo as a team marketplace, or clone each plugin folder into `~/.curs
 
 1. **Concise hook stays quiet.** `concise` now ships `hooks/hooks.json` for Codex, which Claude Code also reads. Start a session and ask whether the concise ruleset is in its context more than once. Pass: once, from the output style. If it shows twice, Claude Code sets both `PLUGIN_ROOT` and `CLAUDE_PLUGIN_ROOT` and the hook needs another guard. (concise README)
 
+2. **Parent restarts past its context limit.** Start a run with `- Parent context limit: 150k` in its `GOAL.md` under the README's restart wrapper. Pass: once a round has made progress past 150k, the parent finishes the round, posts a `Stopped: restart` stop comment, its session's printed last line starts `Stopped: restart`, and the wrapper starts a session that carries the run on. If the parent never says how large its context is, the harness doesn't show it, and the restart never fires there. (agent-loop README, rule 4)
+
 ## Copilot CLI
 
 1. **Concise hook stays quiet.** Copilot CLI also reads `hooks/hooks.json`. Install `concise` and start a session. Pass: the session starts with no hook error and no raw ruleset text in its context. (concise README)
