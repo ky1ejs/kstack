@@ -20,7 +20,8 @@
 #     wherever main's changes moved them).
 #
 # Output also carries review_id, the ID of the review the verdict came from,
-# which the parent records as counted_review (LOOP.md: Limits).
+# which the parent records as counted_review (LOOP.md: Limits), and its
+# submitted_at time.
 #
 # Usage: review-verdict.sh <pr|CURRENT> [repo-dir] [owner/repo]
 # Needs: gh, signed in; jq.
@@ -113,5 +114,5 @@ if [ "$reviewed" = "$head" ] || same_changes "$(changes "$reviewed")" "$(changes
 fi
 
 printf '%s' "$verdict" | jq -c --arg c "$reviewed" --argjson cur "$current" --arg by "$(printf '%s' "$latest" | jq -r '.login')" \
-  --argjson id "$(printf '%s' "$latest" | jq '.id')" \
-  '. + {commit: $c, current: $cur, by: $by, review_id: $id}'
+  --argjson id "$(printf '%s' "$latest" | jq '.id')" --arg at "$(printf '%s' "$latest" | jq -r '.t')" \
+  '. + {commit: $c, current: $cur, by: $by, review_id: $id, submitted_at: $at}'

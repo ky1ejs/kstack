@@ -133,6 +133,8 @@ fi
 
 # The PR's own checks.
 loop_review_failing=
+loop_review_running=
+loop_review_at=$(printf '%s' "$info" | jq -r '[(.statusCheckRollup // [])[] | select(.__typename == "StatusContext" and .context == "loop-review") | .startedAt // ""] | max // ""')
 require_ci=$(al_setting require-ci yes)
 checks=$(printf '%s' "$info" | jq -r '
   (.statusCheckRollup // [])[]
@@ -152,7 +154,12 @@ else
   while IFS="$(printf '\t')" read -r check_name state; do
     # The job only sets the loop-review status, which is checked here, and
     # its runs are cancelled as new review events arrive.
-    [ "$check_name" != loop-review-verdict ] || continue
+    if [ "$check_name" = loop-review-verdict ]; then
+      case "$state" in
+        QUEUED|IN_PROGRESS|PENDING|WAITING|REQUESTED) loop_review_running=1 ;;
+      esac
+      continue
+    fi
     case "$check_name:$state" in
       *:SUCCESS|*:NEUTRAL|*:SKIPPED) ;;
       # A failing loop-review status mirrors the review: the verdict check
@@ -294,7 +301,19 @@ if verdict=$("$HARNESS_DIR/review-verdict.sh" "$number" "$DIR" "$repo" 2>&1); th
   if [ "$(printf '%s' "$verdict" | jq -r '.current')" != true ]; then
     fail "The latest review was on $(printf '%s' "$verdict" | jq -r '.commit'), and the PR's changes are different now. Run the cold review again."
   elif [ "$v" = "ok to merge" ] && [ "$b" = 0 ] && [ -n "$loop_review_failing" ]; then
-    fail "Check \"loop-review\" is $loop_review_failing on the PR, though the latest review clears its current changes. If its job hasn't run since that review, wait for it. If it has, the repo's loop-review workflow is likely older than agent-loop's templates/ci/loop-review.yml: the human copies the template in again, since it's a gate file the loop can't change."
+    reviewed_at=$(printf '%s' "$verdict" | jq -r '.submitted_at // ""')
+    # The job runs on each review, so a status from before the latest one is
+    # waiting on it, for a while. Past 10 minutes with no run, or a status set
+    # after the review, only the human can fix the job.
+    stale=
+    if [ -z "$loop_review_at" ] || [ -z "$reviewed_at" ] || [[ "$loop_review_at" < "$reviewed_at" ]]; then stale=1; fi
+    if [ -n "$loop_review_running" ] || { [ -n "$stale" ] && jq -en --arg t "$reviewed_at" '(now - ($t | fromdateiso8601)) < 600' > /dev/null 2>&1; }; then
+      fail "Check \"loop-review\" is $loop_review_failing on the PR, but its job hasn't finished on the latest review, which clears the PR's current changes. Run the gate again in a minute."
+    elif [ -n "$stale" ]; then
+      fail "Check \"loop-review\" is $loop_review_failing on the PR from before the latest review, which clears its current changes, and its job hasn't run on that review in 10 minutes. The human re-runs the loop-review job, or checks the repo's loop-review workflow against agent-loop's templates/ci/loop-review.yml; it's a gate file the loop can't change."
+    else
+      fail "Check \"loop-review\" is $loop_review_failing on the PR, set after the latest review, which clears its current changes. The repo's loop-review workflow is likely older than agent-loop's templates/ci/loop-review.yml: the human copies the template in again, since it's a gate file the loop can't change."
+    fi
   fi
 else
   fail "$verdict"

@@ -278,11 +278,29 @@ fresh
 add_pr_status PENDING loop-review
 expect "PR: a pending loop-review status holds it" "$(says "$(verdict)" "Check \"loop-review\" is PENDING on the PR.")" "refused: Check \"loop-review\" is PENDING on the PR."
 
-# A failing loop-review status beside a review that clears the PR: the CI job
-# disagrees with the gate, as an old copy of templates/ci/loop-review.yml would.
+# A failing loop-review status beside a review that clears the PR. Set after
+# the review, the CI job disagrees with the gate, as an old copy of
+# templates/ci/loop-review.yml would. Set before it, the job hasn't run on the
+# review yet: a wait, until 10 minutes have passed.
 fresh
 add_pr_status FAILURE loop-review
-expect "PR: a failing loop-review status the review doesn't explain" "$(says "$(verdict)" "Check \"loop-review\" is FAILURE on the PR, though the latest review clears its current changes.")" "refused: Check \"loop-review\" is FAILURE on the PR, though the latest review clears its current changes."
+edit pr-view.json '(.statusCheckRollup[] | select(.context == "loop-review") | .startedAt) = "2026-12-13T09:30:00Z"'
+expect "PR: a failing loop-review status set after a review that clears the PR" "$(says "$(verdict)" "set after the latest review, which clears its current changes. The repo's loop-review workflow is likely older")" "refused: set after the latest review, which clears its current changes. The repo's loop-review workflow is likely older"
+
+fresh
+add_pr_status FAILURE loop-review
+expect "PR: a failing loop-review status the job left 10 minutes after the review" "$(says "$(verdict)" "its job hasn't run on that review in 10 minutes")" "refused: its job hasn't run on that review in 10 minutes"
+
+fresh
+add_pr_status FAILURE loop-review
+edit "pulls~60~reviews.json" --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '(.[] | select(.id == 6319015460) | .submitted_at) = $t'
+expect "PR: a failing loop-review status from before a review a minute old" "$(says "$(verdict)" "its job hasn't finished on the latest review")" "refused: its job hasn't finished on the latest review"
+
+fresh
+add_pr_status FAILURE loop-review
+edit pr-view.json '(.statusCheckRollup[] | select(.context == "loop-review") | .startedAt) = "2026-12-13T09:30:00Z"'
+add_pr_check IN_PROGRESS "" loop-review-verdict
+expect "PR: a failing loop-review status while its job runs again" "$(says "$(verdict)" "its job hasn't finished on the latest review")" "refused: its job hasn't finished on the latest review"
 
 fresh
 edit pr-view.json '.statusCheckRollup = [{__typename: "StatusContext", context: "loop-review", state: "SUCCESS", startedAt: null, targetUrl: null}]'
