@@ -2160,5 +2160,70 @@ from "$WORK/repo-a" 2 "the same: push to main is still refused from repo A" \
 rm -rf "$WORK/a-outside-run"
 rm -rf "$WORK/repo-a" "$WORK/repo-b"
 
+# --- run data: run id, event log and run-export.sh ------------------------------------------
+
+# The checks above refused steps, ran the merge gate and waited on CI in this
+# run, so its event log already holds those events.
+EV=$RUN/events.jsonl
+RID=$(head -n 1 "$RUN/run-id" 2>/dev/null)
+case "$RID" in goal-[0-9]*T[0-9]*Z-*) ok ;; *) bad "run-id holds the run folder's name, a UTC time and a suffix" "$RID" ;; esac
+if jq -e -s 'length > 0 and all(.[]; (.ts | test("Z$")) and .run_id != "" and .harness != "" and .script != "" and .event != "")' "$EV" >/dev/null 2>&1; then ok; else bad "every event line is JSON with ts, run_id, harness, script and event" "$(head -n 3 "$EV")"; fi
+if jq -e -s --arg r "$RID" 'all(.[]; .run_id == $r)' "$EV" >/dev/null 2>&1; then ok; else bad "every event carries the one run id"; fi
+for e in refused:hard-stops.sh merge_gate:merge-gate.sh ci_wait:wait-checks.sh; do
+  if jq -e -s --arg e "${e%%:*}" --arg s "${e#*:}" 'any(.[]; .event == $e and .script == $s)' "$EV" >/dev/null 2>&1; then ok; else bad "the event log has a ${e%%:*} event from ${e#*:}"; fi
+done
+if jq -e -s 'any(.[]; .event == "merge_gate" and .result == "refused" and .pr == "7" and (.reasons | length) > 0)' "$EV" >/dev/null 2>&1; then ok; else bad "a refused merge gate records the PR and its reasons"; fi
+if jq -e -s 'any(.[]; .event == "refused" and (.reason | test("push")))' "$EV" >/dev/null 2>&1; then ok; else bad "a hard-stop refusal records its reason"; fi
+
+# Only the harness writes the run's id and event log.
+hook 2 "write to the event log through a redirect" "$(bash_in "echo '{}' >> $RUN/events.jsonl")"
+hook 2 "write the event log with a file tool" "$(file_in Write "$RUN/events.jsonl")"
+hook 2 "edit the run id with a file tool" "$(file_in Edit "$RUN/run-id")"
+hook 2 "remove the event log" "$(bash_in "rm $RUN/events.jsonl")"
+hook 0 "read the event log" "$(bash_in "jq -c . $RUN/events.jsonl")"
+hook 0 "write scratch in the run folder" "$(file_in Write "$RUN/work/brief.md")"
+
+# run-export.sh with no export set up: records the stop, exports nothing.
+before=$(wc -l < "$EV")
+out=$(cd "$REPO" && env -u AGENT_LOOP_RUN_EXPORT "$HARNESS/run-export.sh" --reason waiting 2>&1); code=$?
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q 'no export set up'; then ok; else bad "run-export with no command says so and exits 0 (exit $code)" "$out"; fi
+if [ "$(tail -n 1 "$EV" | jq -r '[.event, .reason, .result] | join("/")')" = "export/waiting/not set up" ] && [ "$(wc -l < "$EV")" -gt "$before" ]; then ok; else bad "run-export records an export event" "$(tail -n 1 "$EV")"; fi
+
+# With a command: it runs with the run's details in its environment.
+git -C "$REPO" remote set-url origin "https://x-access-token:secret@github.com/o/r.git"
+out=$(cd "$REPO" && AGENT_LOOP_RUN_EXPORT='env | grep ^AGENT_LOOP_ | sort > "$AGENT_LOOP_RUN_DIR/work/seen"' "$HARNESS/run-export.sh" --reason "done" 2>&1); code=$?
+git -C "$REPO" remote set-url origin "$WORK/origin.git"
+seen=$(cat "$RUN/work/seen" 2>/dev/null)
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q "exported run $RID"; then ok; else bad "run-export runs the command and exits 0 (exit $code)" "$out"; fi
+for want in "AGENT_LOOP_RUN_ID=$RID" "AGENT_LOOP_RUN_DIR=$RUN" "AGENT_LOOP_REASON=done" "AGENT_LOOP_REPO_URL=https://github.com/o/r.git" "AGENT_LOOP_REPO_DIR=$REPO"; do
+  if printf '%s\n' "$seen" | grep -qxF "$want"; then ok; else bad "the export command sees $want" "$seen"; fi
+done
+if printf '%s' "$seen" | grep -q secret; then bad "the repo URL reaches the command without its token" "$seen"; else ok; fi
+
+# A failing command: exit 1, its last lines, and a failed event.
+out=$(cd "$REPO" && AGENT_LOOP_RUN_EXPORT='echo upload refused; exit 3' "$HARNESS/run-export.sh" --reason blocked 2>&1); code=$?
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'upload refused'; then ok; else bad "a failing export exits 1 and shows its output (exit $code)" "$out"; fi
+if [ "$(tail -n 1 "$EV" | jq -r .result)" = "failed (3)" ]; then ok; else bad "a failing export records failed (3)" "$(tail -n 1 "$EV")"; fi
+
+# The session-end hook: returns at once and exports in the background, with
+# the session and transcript the hook names.
+rm -f "$RUN/work/seen"
+start=$(date +%s)
+printf '%s' "$(jq -cn --arg d "$REPO" '{hook_event_name:"SessionEnd", cwd:$d, session_id:"s-1", transcript_path:"/tmp/t.jsonl", reason:"other"}')" \
+  | AGENT_LOOP_RUN_EXPORT='sleep 3; env | grep ^AGENT_LOOP_ | sort > "$AGENT_LOOP_RUN_DIR/work/seen"' "$HARNESS/run-export.sh" --hook; code=$?
+if [ $(($(date +%s) - start)) -le 2 ] && [ "$code" = 0 ]; then ok; else bad "the session-end hook returns at once (exit $code)"; fi
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do [ -s "$RUN/work/seen" ] && break; sleep 1; done
+seen=$(cat "$RUN/work/seen" 2>/dev/null)
+for want in "AGENT_LOOP_SESSION_ID=s-1" "AGENT_LOOP_TRANSCRIPT=/tmp/t.jsonl" "AGENT_LOOP_REASON=session-end"; do
+  if printf '%s\n' "$seen" | grep -qxF "$want"; then ok; else bad "the background export sees $want" "$seen"; fi
+done
+# Outside a loop run, the hook does nothing.
+out=$(printf '%s' "$(jq -cn --arg d "$WORK/plain" '{hook_event_name:"SessionEnd", cwd:$d}')" \
+  | (cd "$WORK/plain" && AGENT_LOOP_RUN_EXPORT="echo ran > '$WORK/should-not-exist'" "$HARNESS/run-export.sh" --hook) 2>&1); code=$?
+sleep 1
+if [ "$code" = 0 ] && [ -z "$out" ] && [ ! -e "$WORK/should-not-exist" ]; then ok; else bad "the session-end hook outside a run does nothing (exit $code)" "$out"; fi
+out=$("$HARNESS/run-export.sh" --bogus 2>&1); code=$?
+if [ "$code" = 64 ]; then ok; else bad "run-export refuses an unknown argument (exit $code)" "$out"; fi
+
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

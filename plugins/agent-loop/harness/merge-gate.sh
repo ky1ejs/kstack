@@ -321,7 +321,9 @@ if [ "$deploys" != no ] && [ "$may" != yes ]; then
 fi
 
 if [ -n "$FAILS" ]; then
+  al_event merge_gate pr "$number" head "$(printf '%s' "$info" | jq -r '.headRefOid')" result refused reasons "$FAILS"
   printf '%s' "$FAILS" >&2
   exit 1
 fi
+al_event merge_gate pr "$number" head "$(printf '%s' "$info" | jq -r '.headRefOid')" result passed
 echo "Merge gate passed for PR $number (agent-loop $(al_version))."

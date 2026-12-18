@@ -140,7 +140,9 @@ COMMON=$(al_common_dir "$CWD")
 # The run's state: the marker, its folder and the run folder.
 STATE_PATHS="$COMMON/loop/active
 $COMMON/loop
-$AL_RUN_DIR"
+$AL_RUN_DIR
+$AL_RUN_DIR/run-id
+$AL_RUN_DIR/events.jsonl"
 
 MERGE_PRS=""
 
@@ -206,7 +208,7 @@ is_protected_path() {
     is_new_goal_file "$1" || return 0
   fi
   a=$(abs_path "$1")
-  case "$a" in "$AL_RUN_DIR/GOAL.md"|"$COMMON/loop/active") return 0 ;; esac
+  case "$a" in "$AL_RUN_DIR/GOAL.md"|"$AL_RUN_DIR/run-id"|"$AL_RUN_DIR/events.jsonl"|"$COMMON/loop/active") return 0 ;; esac
   return 1
 }
 
@@ -233,7 +235,7 @@ if [ -n "$PATHS" ]; then
       if [ "$IS_REVIEWER" = 1 ]; then
         al_add_reason "The cold reviewer only comments: no file writes ($p)."
       elif is_protected_path "$p" || holds_run_state "$p"; then
-        al_add_reason "Protected file: $p (another CI system's config, agent hooks, or the run's GOAL.md and marker)."
+        al_add_reason "Protected file: $p (another CI system's config, agent hooks, or the run's GOAL.md, marker, run id or event log)."
       elif al_is_gate_path "$(abs_path "$p")"; then
         al_add_reason "Gate workflow: $p. It approves or gates the loop's PRs, so only the human changes it."
       elif al_is_workflow_path "$p"; then
@@ -2409,9 +2411,9 @@ check_segment() {
   done <<CRED_EOF
 $(credential_words "$ws")
 CRED_EOF
-  # Only a word that names a protected file, or ends like the run's GOAL.md or
-  # marker, can be one once resolved.
-  for w in $(printf '%s\n' "$ws" | grep -E -- "$PROTECTED_RE|GOAL\.md\$|active\$"); do
+  # Only a word that names a protected file, or ends like the run's GOAL.md,
+  # marker, run id or event log, can be one once resolved.
+  for w in $(printf '%s\n' "$ws" | grep -E -- "$PROTECTED_RE|GOAL\.md\$|active\$|run-id\$|events\.jsonl\$"); do
     is_protected_path "$w" && protected=1
   done
   # Words such as open(".github/workflows/x.yml","w") hold a path among
@@ -2491,7 +2493,7 @@ SEG_EOF
     WRITES=0
     if has_word "$WRITE_WORDS_RE" "$ALL_WORDS" || ! redirects_are_safe; then WRITES=1; fi
     if [ "$PROTECTED_MENTION" = 1 ] && [ "$WRITES" = 1 ]; then
-      al_add_reason "A write to a protected file (a gate workflow, another CI system's config, agent hooks, or the run's GOAL.md and marker)."
+      al_add_reason "A write to a protected file (a gate workflow, another CI system's config, agent hooks, or the run's GOAL.md, marker, run id or event log)."
     fi
     # A write to another workflow: the whole command, heredoc bodies included,
     # is the text it may write. The push check below reads the file itself.

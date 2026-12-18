@@ -425,6 +425,54 @@ al_version() {
   printf '%s\n' "${v:-unknown}"
 }
 
+# --- Run data (LOOP.md: Run data) ---------------------------------------------
+#
+# A run's id and its event log live in the run folder, which is never
+# committed. Both are written only by the harness: the hard stops refuse an
+# agent's write to either. Nothing here may change what a script decides, so
+# every failure is ignored.
+
+# al_run_id: prints this run's id, writing it to <run-dir>/run-id on first use:
+# the run folder's name, the UTC time and a random suffix, so two clones that
+# run a goal of the same name get different ids. Prints nothing with no run.
+al_run_id() {
+  local f id rand
+  [ -n "$AL_RUN_DIR" ] && [ -d "$AL_RUN_DIR" ] || return 0
+  f="$AL_RUN_DIR/run-id"
+  if [ -s "$f" ]; then
+    head -n 1 "$f"
+    return 0
+  fi
+  rand=$(od -An -N3 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')
+  id="$(basename "$AL_RUN_DIR")-$(date -u +%Y%m%dT%H%M%SZ)-${rand:-0}"
+  # Write through a new file and a rename, so a reader never sees half an id,
+  # and keep whichever id landed first when two scripts race.
+  if printf '%s\n' "$id" > "$f.$$" 2>/dev/null; then
+    if [ -s "$f" ]; then rm -f "$f.$$"; else mv -f "$f.$$" "$f" 2>/dev/null || rm -f "$f.$$"; fi
+  fi
+  if [ -s "$f" ]; then head -n 1 "$f"; else printf '%s\n' "$id"; fi
+}
+
+# al_event <event> [<key> <value>]...: appends one JSON line to
+# <run-dir>/events.jsonl with the time, the run id, this harness's version,
+# the script and the event, then each key and value as a string. Needs jq;
+# does nothing without it or without a run.
+al_event() {
+  local ev line
+  [ -n "$AL_RUN_DIR" ] && [ -d "$AL_RUN_DIR" ] || return 0
+  al_has_jq || return 0
+  ev=$1
+  shift
+  [ $(( $# % 2 )) -eq 0 ] || set -- "$@" ""
+  line=$(jq -cn --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg run "$(al_run_id)" \
+    --arg v "$(al_version)" --arg script "$(basename "$0")" --arg ev "$ev" \
+    '{ts: $ts, run_id: $run, harness: $v, script: $script, event: $ev}
+     + ([range(0; $ARGS.positional | length; 2) as $i
+         | {($ARGS.positional[$i]): ($ARGS.positional[$i + 1] | .[0:2000])}] | add // {})' \
+    --args ${1+"$@"} 2>/dev/null) || return 0
+  printf '%s\n' "$line" >> "$AL_RUN_DIR/events.jsonl" 2>/dev/null || true
+}
+
 # al_deny <message>: blocks the step. The message goes to the agent.
 al_deny() {
   local msg version
@@ -441,6 +489,7 @@ The hooks are on because $AL_MARKER names the run folder $AL_RUN_DIR. The marker
     msg="$msg
 The hooks are on because AGENT_LOOP_RUN_DIR names the run folder $AGENT_LOOP_RUN_DIR."
   fi
+  al_event refused reason "$1"
   if [ "$AL_CURSOR" = 1 ] && al_has_jq; then
     jq -cn --arg m "$msg" '{permission:"deny", user_message:$m, agent_message:$m}'
   fi
