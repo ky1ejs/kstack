@@ -11,15 +11,20 @@
 # new head's checks.
 #
 # It stops as soon as one check has failed, since the PR then needs an author
-# whatever the rest say, and otherwise when every check has finished. With no
-# CI check on the head, it waits for one to appear until the time runs out.
+# whatever the rest say. Otherwise it stops once every check has finished on
+# two reads in a row, with the same head and the same checks: the repo host
+# can list a job's check only when it is queued, such as one that waits on
+# another job, so one read can show every check finished before the last ones
+# appear. With no CI check on the head, it waits for one to appear until the
+# time runs out. A read that fails is tried again on the next interval, twice.
 #
 # Prints one line:
-#   checks <pr> <head> passed <n>
-#   checks <pr> <head> failed <n>: <failed check>[, <failed check>...]
-#   checks <pr> <head> waiting <n> running|none after <minutes>m
+#   checks <pr> <head> passed <checks>
+#   checks <pr> <head> failed <failed>/<checks>: <failed check>[, <failed check>...]
+#   checks <pr> <head> waiting <running>/<checks> running after <minutes>m
 # Exit 0 when every check passed, 1 when one failed, 3 when the time ran out
-# first, 2 when the PR can't be read (the reason goes to stderr).
+# first, 2 when the PR can't be read three times in a row (the reason goes to
+# stderr), 64 on a usage error.
 #
 # Usage: wait-checks.sh <pr> [repo-dir] [owner/repo]
 # AGENT_LOOP_CHECKS_INTERVAL: seconds between reads (default 30).
@@ -49,11 +54,20 @@ pr_args=("$PR")
 [ -z "$REPO_ARG" ] || pr_args+=(--repo "$REPO_ARG")
 
 start=$(date +%s)
+read_fails=0
+# The head and check names of the last read that showed every check finished.
+last_done=""
 while :; do
   if ! info=$(gh pr view "${pr_args[@]}" --json headRefOid,statusCheckRollup 2>&1); then
-    printf 'wait-checks: couldn'\''t read PR %s: %s\n' "$PR" "$info" >&2
-    exit 2
+    read_fails=$((read_fails + 1))
+    if [ "$read_fails" -ge 3 ]; then
+      printf 'wait-checks: couldn'\''t read PR %s: %s\n' "$PR" "$info" >&2
+      exit 2
+    fi
+    sleep "$INTERVAL"
+    continue
   fi
+  read_fails=0
   # One line per CI check: its name and its state, a conclusion once it has one.
   if ! read_out=$(printf '%s' "$info" | jq -r '
       "head\t\(.headRefOid // "")",
@@ -71,6 +85,7 @@ while :; do
   checks=$(printf '%s\n' "$read_out" | sed 1d)
   total=0
   running=0
+  nfailed=0
   failed=""
   while IFS="$(printf '\t')" read -r name state; do
     [ -n "$name" ] || continue
@@ -79,24 +94,33 @@ while :; do
       SUCCESS|NEUTRAL|SKIPPED) ;;
       # Still to finish: queued, in progress, waiting, requested or pending.
       QUEUED|IN_PROGRESS|WAITING|REQUESTED|PENDING|EXPECTED) running=$((running + 1)) ;;
-      *) failed="$failed${failed:+, }$name" ;;
+      *) nfailed=$((nfailed + 1)); failed="$failed${failed:+, }$name" ;;
     esac
   done <<CHECKS_EOF
 $checks
 CHECKS_EOF
 
   if [ -n "$failed" ]; then
-    echo "checks $PR $head failed $total: $failed"
+    echo "checks $PR $head failed $nfailed/$total: $failed"
     exit 1
   fi
   if [ "$total" -gt 0 ] && [ "$running" = 0 ]; then
-    echo "checks $PR $head passed $total"
-    exit 0
+    this_done="$head
+$(printf '%s\n' "$checks" | cut -f1 | sort)"
+    if [ "$this_done" = "$last_done" ]; then
+      echo "checks $PR $head passed $total"
+      exit 0
+    fi
+    last_done=$this_done
+  else
+    last_done=""
   fi
   now=$(date +%s)
-  if [ $((now - start + INTERVAL)) -gt "$TIMEOUT" ]; then
-    if [ "$total" = 0 ]; then left=none; else left="$running running"; fi
-    echo "checks $PR $head waiting $total $left after $(((now - start) / 60))m"
+  # A first read with every check finished gets its second read, unless
+  # that would run more than one interval past the time.
+  if [ $((now - start + INTERVAL)) -gt "$TIMEOUT" ] \
+    && { [ -z "$last_done" ] || [ $((now - start)) -gt $((TIMEOUT + INTERVAL)) ]; }; then
+    echo "checks $PR $head waiting $running/$total running after $(((now - start) / 60))m"
     exit 3
   fi
   sleep "$INTERVAL"

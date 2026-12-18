@@ -1663,21 +1663,32 @@ good_state; waitc 0 '^checks 7 abc passed 1$' "every check passed; the loop-revi
 good_state; rollup '[{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"SUCCESS"},{"__typename":"StatusContext","context":"loop-review","state":"FAILURE"},{"__typename":"CheckRun","name":"loop-review-verdict","status":"COMPLETED","conclusion":"CANCELLED"}]'
 waitc 0 '^checks 7 abc passed 1$' "a red loop-review and a cancelled verdict job aren't failing CI"
 good_state; rollup '[{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"FAILURE"},{"__typename":"CheckRun","name":"lint","status":"IN_PROGRESS"}]'
-waitc 1 '^checks 7 abc failed 2: test$' "a failed check ends the wait while another still runs"
+waitc 1 '^checks 7 abc failed 1/2: test$' "a failed check ends the wait while another still runs"
 good_state; rollup '[{"__typename":"StatusContext","context":"deploy-preview","state":"ERROR"},{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"TIMED_OUT"}]'
-waitc 1 '^checks 7 abc failed 2: deploy-preview, build$' "an errored status and a timed-out run both count as failed"
+waitc 1 '^checks 7 abc failed 2/2: deploy-preview, build$' "an errored status and a timed-out run both count as failed"
 good_state; rollup '[{"__typename":"CheckRun","name":"test","status":"IN_PROGRESS"},{"__typename":"StatusContext","context":"ci/other","state":"PENDING"}]'
-waitc 3 '^checks 7 abc waiting 2 2 running after 0m$' "the time runs out while checks still run"
+waitc 3 '^checks 7 abc waiting 2/2 running after 0m$' "the time runs out while checks still run"
 good_state; rollup '[{"__typename":"StatusContext","context":"loop-review","state":"PENDING"}]'
-waitc 3 '^checks 7 abc waiting 0 none after 0m$' "no CI check on the head yet"
+waitc 3 '^checks 7 abc waiting 0/0 running after 0m$' "no CI check on the head yet"
 good_state; rollup '[{"__typename":"CheckRun","name":"test","status":"QUEUED"}]'
 jq '.headRefOid="def" | .statusCheckRollup=[{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"SUCCESS"}]' "$FAKE/pr.json" > "$FAKE/pr-next.json"
 waitc 0 '^checks 7 def passed 1$' "waits through a queued check and follows a new head" 60
+# A check that appears only once another has finished, as a job that waits on
+# another can: the first read shows every check finished, the next one more.
+good_state; rollup '[{"__typename":"CheckRun","name":"changes","status":"COMPLETED","conclusion":"SUCCESS"}]'
+jq '.statusCheckRollup += [{"__typename":"CheckRun","name":"test","status":"QUEUED"}]' "$FAKE/pr.json" > "$FAKE/pr-next.json"
+out=$(PATH="$FAKE/bin:$PATH" AGENT_LOOP_CHECKS_INTERVAL=0 AGENT_LOOP_CHECKS_TIMEOUT=0 "$HARNESS/wait-checks.sh" 7 "$REPO" 2>&1); code=$?
+if [ "$code" = 3 ] && [ "$out" = "checks 7 abc waiting 1/2 running after 0m" ]; then ok; else bad "wait-checks: one read with every check finished isn't a pass when a check appears on the next (exit $code)" "$out"; fi
 good_state; rollup '[{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"SKIPPED"},{"__typename":"CheckRun","name":"docs","status":"COMPLETED","conclusion":"NEUTRAL"}]'
 waitc 0 '^checks 7 abc passed 2$' "skipped and neutral checks pass, as the merge gate counts them"
 mkdir -p "$WORK/failgh/bin"; printf '#!/usr/bin/env bash\necho "HTTP 404: Not Found" >&2\nexit 1\n' > "$WORK/failgh/bin/gh"; chmod +x "$WORK/failgh/bin/gh"
-out=$(PATH="$WORK/failgh/bin:$PATH" "$HARNESS/wait-checks.sh" 7 "$REPO" 2>&1); code=$?
-if [ "$code" = 2 ] && printf '%s' "$out" | grep -q "couldn't read PR 7"; then ok; else bad "wait-checks: an unreadable PR exits 2 (exit $code)" "$out"; fi
+out=$(PATH="$WORK/failgh/bin:$PATH" AGENT_LOOP_CHECKS_INTERVAL=0 "$HARNESS/wait-checks.sh" 7 "$REPO" 2>&1); code=$?
+if [ "$code" = 2 ] && printf '%s' "$out" | grep -q "couldn't read PR 7"; then ok; else bad "wait-checks: a PR unreadable three times exits 2 (exit $code)" "$out"; fi
+# One failed read is tried again: a gh that fails once, then answers.
+printf '#!/usr/bin/env bash\nif [ ! -f "$FAKE_GH/failed-once" ]; then touch "$FAKE_GH/failed-once"; echo "HTTP 502" >&2; exit 1; fi\nexec "%s/bin/gh" "$@"\n' "$FAKE" > "$WORK/failgh/bin/gh"
+good_state; rm -f "$FAKE/failed-once"; out=$(PATH="$WORK/failgh/bin:$PATH" AGENT_LOOP_CHECKS_INTERVAL=0 AGENT_LOOP_CHECKS_TIMEOUT=60 "$HARNESS/wait-checks.sh" 7 "$REPO" 2>&1); code=$?
+if [ "$code" = 0 ] && [ "$out" = "checks 7 abc passed 1" ]; then ok; else bad "wait-checks: one failed read is tried again (exit $code)" "$out"; fi
+rm -f "$FAKE/failed-once"
 out=$(AGENT_LOOP_CHECKS_INTERVAL=1m "$HARNESS/wait-checks.sh" 7 "$REPO" 2>&1); code=$?
 if [ "$code" = 64 ]; then ok; else bad "wait-checks: a non-numeric interval is refused (exit $code)" "$out"; fi
 good_state
