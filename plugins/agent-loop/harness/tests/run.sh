@@ -2275,6 +2275,26 @@ if [ -n "$new_id" ] && [ "$new_id" != "$old_id" ] && [ -f "$RUN/run-id.$old_id" 
   && [ -s "$RUN/work/seen" ] && jq -e -s --arg r "$new_id" 'all(.[]; .run_id == $r)' "$RUN/events.jsonl" >/dev/null; then ok
 else bad "a new marker starts a new run id and moves the old run aside" "old $old_id new $new_id; $(ls "$RUN")"; fi
 
+# The earlier run's moved-aside id and event log are
+# the harness's too.
+hook 2 "overwrite an earlier run's event log" "$(file_in Write "$RUN/events.$old_id.jsonl")"
+hook 2 "edit an earlier run's id" "$(file_in Edit "$RUN/run-id.$old_id")"
+hook 2 "append to an earlier run's event log" "$(bash_in "echo '{}' >> $RUN/events.$old_id.jsonl")"
+hook 2 "remove an earlier run's event log" "$(bash_in "rm $RUN/events.$old_id.jsonl")"
+
+# A lock left by a killed script doesn't stop the next run getting its own id.
+mid_id=$(head -n 1 "$RUN/run-id")
+mkdir "$RUN/run-id.lock"
+sleep 1
+echo "$RUN" > "$REPO/.git/loop/active"
+(cd "$REPO" && env -u AGENT_LOOP_RUN_EXPORT "$HARNESS/run-export.sh" --reason waiting >/dev/null 2>&1)
+t0=$(date +%s)
+(cd "$REPO" && env -u AGENT_LOOP_RUN_EXPORT "$HARNESS/run-export.sh" --reason waiting >/dev/null 2>&1)
+t1=$(date +%s)
+late_id=$(head -n 1 "$RUN/run-id")
+if [ -n "$late_id" ] && [ "$late_id" != "$mid_id" ] && [ ! -d "$RUN/run-id.lock" ] && [ -f "$RUN/run-id.$mid_id" ] && [ $((t1 - t0)) -le 1 ]; then ok
+else bad "a stale run-id lock is cleared and the new run gets a new id" "mid $mid_id late $late_id; $((t1 - t0))s; $(ls "$RUN")"; fi
+
 out=$("$HARNESS/run-export.sh" --bogus 2>&1); code=$?
 if [ "$code" = 64 ]; then ok; else bad "run-export refuses an unknown argument (exit $code)" "$out"; fi
 

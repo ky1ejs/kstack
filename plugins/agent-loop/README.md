@@ -137,7 +137,7 @@ Each run keeps its own record, so runs can be compared later: cost, time, refusa
 - `run-id`: the run's id, such as `pr-bar-20261218T151036Z-8c1ce3` (the run folder's name, a UTC time and a random suffix). It is made the first time a harness script runs in the run, usually the intake's dry-run push, so the time is close to the run's start but not exactly it. It stays the same across restarts. A goal that reuses an earlier run's folder writes a new `loop/active` marker at intake, so a `run-id` older than the marker is moved aside with that run's event log (`run-id.<old id>`, `events.<old id>.jsonl`) and a new id is made.
 - `events.jsonl`: one JSON line per event, each with `ts`, `run_id`, `harness`, `script` and `event`. Events: `refused` (a hard stop, with its reason), `merge_gate` (PR, head, passed or refused, with the reasons), `ci_wait` (PR, result, minutes), `status` (done or not done) and `export`.
 
-Agents can read both but not write them: the hard stops refuse it.
+Agents can read these, and an earlier run's moved-aside copies, but not write them: the hard stops refuse it.
 
 The transcripts hold most of a run's story (tokens, turns, subagents), and they live where the agent keeps them, not in the repo. So the plugin doesn't decide where run data goes. You do, with one command in `AGENT_LOOP_RUN_EXPORT`. `harness/run-export.sh` runs it with `sh -c`:
 

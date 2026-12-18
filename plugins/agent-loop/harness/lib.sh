@@ -429,8 +429,9 @@ al_version() {
 #
 # A run's id and its event log live in the run folder, which is never
 # committed. Both are written only by the harness: the hard stops refuse an
-# agent's write to either. Nothing here may change what a script decides, so
-# every failure is ignored.
+# agent's write to either and to an earlier run's moved-aside copies
+# (run-id*, events*.jsonl). Nothing here may change what a script decides,
+# so every failure is ignored.
 
 # al_run_id: prints this run's id, writing it to <run-dir>/run-id on first use:
 # the run folder's name, the UTC time and a random suffix, so two clones that
@@ -439,7 +440,7 @@ al_version() {
 # used the same folder (intake writes a new marker), so it and that run's event
 # log are moved aside to <name>.<old id> and a new id is made.
 al_run_id() {
-  local f id rand tmp old n
+  local f id rand tmp old n try
   [ -n "$AL_RUN_DIR" ] && [ -d "$AL_RUN_DIR" ] || return 0
   f="$AL_RUN_DIR/run-id"
   if [ -s "$f" ] && al_run_id_current "$f"; then
@@ -448,18 +449,24 @@ al_run_id() {
   fi
   if [ -s "$f" ]; then
     # Only the script holding the lock moves the old run aside; the others
-    # wait for it, then read the new id.
-    if mkdir "$f.lock" 2>/dev/null; then
-      if [ -s "$f" ] && ! al_run_id_current "$f"; then
-        old=$(head -n 1 "$f")
-        [ ! -f "$AL_RUN_DIR/events.jsonl" ] || mv -f "$AL_RUN_DIR/events.jsonl" "$AL_RUN_DIR/events.$old.jsonl" 2>/dev/null
-        mv -f "$f" "$AL_RUN_DIR/run-id.$old" 2>/dev/null || rm -f "$f"
+    # wait for it, then read the new id. The move takes milliseconds, so a
+    # lock still there after 2 seconds was left by a killed script: clear it
+    # and try once more.
+    for try in 1 2; do
+      if mkdir "$f.lock" 2>/dev/null; then
+        if [ -s "$f" ] && ! al_run_id_current "$f"; then
+          old=$(head -n 1 "$f")
+          [ ! -f "$AL_RUN_DIR/events.jsonl" ] || mv -f "$AL_RUN_DIR/events.jsonl" "$AL_RUN_DIR/events.$old.jsonl" 2>/dev/null
+          mv -f "$f" "$AL_RUN_DIR/run-id.$old" 2>/dev/null || rm -f "$f"
+        fi
+        rmdir "$f.lock" 2>/dev/null
+        break
       fi
-      rmdir "$f.lock" 2>/dev/null
-    else
       n=0
       while [ -d "$f.lock" ] && [ "$n" -lt 20 ]; do sleep 0.1 2>/dev/null || sleep 1; n=$((n + 1)); done
-    fi
+      [ -d "$f.lock" ] || break
+      [ "$try" = 2 ] || rmdir "$f.lock" 2>/dev/null
+    done
   fi
   if [ -s "$f" ] && al_run_id_current "$f"; then
     head -n 1 "$f"
