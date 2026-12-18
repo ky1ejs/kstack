@@ -47,6 +47,8 @@ A **decision** is the loop's one way to get something from you: a choice the goa
 
 How a tracker holds the loop (goal, tasks, decisions, links, statuses, loop state, comments, assignment) differs a lot between tools. `LOOP.md` keeps the conventions generic, and the parent reads one guide from `skills/agent-loop/trackers/` once the settings name the tool, and passes it to each author for its own task writes, so a run on Orca never loads the Jira guide. Each guide marks what was checked against the tool's API and what wasn't.
 
+From 0.15.36, the Orca guide keeps each task's loop state in Orca's task metadata and the task and round logs in Orca comments, and guards owner-dependent writes with `ifUpdatedAt`, so the loop no longer rewrites whole descriptions or reads a task back after each write. It needs an Orca with comments and task metadata (`ky1ejs/orca` at `ee9828e` or later). A run started on an earlier version carries on: the parent moves each task's `loop-state:` line into metadata the first time it writes that task, and older `## Log` and `## Rounds` sections stay where they are.
+
 ## Requirements
 
 The [`cold-review`](../cold-review/README.md) plugin, installed beside this one: its skill is the reviewer's brief, and it ships the Claude Code reviewer agent. The manifests declare no dependency on it, since whether each client reads one isn't checked, so install both; the loop stops before intake if the `cold-review` skill is missing.
