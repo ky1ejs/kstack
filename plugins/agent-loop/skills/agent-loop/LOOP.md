@@ -376,7 +376,7 @@ Before stopping, post a stop comment that names the stop reason and what the nex
 
 So runs can be compared later (cost, time, refusals, reviews), each run keeps an id and an event log in its run folder, and hands them on at every stop. The harness writes both: `<run-dir>/run-id` the first time any script needs it, and a line in `<run-dir>/events.jsonl` for each refusal, merge gate result, CI wait, status check and export. Never write either yourself; the hard stops refuse it.
 
-At every stop, `harness/run-export.sh --reason <stop reason>` runs the command the human set in `AGENT_LOOP_RUN_EXPORT`, if any, with the run's id, folder, repo and stop reason in `AGENT_LOOP_*` variables (README: Run data). That command decides what else to collect, such as the session transcripts, and where it goes. Where the agent has a session-end hook that the plugin wires (Claude Code), the same export also runs when the session ends, in the background. With no command set, it says so and the data stays in the run folder.
+At every stop, `harness/run-export.sh --reason <stop reason>` runs the command the human set in `AGENT_LOOP_RUN_EXPORT`, if any, with the run's id, folder, repo and stop reason in `AGENT_LOOP_*` variables (README: Run data). That command decides what else to collect, such as the session transcripts, and where it goes. Where the plugin wires a session-end hook for your agent (README: Run data), the same export also runs when the session ends, in the background. With no command set, it says so and the data stays in the run folder.
 
 Don't read, copy or summarise transcripts for the export yourself: the command does that outside your context.
 

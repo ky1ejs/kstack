@@ -435,11 +435,33 @@ al_version() {
 # al_run_id: prints this run's id, writing it to <run-dir>/run-id on first use:
 # the run folder's name, the UTC time and a random suffix, so two clones that
 # run a goal of the same name get different ids. Prints nothing with no run.
+# A run-id older than the loop/active marker belongs to an earlier run that
+# used the same folder (intake writes a new marker), so it and that run's event
+# log are moved aside to <name>.<old id> and a new id is made.
 al_run_id() {
-  local f id rand tmp
+  local f id rand tmp old n
   [ -n "$AL_RUN_DIR" ] && [ -d "$AL_RUN_DIR" ] || return 0
   f="$AL_RUN_DIR/run-id"
+  if [ -s "$f" ] && al_run_id_current "$f"; then
+    head -n 1 "$f"
+    return 0
+  fi
   if [ -s "$f" ]; then
+    # Only the script holding the lock moves the old run aside; the others
+    # wait for it, then read the new id.
+    if mkdir "$f.lock" 2>/dev/null; then
+      if [ -s "$f" ] && ! al_run_id_current "$f"; then
+        old=$(head -n 1 "$f")
+        [ ! -f "$AL_RUN_DIR/events.jsonl" ] || mv -f "$AL_RUN_DIR/events.jsonl" "$AL_RUN_DIR/events.$old.jsonl" 2>/dev/null
+        mv -f "$f" "$AL_RUN_DIR/run-id.$old" 2>/dev/null || rm -f "$f"
+      fi
+      rmdir "$f.lock" 2>/dev/null
+    else
+      n=0
+      while [ -d "$f.lock" ] && [ "$n" -lt 20 ]; do sleep 0.1 2>/dev/null || sleep 1; n=$((n + 1)); done
+    fi
+  fi
+  if [ -s "$f" ] && al_run_id_current "$f"; then
     head -n 1 "$f"
     return 0
   fi
@@ -447,8 +469,8 @@ al_run_id() {
   id="$(basename "$AL_RUN_DIR")-$(date -u +%Y%m%dT%H%M%SZ)-${rand:-0}"
   # Write a new file, then link it into place: ln fails when run-id already
   # exists, so when two scripts race the first id stays and the other script
-  # prints it too. A reader never sees half an id.
-  # mktemp, not $$, names the new file: subshells share $$.
+  # prints it too. A reader never sees half an id. mktemp, not $$, names the
+  # new file: subshells share $$.
   tmp=$(mktemp "$f.XXXXXX" 2>/dev/null) || tmp=""
   if [ -n "$tmp" ] && printf '%s\n' "$id" > "$tmp" 2>/dev/null; then
     # Where the file system has no hard links, fall back to a rename.
@@ -456,6 +478,13 @@ al_run_id() {
   fi
   [ -z "$tmp" ] || rm -f "$tmp"
   if [ -s "$f" ]; then head -n 1 "$f"; else printf '%s\n' "$id"; fi
+}
+
+# al_run_id_current <run-id file>: the id was made in this run, not before the
+# marker was last written. With no marker (AGENT_LOOP_RUN_DIR) it is current.
+al_run_id_current() {
+  [ -n "${AL_MARKER:-}" ] && [ -f "$AL_MARKER" ] || return 0
+  ! [ "$AL_MARKER" -nt "$1" ]
 }
 
 # al_event <event> [<key> <value>]...: appends one JSON line to

@@ -21,7 +21,7 @@
 #   AGENT_LOOP_SESSION_ID   the agent's session id, where the hook names one
 #   AGENT_LOOP_TRANSCRIPT   the session transcript's path, where the hook names one
 #   AGENT_LOOP_HARNESS      this harness's version
-# The command gets AGENT_LOOP_RUN_EXPORT_TIMEOUT seconds (default 300), then is
+# The command gets AGENT_LOOP_RUN_EXPORT_TIMEOUT seconds (default 90), then is
 # killed and counts as failed. Once a done stop's export has run and a session
 # has ended after it, the hook exports no more sessions from this clone.
 # The same run can be exported more than once (each stop, each session end),
@@ -70,8 +70,8 @@ if [ "$MODE" = hook ]; then
   # The marker stays after a done stop until the human removes it, so later
   # sessions in this clone aren't the run's. Export the session that made the
   # done stop, then no more.
-  if al_has_jq && [ -s "$AL_RUN_DIR/events.jsonl" ] && jq -e -s '
-      [.[] | select(.event == "export")] as $ex
+  if al_has_jq && [ -s "$AL_RUN_DIR/events.jsonl" ] && jq -e -s --arg run "$(al_run_id)" '
+      [.[] | select(.event == "export" and .run_id == $run)] as $ex
       | ([$ex | to_entries[] | select(.value.reason == "done") | .key] | last) as $d
       | $d != null and ([$ex[$d + 1:][] | select(.reason == "session-end")] | length) > 0
     ' "$AL_RUN_DIR/events.jsonl" >/dev/null 2>&1; then
@@ -124,20 +124,29 @@ export AGENT_LOOP_HARNESS
 
 [ "$MODE" = detached ] && echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) export of $AGENT_LOOP_RUN_ID (session ${AGENT_LOOP_SESSION_ID:-unknown})"
 # A hung command never holds up the stop: it gets AGENT_LOOP_RUN_EXPORT_TIMEOUT
-# seconds (default 300), then it is killed and counts as failed (exit 124).
-limit=${AGENT_LOOP_RUN_EXPORT_TIMEOUT:-300}
-case "$limit" in ''|*[!0-9]*) limit=300 ;; esac
+# seconds (default 90, under a shell tool's usual 2-minute limit), then its
+# whole process group gets TERM and, 5 seconds later, KILL, which a command
+# that ignores TERM can't (the detached copy on macOS ignores it). It then
+# counts as failed (exit 124).
+limit=${AGENT_LOOP_RUN_EXPORT_TIMEOUT:-90}
+case "$limit" in ''|*[!0-9]*) limit=90 ;; esac
 log=$(mktemp "${TMPDIR:-/tmp}/run-export.XXXXXX") || log=/dev/null
+# Job control gives the command a process group of its own, so the time limit
+# reaches everything it started.
+set -m
 sh -c "$AGENT_LOOP_RUN_EXPORT" </dev/null >"$log" 2>&1 &
 pid=$!
+set +m
 waited=0
 while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt "$limit" ]; do
   sleep 1
   waited=$((waited + 1))
 done
 if kill -0 "$pid" 2>/dev/null; then
-  pkill -TERM -P "$pid" 2>/dev/null
-  kill -TERM "$pid" 2>/dev/null
+  kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null
+  n=0
+  while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 5 ]; do sleep 1; n=$((n + 1)); done
+  kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null
   wait "$pid" 2>/dev/null
   rc=124
   echo "timed out after ${limit}s" >>"$log"
