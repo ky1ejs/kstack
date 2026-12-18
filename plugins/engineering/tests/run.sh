@@ -411,6 +411,59 @@ printf 'jobs:\n  dead-code:\n    name: dead-code\n    steps:\n      - run: bun t
 commit_all "$R"
 expect "a job named dead-code that runs no checker" 1 "$D" "$R"
 
+# Local composite actions a workflow calls are read too.
+dc_action() { # dc_action <folder under .github/actions> <file name> <step command>
+  mkdir -p "$R/.github/actions/$1"
+  printf 'name: %s\ndescription: Runs make dead-code, later\nruns:\n  using: composite\n  steps:\n    - run: %s\n      shell: bash\n' "$1" "$3" >"$R/.github/actions/$1/$2"
+}
+dc_ts_go "pnpm knip"
+printf 'jobs:\n  a:\n    steps:\n      - uses: actions/checkout@v4\n      - uses: ./.github/actions/checks/\n' >"$R/.github/workflows/ci.yml"
+dc_action checks action.yml "make dead-code"
+commit_all "$R"
+expect "a local composite action runs the check for every stack" 0 "$D" "$R"
+
+new_repo "$R"
+mkdir -p "$R/.github/workflows"
+printf '{ "scripts": { "dead-code": "knip" } }\n' >"$R/package.json"
+printf 'jobs:\n  a:\n    steps:\n      - uses: "./.github/actions/lint" # shared\n' >"$R/.github/workflows/ci.yml"
+dc_action lint action.yaml "pnpm dead-code"
+commit_all "$R"
+expect "a TypeScript repo whose local action (action.yaml) runs the package script" 0 "$D" "$R"
+
+dc_ts_go "pnpm knip"
+printf 'jobs:\n  a:\n    steps:\n      - uses: ./.github/actions/setup\n' >"$R/.github/workflows/ci.yml"
+dc_action setup action.yml "pnpm install"
+printf '    - uses: ./.github/actions/go-checks\n' >>"$R/.github/actions/setup/action.yml"
+dc_action go-checks action.yml "pnpm knip && go tool deadcode ./..."
+commit_all "$R"
+expect "a local action called from another local action is read" 0 "$D" "$R"
+
+dc_ts_go "pnpm knip"
+printf 'jobs:\n  a:\n    steps:\n      - run: pnpm knip\n      - uses: ./.github/actions/dead-code\n' >"$R/.github/workflows/ci.yml"
+dc_action dead-code action.yml "echo later"
+dc_action unused action.yml "make dead-code"
+commit_all "$R"
+expect "an action named dead-code that runs no checker, and one no workflow calls, don't count for Go" 1 "$D" "$R"
+
+for cmd in "npx nx@20 affected -t dead-code" "npx turbo@2 run dead-code" "pnpm dlx nx@latest run-many -t dead-code" "pnpm exec turbo@2.1.0 dead-code"; do
+  dc_ts_go "$cmd"
+  expect "TypeScript and Go, a version-pinned build graph target: $cmd" 0 "$D" "$R"
+done
+
+dc_ts_go 'echo "step #1" && make dead-code'
+expect "a # inside quotes isn't a comment" 0 "$D" "$R"
+
+for cmd in "pnpm knip # make dead-code" "pnpm knip; echo 'a #b' #make dead-code"; do
+  dc_ts_go "$cmd"
+  expect "a trailing comment naming dead-code doesn't count for Go: $cmd" 1 "$D" "$R"
+done
+
+dc_ts_go "pnpm knip"
+# shellcheck disable=SC2016 # ${{ }} is the workflow's expression, not shell
+printf 'jobs:\n  a:\n    outputs:\n      dead-code: ${{ steps.dead-code.outputs.result }}\n\n      other: x\n    steps:\n      - id: dead-code\n        run: echo ${{ steps.dead-code.outputs.x }}\n' >"$R/.github/workflows/gate.yml"
+commit_all "$R"
+expect "a dead-code output and step id don't count for Go" 1 "$D" "$R"
+
 dc_repo
 mkdir -p "$R/café/app"
 printf '{ "name": "app", "scripts": { "build": "x" } }\n' >"$R/café/app/package.json"
