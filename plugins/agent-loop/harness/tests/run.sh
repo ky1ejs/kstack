@@ -2246,6 +2246,11 @@ done
 out=$(cd "$REPO" && AGENT_LOOP_RUN_EXPORT_TIMEOUT=1 AGENT_LOOP_RUN_EXPORT='sleep 30' "$HARNESS/run-export.sh" --reason blocked 2>&1); code=$?
 if [ "$code" = 1 ] && jq -e -s 'any(.[]; .result == "failed (124)")' "$EV" >/dev/null; then ok; else bad "a hung export is stopped at its time limit (exit $code)" "$out"; fi
 
+# A command that ignores TERM, and its children, still stop at the limit.
+start=$(date +%s)
+out=$(cd "$REPO" && AGENT_LOOP_RUN_EXPORT_TIMEOUT=1 AGENT_LOOP_RUN_EXPORT="trap '' TERM; sleep 40 & sleep 40; wait" "$HARNESS/run-export.sh" --reason blocked 2>&1); code=$?
+if [ "$code" = 1 ] && [ $(($(date +%s) - start)) -le 12 ] && ! pgrep -f 'sleep 40' >/dev/null 2>&1; then ok; else bad "an export that ignores TERM is killed with its children (exit $code)" "$out"; fi
+
 # After a done stop's export and one session end, later sessions aren't the run's.
 rm -f "$RUN/work/seen"
 (cd "$REPO" && AGENT_LOOP_RUN_EXPORT=true "$HARNESS/run-export.sh" --reason "done" >/dev/null 2>&1)
@@ -2255,6 +2260,40 @@ end_hook
 for _ in 1 2 3 4 5; do [ -s "$RUN/work/seen" ] && break; sleep 1; done
 end_hook; sleep 2
 if [ "$(wc -l < "$RUN/work/seen" 2>/dev/null | tr -d ' ')" = 1 ]; then ok; else bad "only the session that made the done stop is exported after it" "$(cat "$RUN/work/seen" 2>/dev/null)"; fi
+
+# A new goal in the same run folder writes a new marker at intake: it gets a
+# new id, the old run's id and events are moved aside, and its own session
+# ends are exported again.
+old_id=$(head -n 1 "$RUN/run-id")
+sleep 1
+echo "$RUN" > "$REPO/.git/loop/active"
+rm -f "$RUN/work/seen"
+end_hook
+for _ in 1 2 3 4 5; do [ -s "$RUN/work/seen" ] && break; sleep 1; done
+new_id=$(head -n 1 "$RUN/run-id")
+if [ -n "$new_id" ] && [ "$new_id" != "$old_id" ] && [ -f "$RUN/run-id.$old_id" ] && [ -f "$RUN/events.$old_id.jsonl" ] \
+  && [ -s "$RUN/work/seen" ] && jq -e -s --arg r "$new_id" 'all(.[]; .run_id == $r)' "$RUN/events.jsonl" >/dev/null; then ok
+else bad "a new marker starts a new run id and moves the old run aside" "old $old_id new $new_id; $(ls "$RUN")"; fi
+
+# The earlier run's moved-aside id and event log are
+# the harness's too.
+hook 2 "overwrite an earlier run's event log" "$(file_in Write "$RUN/events.$old_id.jsonl")"
+hook 2 "edit an earlier run's id" "$(file_in Edit "$RUN/run-id.$old_id")"
+hook 2 "append to an earlier run's event log" "$(bash_in "echo '{}' >> $RUN/events.$old_id.jsonl")"
+hook 2 "remove an earlier run's event log" "$(bash_in "rm $RUN/events.$old_id.jsonl")"
+
+# A lock left by a killed script doesn't stop the next run getting its own id.
+mid_id=$(head -n 1 "$RUN/run-id")
+mkdir "$RUN/run-id.lock"
+sleep 1
+echo "$RUN" > "$REPO/.git/loop/active"
+(cd "$REPO" && env -u AGENT_LOOP_RUN_EXPORT "$HARNESS/run-export.sh" --reason waiting >/dev/null 2>&1)
+t0=$(date +%s)
+(cd "$REPO" && env -u AGENT_LOOP_RUN_EXPORT "$HARNESS/run-export.sh" --reason waiting >/dev/null 2>&1)
+t1=$(date +%s)
+late_id=$(head -n 1 "$RUN/run-id")
+if [ -n "$late_id" ] && [ "$late_id" != "$mid_id" ] && [ ! -d "$RUN/run-id.lock" ] && [ -f "$RUN/run-id.$mid_id" ] && [ $((t1 - t0)) -le 1 ]; then ok
+else bad "a stale run-id lock is cleared and the new run gets a new id" "mid $mid_id late $late_id; $((t1 - t0))s; $(ls "$RUN")"; fi
 
 out=$("$HARNESS/run-export.sh" --bogus 2>&1); code=$?
 if [ "$code" = 64 ]; then ok; else bad "run-export refuses an unknown argument (exit $code)" "$out"; fi

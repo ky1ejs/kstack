@@ -208,7 +208,7 @@ is_protected_path() {
     is_new_goal_file "$1" || return 0
   fi
   a=$(abs_path "$1")
-  case "$a" in "$AL_RUN_DIR/GOAL.md"|"$AL_RUN_DIR/run-id"|"$AL_RUN_DIR/events.jsonl"|"$COMMON/loop/active") return 0 ;; esac
+  case "$a" in "$AL_RUN_DIR/GOAL.md"|"$AL_RUN_DIR"/run-id*|"$AL_RUN_DIR"/events*.jsonl|"$COMMON/loop/active") return 0 ;; esac
   return 1
 }
 
@@ -2413,7 +2413,7 @@ $(credential_words "$ws")
 CRED_EOF
   # Only a word that names a protected file, or ends like the run's GOAL.md,
   # marker, run id or event log, can be one once resolved.
-  for w in $(printf '%s\n' "$ws" | grep -E -- "$PROTECTED_RE|GOAL\.md\$|active\$|run-id\$|events\.jsonl\$"); do
+  for w in $(printf '%s\n' "$ws" | grep -E -- "$PROTECTED_RE|GOAL\.md\$|active\$|run-id[^/]*\$|events[^/]*\.jsonl\$"); do
     is_protected_path "$w" && protected=1
   done
   # Words such as open(".github/workflows/x.yml","w") hold a path among
