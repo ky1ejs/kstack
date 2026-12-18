@@ -65,7 +65,7 @@ Before launching a reviewer, check the installed pin against the strong tier. On
 
 Recommended: the [`engineering`](../engineering/README.md) plugin. Intake reads its rules to plan tasks and the human prerequisites they need, each author reads the areas its task touches, and the cold reviewer checks each PR against them. Without it the loop runs and says so at intake.
 
-`git`, `gh` signed in to the repo host, and `jq`. The scripts run on bash 3.2 or later, so macOS's own bash works. While a run is active and `jq` is missing, the hook blocks every step rather than let one through unchecked. Where `perl` is installed, as on macOS, the run id's lock is the operating system's, so a script killed while holding it never leaves it held; without it a lock folder is used, and a script killed holding that leaves later calls with the earlier run's id.
+`git`, `gh` signed in to the repo host, and `jq`. The scripts run on bash 3.2 or later, so macOS's own bash works. While a run is active and `jq` is missing, the hook blocks every step rather than let one through unchecked. Where `perl` or the `flock` command is installed (macOS has `perl`), the run id's lock (`<run folder>/run-id.lock`) is the operating system's, so a script killed while holding it never leaves it held. With neither, a lock folder (`run-id.lock.d`) is used. A script killed holding it leaves it behind, and until you remove that folder every harness call waits 2 seconds and keeps the earlier run's id, in this run and later runs in the same folder. The hard stops won't let the agent remove it.
 
 ## How the harness turns on
 
