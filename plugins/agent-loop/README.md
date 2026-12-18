@@ -47,7 +47,7 @@ A **decision** is the loop's one way to get something from you: a choice the goa
 
 How a tracker holds the loop (goal, tasks, decisions, links, statuses, loop state, comments, assignment) differs a lot between tools. `LOOP.md` keeps the conventions generic, and the parent reads one guide from `skills/agent-loop/trackers/` once the settings name the tool, and passes it to each author for its own task writes, so a run on Orca never loads the Jira guide. Each guide marks what was checked against the tool's API and what wasn't.
 
-From 0.15.36, the Orca guide keeps each task's loop state in Orca's task metadata and the task and round logs in Orca comments, and guards owner-dependent writes with `ifUpdatedAt`, so the loop no longer rewrites whole descriptions or reads a task back after each write. It needs an Orca with comments and task metadata (`ky1ejs/orca` at `ee9828e` or later). A run started on an earlier version carries on: before its first round on 0.15.36 reads any loop state, the parent moves every task's `loop-state:` line into metadata, and older `## Log` and `## Rounds` sections stay where they are.
+From 0.15.36, the Orca guide keeps each task's loop state in Orca's task metadata and the task and round logs in Orca comments, and guards owner-dependent writes with `ifUpdatedAt`, so the loop no longer rewrites whole descriptions or reads a task back after each write. It needs an Orca with comments and task metadata (`ky1ejs/orca` at `ee9828e` or later). A run started on an earlier version carries on: before its first run on 0.15.36 reads any loop state, the parent moves every task's `loop-state:` line into metadata and marks the goal task once it is done, and older `## Log` and `## Rounds` sections stay where they are.
 
 ## Requirements
 
