@@ -12,9 +12,9 @@ LOOP.md already told the parent to clear its own context past about 200k where t
 
 ## Choice
 
-- A new run setting, the parent context limit, defaults to 250k tokens. Once the parent's context passes it, where the harness reports the size, the parent starts no new subagent, waits for the ones it started to report back, posts the round's comment and stops with a new status, **restart**. Where the harness lets it clear its own context, it clears it at the same point instead. Where the harness reports no size, it carries on and relies on compaction.
-- A restart stop isn't an end: the goal item keeps its working status, the startup check takes the run up as it does after a round comment, and a schedule that starts the loop stays on. The start condition lets the session end on it.
-- The README shows a wrapper loop that starts the next session at once while the last one ended on `Stopped: restart`, marked unverified, beside the hourly schedule it already describes.
+- A new run setting, the parent context limit, defaults to 250k tokens, and a limit under 150k is read as 150k. Once the parent's context passes it, where the harness reports the size, and a round in this session has started or ended a subagent, merged a PR or applied an answer, the parent starts no new subagent, waits for the ones it started to report back, posts the round's comment and stops with a new status, **restart**. Where the harness lets it clear its own context, it clears it at the same point instead. Where the harness reports no size, it carries on and relies on compaction.
+- A restart stop isn't an end: the goal item keeps its working status, the startup check takes the run up as it does after a round comment, and a schedule that starts the loop stays on. The start condition lets the session end on its own restart stop comment, not one pasted under its STARTUP CHECK heading.
+- The README shows a wrapper loop that starts the next session at once while the last one ended on `Stopped: restart`, capped at a number of sessions and marked unverified, beside the hourly schedule it already describes.
 - The parent makes its tracker writes itself, batched by task and round, and never starts a subagent only to write tracker fields.
 - The parent holds hand-backs to the report form: it quotes no long report or tool output onward, reads detail from the PR or the task, and tells the next brief on that task when a report ran long.
 
@@ -23,6 +23,7 @@ LOOP.md already told the parent to clear its own context past about 200k where t
 - **A restart is the cheapest compaction.** It drops everything the tracker and the repo host already hold, which is nearly all of the parent's context.
 - **A status of its own** lets the start condition, the schedule rules and a stop hook tell a hand-over from an end without reading the parent's context.
 - **Waiting for running subagents** keeps their work: many harnesses stop a session's subagents when it ends.
+- **A session restarts only after it has made progress,** with a floor on the limit and a capped wrapper, so a goal whose startup alone passes the limit can't loop without doing anything.
 
 ## Trade-offs
 
