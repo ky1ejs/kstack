@@ -30,6 +30,7 @@ agent-loop/
     merge-gate.sh                    every merge check the repo host can show
     review-verdict.sh                the latest loop-review verdict as JSON
     loop-status.sh                   the repo host's part of the STATUS block
+    wait-checks.sh                   waits in the background for one PR's CI, then exits
     tests/run.sh
   hooks/hooks.json                   hook wiring for Claude Code and Codex
   cursor/hooks.json                  hook wiring for Cursor
