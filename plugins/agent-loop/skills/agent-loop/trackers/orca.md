@@ -2,14 +2,14 @@
 
 How to hold an agent loop in Orca. Read this once the settings name Orca, alongside "Tracker conventions" in `LOOP.md` and `DECISIONS.md`. Where this guide and a fallback in `LOOP.md` differ, this guide wins; the settings win over both.
 
-Checked against Orca's source (`ky1ejs/orca` at commit `6be2473`) on 2026-12-11: its MCP tools, its GraphQL schema and its GitHub webhook. Anything marked **unverified** was not. Decision records ("Decisions") were checked on 2026-12-12 against `ky1ejs/orca` at commit `19dca93`, the merge of PR 262. An Orca from before it has no `create_decision` tool, and setup then picks decision tasks. Sub-tasks, the Graph tab and notification emails were checked on 2026-12-13 against `ky1ejs/orca` at commit `6b453dd`. An Orca from before sub-tasks has no `list_sub_tasks` tool, and the loop then leaves `parentId` out ("Task items").
+Checked against Orca's source (`ky1ejs/orca` at commit `6be2473`) on 2026-12-11: its MCP tools, its GraphQL schema and its GitHub webhook. Anything marked **unverified** was not. Decision records ("Decisions") were checked on 2026-12-12 against `ky1ejs/orca` at commit `19dca93`, the merge of PR 262. An Orca from before it has no `create_decision` tool, and setup then picks decision tasks. Sub-tasks, the Graph tab and notification emails were checked on 2026-12-13 against `ky1ejs/orca` at commit `6b453dd`. The loop doesn't use sub-tasks itself ("Sub-tasks"), so it works the same on an Orca from before them.
 
 ## What Orca has, and what it lacks
 
 | The loop needs | Orca has |
 |---|---|
 | a goal item | no epics. A **project** groups tasks, and projects group into initiatives. Projects have a description but no status and no comments. |
-| parent and child items | sub-tasks: a task has at most one parent, in the same workspace, set with `parentId`. A parent's status doesn't follow its sub-tasks, and neither waits on the other. Archiving a task makes its sub-tasks top-level. |
+| parent and child items | sub-tasks: a task has at most one parent, in the same workspace, set with `parentId`. A parent's status doesn't follow its sub-tasks, and neither waits on the other. Archiving a task makes its sub-tasks top-level. The loop doesn't make sub-tasks: the project already groups the goal's tasks ("Sub-tasks"). |
 | task items | tasks, in a project, with title, description, status, priority (`NONE`, `LOW`, `MEDIUM`, `HIGH`, `URGENT`), assignee and labels |
 | dependency links | yes: `link_tasks` with `BLOCKS` (source blocks target), `RELATES_TO`, `DUPLICATES`; `CREATED_FROM` when a task is made with `sourceTaskId` |
 | statuses | fixed: `TODO`, `IN_PROGRESS`, `IN_REVIEW`, `DONE`, `CANCELLED`. No blocked state. |
@@ -37,7 +37,6 @@ The tools the loop uses:
 - `list_workspaces`, `list_workspace_members`, `list_labels`, `create_label`
 - `create_project`, `get_project`, `update_project`
 - `create_task`, `get_task`, `update_task`, `list_tasks`, `search_tasks`
-- `list_sub_tasks`, on an Orca that has sub-tasks
 - `link_tasks`, `unlink_tasks`, `list_task_links`
 - `get_docs`, for Orca's own notes on its tools
 - with decision records: `create_decision`, `get_decision`, `list_decisions`, `update_decision`, `cancel_decision` and `reopen_decision`
@@ -58,24 +57,23 @@ Orca's local MCP server also has `get_current_task` and `update_task_status`, fo
 ## The goal
 
 - **Project:** one per goal, named for the goal, and holding nothing else. Every item of the goal goes in it, so the project replaces the goal's label. Its description holds the round log (below). To file the goal under a larger effort, put its project in that effort's initiative rather than reusing an existing project.
-- **Goal task:** one task in the project titled `Goal: <the goal>`, with the `goal` label. This is the goal item, and the goal's tasks are its sub-tasks ("Task items"): its description holds the goal statement and the **Done when** checks, and it is where the human edits them. Its status is the run's status: `IN_PROGRESS` while the run works, `DONE` once done. Write any other stop reason as the description's first line, such as `run: waiting (2026-12-10 09:40 UTC)`, with a blank line after it so it doesn't join the goal statement, and remove both when the run resumes.
+- **Goal task:** one task in the project titled `Goal: <the goal>`, with the `goal` label. This is the goal item, though the project, not this task, holds the goal's tasks ("Task items"). Its description holds the goal statement and the **Done when** checks, and it is where the human edits them. Its status is the run's status: `IN_PROGRESS` while the run works, `DONE` once done. Write any other stop reason as the description's first line, such as `run: waiting (2026-12-10 09:40 UTC)`, with a blank line after it so it doesn't join the goal statement, and remove both when the run resumes.
 
 ## Task items
 
-**The goal's tasks** are the project's tasks except the goal task (label `goal`, title starting `Goal:`) and the decisions (title starting `Decision:`). Neither is ever assigned to an author, set ready, or counted where `LOOP.md` lists or counts the goal's tasks. Work the human wants later but outside this goal goes in no project, or in a project the human names, never in the goal's project.
+Where `LOOP.md` puts a task under the goal item, in Orca that means in the goal's project. **The goal's tasks** are the project's tasks except the goal task (label `goal`, title starting `Goal:`) and the decisions (title starting `Decision:`). Neither is ever assigned to an author, set ready, or counted where `LOOP.md` lists or counts the goal's tasks. Work the human wants later but outside this goal goes in no project, or in a project the human names, never in the goal's project.
 
-- `create_task` with `workspaceId`, `projectId`, `parentId` (the goal task's UUID, "Sub-tasks" below), `title`, `description`, `status: TODO`, `priority` ("Priority", below) and `labelIds`: the size label, plus `follow-up` or `main-fix` where they apply. Leave `assigneeId` out: a task is assigned only when an author takes it ("Assignment", below). Where you set `parentId`, start the description's log with `[loop] Created under <the goal task's display ID>.`, and only then. Check the labels and `parentId` on the task it returns.
+- `create_task` with `workspaceId`, `projectId`, `title`, `description`, `status: TODO`, `priority` ("Priority", below) and `labelIds`: the size label, plus `follow-up` or `main-fix` where they apply. Leave `assigneeId` out: a task is assigned only when an author takes it ("Assignment", below), and leave `parentId` out ("Sub-tasks", below). Check the labels on the task it returns.
 - **Size:** the label `size:small` or `size:large`. A task made before agent-loop 0.9.0 may have neither label and a `Size:` line in its description instead: read that line, and add the label it names.
-- **Follow-ups:** create with `sourceTaskId` set to the origin task's UUID (not its display ID), which adds a `CREATED_FROM` link: that link is what the merge gate's "linked to this task" means in Orca. Then `link_tasks` with the origin as source, the follow-up as target and type `BLOCKS`, as `LOOP.md` step 4 asks. Its `parentId` is the goal task, like every other task's, not the origin.
+- **Follow-ups:** create with `sourceTaskId` set to the origin task's UUID (not its display ID), which adds a `CREATED_FROM` link: that link is what the merge gate's "linked to this task" means in Orca. Then `link_tasks` with the origin as source, the follow-up as target and type `BLOCKS`, as `LOOP.md` step 4 asks.
 
-**Sub-tasks.** Every task the loop creates for the goal, follow-ups and `main-fix` tasks included, is a sub-task of the goal task, one level down. The goal task's page then shows the goal's progress, and its Graph tab shows the goal's tasks. Decision tasks are never sub-tasks of the goal task, since a decision isn't work. On an Orca without `list_sub_tasks`, leave `parentId` and the `Created under` line out, and skip the rest of this section.
+**Sub-tasks.** The project already groups the goal's tasks, and its page shows their progress, so the loop never makes a task a sub-task of the goal task, or of anything else: every `create_task` call leaves `parentId` out, for follow-ups, `main-fix` tasks and decision tasks too. The goal task holds only what a project can't: the goal statement, the **Done when** checks and the run's status. The loop never calls `list_sub_tasks`.
 
-- **One level.** Each task ends in one PR, so a task too big for that is split into sibling tasks under the goal task (`LOOP.md` step 2), never into sub-tasks of itself.
+- **One PR per task.** A task too big for one PR is split into sibling tasks in the goal's project (`LOOP.md` step 2), never into sub-tasks of itself.
 - **A parent link orders nothing.** Only `BLOCKS` links make a task wait. Never read a task's parent, or its sub-tasks, as its blockers. Where one task needs another's work first, link them as `LOOP.md` step 4 says.
-- **Membership stays with the project.** The goal's tasks are the project's tasks (above), whatever their parent. `list_sub_tasks` on the goal task reads the tree: each sub-task's ID, display ID, title, status and priority, with `depth` up to 5 to see further down. It returns no descriptions, labels or projects, so readiness, the open-blocker check and the STATUS block still come from `list_tasks` and `get_task`.
-- **Tasks the human splits.** The human may add sub-tasks under one of the goal's tasks. Each one in the goal's project is a task of the goal like any other added task: scan it (`LOOP.md` step 3) and link it from what it says (step 4). Its parent waits for it only if step 4 links it as blocking.
-- **Putting tasks under the goal task.** In reconcile (`LOOP.md` step 5), after you list the goal's tasks, find those with no `parentId` (`list_tasks` returns it): tasks made before agent-loop 0.14.0, or added to the project by hand. Skip any task a subagent is at work on, as reconcile does. For each other one whose log has no `[loop]` line naming the goal task (`Created under` or `Put under`), read its description, add `[loop] Put under <the goal task's display ID>.` to its log, and write both in one `update_task` call: `id`, `parentId` set to the goal task's UUID, and the whole `description`. Orca applies the two together, so a stop can't leave a task moved without its log line. Then read it back, as "The description replaces too" says. A task whose log already has such a line, and has no parent, was moved out by the human: leave it. Leave a task whose parent is another task too. The loop never sets `parentId` to null or moves a task under anything but the goal task.
-- **Sub-tasks outside the project.** In the same reconcile step, call `list_sub_tasks` on the goal task. It may list a task that isn't in the goal's project, put there by hand. It isn't one of the goal's tasks. If the round log doesn't name it yet, note its display ID there, so the human can move it into the project or out from under the goal task, and leave it as it is.
+- **Membership stays with the project.** The goal's tasks are the project's tasks (above), whatever their parent. A task outside the goal's project isn't one of them, even with the goal task as its parent.
+- **Sub-tasks the human makes.** The human may add sub-tasks under one of the goal's tasks. Each one in the goal's project is a task of the goal like any other added task: scan it (`LOOP.md` step 3) and link it from what it says (step 4). Its parent waits for it only if step 4 links it as blocking.
+- **Tasks from older runs.** From agent-loop 0.14.0 to 0.15.28, the loop made every task a sub-task of the goal task and logged `[loop] Created under` or `[loop] Put under` lines. Leave those tasks and lines as they are. The loop never sets, changes or clears a task's `parentId`, so a run started before 0.15.29 carries on with its old tasks nested and its new ones at the top level of the project.
 
 **Labels replace.** `update_task` with `labelIds` sets the whole list, and an empty list clears it. Read the task's labels first and send them all back with your change, never just the one you are adding.
 
@@ -89,7 +87,6 @@ Orca has no comments, so each task's description ends with a log, just above the
 <acceptance criteria and the rest of the task>
 
 ## Log
-- 2026-12-10 09:05 UTC [loop] Created under CUT-40.
 - 2026-12-10 09:12 UTC [loop] Assigned to CUT-42/author-1 on the fast tier.
 - 2026-12-10 09:15 UTC [CUT-42/author-1] Work started.
 - 2026-12-10 10:02 UTC [CUT-42/author-1] PR #41 opened. `npm test`: exit 0.
@@ -146,7 +143,6 @@ With `decisions: tasks`, a decision is a task in the goal's project:
 
 - **Title** starting `Decision:`, such as `Decision: Keychain behaviour with ad hoc signing`.
 - **Labels:** `needs-human`, set in `create_task`. Decisions are found by their title and project, not the label.
-- **No parent:** leave `parentId` out, so the decision isn't a sub-task of the goal task.
 - **Assignee:** the decider, by their user ID from `list_workspace_members`.
 - **Status:** `TODO` while open. `DONE` means answered.
 - **Description:** the fields from `DECISIONS.md`, with a blank line between fields, then an empty `## Answer` section, then `## Log`, each heading with a blank line before and after it. Most Markdown renderers join lines that only a single newline separates, and a line straight after a list item joins that item. Set the Answer field to: "Write your answer under the Answer heading below, then set this task to Done."
