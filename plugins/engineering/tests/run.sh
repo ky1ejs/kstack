@@ -599,6 +599,12 @@ expect_out "reads the flow package entry and every listed product" "app extensio
 expect_out "and the first listed product" "app extension Ext links Core, which is extension-safe"
 
 good_modules
+printf 'packages:\n  Modules: {path: Modules}\ntargets:\n  Ext:\n    type: app-extension\n    dependencies:\n      - package: Modules\n        products: [ # shared [models]\n          Core,  # the [core] one\n          SettingsFeature\n        ]\n' >"$R/project.yml"
+commit_all "$R"
+expect "a bracket in a comment doesn't end a products list" 1 in_dir "$R" "$S"
+expect_out "reads the product after the comment" "app extension Ext links SettingsFeature, whose module SettingsFeature isn't"
+
+good_modules
 printf 'packages: {Modules: {path: Modules}}\ntargets:\n  Ext:\n    type: app-extension\n' >"$R/project.yml"
 commit_all "$R"
 expect "a packages section on one line" 0 in_dir "$R" "$S"
