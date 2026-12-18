@@ -4,6 +4,8 @@ Date: 2026-12-13
 
 Supersedes the 20-minute waiting check in [0005](0005-agent-loop-checks-for-answers-on-its-own-cadence.md), which [0011](0011-agent-loop-checks-for-answers-every-5-minutes.md) left unchanged. The rest of 0005 and 0011 stands.
 
+Its 8-hour length is superseded by [0024](0024-agent-loop-stops-after-an-hour-waiting-on-the-human.md): the waiting check now runs for 1 hour. Its 10-minute interval stands.
+
 ## Context
 
 Once nothing but the human's answers is left, the parent keeps checking at a slower rate for 8 hours before it stops with status waiting. 0005 set that rate to every 20 minutes, so an answer could sit unread for up to 20 minutes. After 0011 cut the decision check to 5 minutes, the human asked for the waiting check to move to 10.

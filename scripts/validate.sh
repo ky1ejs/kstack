@@ -197,43 +197,58 @@ fi
 loop_skill=plugins/agent-loop/skills/agent-loop
 if [ -f "$loop_skill/GOAL.template.md" ]; then
   decision_every=$(sed -nE 's/^- How often to check for answers while any decision is open .*\*\*default:\*\* every ([0-9]+) minutes$/\1/p' "$loop_skill/GOAL.template.md")
-  wait_line=$(sed -nE 's/^- How often, and for how long, to keep checking once the run waits only on the human.*\*\*default:\*\* every ([0-9]+) minutes, for ([0-9]+) hours$/\1 \2/p' "$loop_skill/GOAL.template.md")
+  wait_line=$(sed -nE 's/^- How often, and for how long, to keep checking once the run waits only on the human.*\*\*default:\*\* every ([0-9]+) minutes, for ([0-9]+) hours?$/\1 \2/p' "$loop_skill/GOAL.template.md")
   wait_every=${wait_line% *}
   wait_hours=${wait_line#* }
+  hour_word=hours
+  [ "$wait_hours" = 1 ] && hour_word=hour
   if [ -z "$decision_every" ] || [ -z "$wait_line" ]; then
-    err "$loop_skill/GOAL.template.md: can't read the answer-check defaults (\"every N minutes\" and \"every N minutes, for N hours\")"
+    err "$loop_skill/GOAL.template.md: can't read the answer-check defaults (\"every N minutes\" and \"every N minutes, for N hours\" or \"for 1 hour\")"
   else
     expect_text() {
       grep -Fq -- "$2" "$1" || err "$1 should say \"$2\" to match the default in $loop_skill/GOAL.template.md"
     }
     expect_text "$loop_skill/LOOP.md" "check every $decision_every minutes, or as the decision-check setting"
-    expect_text "$loop_skill/LOOP.md" "every $wait_every minutes for $wait_hours hours after the wait began"
+    expect_text "$loop_skill/LOOP.md" "every $wait_every minutes for $wait_hours $hour_word after the wait began"
     # LOOP.md lists every default the plugin has had, so a stored, unsourced
     # value equal to one of them follows the current default. The list must hold
     # the past defaults below and the current ones. When a default changes, add
-    # the outgoing value here (and to LOOP.md's list).
+    # the outgoing value here (and to LOOP.md's list). A wait default is a
+    # minutes:hours pair.
     past_decision_defaults="10"
-    past_wait_defaults="20"
-    old_list=$(sed -nE 's/.* has had: every ([0-9]+( or [0-9]+)*) minutes for the decision check, every ([0-9]+( or [0-9]+)*) minutes for ([0-9]+) hours for the wait\. .*/\1|\3|\5/p' "$loop_skill/LOOP.md")
+    past_wait_defaults="20:8 10:8"
+    old_list=$(sed -nE 's/.* has had: every ([0-9]+( or [0-9]+)*) minutes for the decision check, (every [0-9]+( or [0-9]+)* minutes for [0-9]+ hours?(, or every [0-9]+( or [0-9]+)* minutes for [0-9]+ hours?)*),? for the wait\. .*/\1|\3/p' "$loop_skill/LOOP.md")
     if [ -z "$old_list" ]; then
-      err "$loop_skill/LOOP.md: can't read the list of defaults the plugin has had (\"has had: every N or N minutes for the decision check, every N or N minutes for N hours for the wait.\")"
+      err "$loop_skill/LOOP.md: can't read the list of defaults the plugin has had (\"has had: every N or N minutes for the decision check, every N or N minutes for N hours, or every N minutes for 1 hour, for the wait.\")"
     else
       old_decision=${old_list%%|*}
       old_decision=" ${old_decision// or / } "
-      old_rest=${old_list#*|}
-      old_wait=${old_rest%%|*}
-      old_wait=" ${old_wait// or / } "
-      [ "${old_rest#*|}" = "$wait_hours" ] || err "$loop_skill/LOOP.md: the list of past defaults should say $wait_hours hours for the wait"
+      # "every 20 or 10 minutes for 8 hours, or every 10 minutes for 1 hour"
+      # becomes " 20:8 10:8 10:1 ".
+      old_wait=" "
+      wait_groups=${old_list#*|}
+      wait_groups=${wait_groups//, or every /|every }
+      while [ -n "$wait_groups" ]; do
+        group=${wait_groups%%|*}
+        case "$wait_groups" in *"|"*) wait_groups=${wait_groups#*|} ;; *) wait_groups= ;; esac
+        group_hours=$(printf '%s\n' "$group" | sed -nE 's/.* for ([0-9]+) hours?$/\1/p')
+        for m in $(printf '%s\n' "$group" | sed -nE 's/^every (.*) minutes for .*/\1/p' | sed 's/ or / /g'); do
+          old_wait="$old_wait$m:$group_hours "
+        done
+      done
       for v in $past_decision_defaults "$decision_every"; do
         case "$old_decision" in *" $v "*) ;; *) err "$loop_skill/LOOP.md: the list of defaults the plugin has had should include every $v minutes for the decision check" ;; esac
       done
-      for v in $past_wait_defaults "$wait_every"; do
-        case "$old_wait" in *" $v "*) ;; *) err "$loop_skill/LOOP.md: the list of defaults the plugin has had should include every $v minutes for the wait" ;; esac
+      for v in $past_wait_defaults "$wait_every:$wait_hours"; do
+        v_hours=${v#*:}
+        v_word=hours
+        [ "$v_hours" = 1 ] && v_word=hour
+        case "$old_wait" in *" $v "*) ;; *) err "$loop_skill/LOOP.md: the list of defaults the plugin has had should include every ${v%%:*} minutes for $v_hours $v_word for the wait" ;; esac
       done
     fi
     expect_text "$loop_skill/DECISIONS.md" "checks for answers every $decision_every minutes by default"
     expect_text plugins/agent-loop/README.md "answered decisions every $decision_every minutes"
-    expect_text plugins/agent-loop/README.md "every $wait_every minutes for $wait_hours hours"
+    expect_text plugins/agent-loop/README.md "every $wait_every minutes for $wait_hours $hour_word"
     # The README's example sleep is one check's interval, and its turn cost per
     # hour with a decision open is two turns (the wait and the reads) per check.
     expect_text plugins/agent-loop/README.md "such as \`sleep $((decision_every * 60))\`"
@@ -241,7 +256,9 @@ if [ -f "$loop_skill/GOAL.template.md" ]; then
     # The wait's turn cost: each check is its sleeps (at most 10 minutes each)
     # plus one turn for the reads.
     wait_sleeps=$(( (wait_every + 9) / 10 ))
-    expect_text plugins/agent-loop/README.md "an $wait_hours-hour wait takes about $(( wait_hours * 60 * (wait_sleeps + 1) / wait_every )) turns"
+    wait_article=a
+    case "$wait_hours" in 8 | 8[0-9] | 11 | 18) wait_article=an ;; esac
+    expect_text plugins/agent-loop/README.md "$wait_article $wait_hours-hour wait takes about $(( wait_hours * 60 * (wait_sleeps + 1) / wait_every )) turns"
   fi
 fi
 
