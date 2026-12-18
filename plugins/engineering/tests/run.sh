@@ -749,10 +749,14 @@ else
 fi
 sed -i.bak 's/^const STATUS_CONTEXT = .*/const STATUS_CONTEXT = "x";/' "$R/.github/scripts/review-gate.cjs"
 expect "a copy that differs from its source fails" 1 env CHECK_COPIES_FETCH="$FETCH" bash "$C" "$R"
-if grep -q '^differs: .github/scripts/review-gate.cjs (-1 +1 lines; see them with: curl -fsSL https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/templates/github/scripts/review-gate.cjs | diff - '"$R"'/.github/scripts/review-gate.cjs)' "$WORK/out"; then
+if grep -q '^differs: .github/scripts/review-gate.cjs (-1 +1 lines, pins and line endings ignored; source https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/templates/github/scripts/review-gate.cjs)' "$WORK/out" \
+  && grep -q '^    --- https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/templates/github/scripts/review-gate.cjs$' "$WORK/out" \
+  && grep -q '^    +++ .github/scripts/review-gate.cjs$' "$WORK/out" \
+  && grep -q '^    -const STATUS_CONTEXT = "review-gate";$' "$WORK/out" \
+  && grep -q '^    +const STATUS_CONTEXT = "x";$' "$WORK/out"; then
   PASS=$((PASS + 1))
 else
-  FAILS=$((FAILS + 1)); echo "FAIL: check-copies names the differing copy"; sed 's/^/    /' "$WORK/out"
+  FAILS=$((FAILS + 1)); echo "FAIL: check-copies names the differing copy and prints its diff"; sed 's/^/    /' "$WORK/out"
 fi
 cp "$HERE/../templates/github/scripts/review-gate.cjs" "$R/.github/scripts/"
 # Pinning each action, as the setup docs say, and Dependabot's later moves of
@@ -770,7 +774,26 @@ if grep -q '^current: .github/workflows/engineering-checks.yml' "$WORK/out"; the
 else
   FAILS=$((FAILS + 1)); echo "FAIL: check-copies ignores action pins"; sed 's/^/    /' "$WORK/out"
 fi
+# One real change in a pinned copy: the count and the printed diff both leave
+# the pins out, so the diff shows that one change.
+sed -i.bak 's/^name: .*/name: Renamed checks/' "$R/.github/workflows/engineering-checks.yml"
+expect "a pinned copy with one change fails" 1 env CHECK_COPIES_FETCH="$FETCH" bash "$C" "$R"
+if grep -q '^differs: .github/workflows/engineering-checks.yml (-1 +1 lines' "$WORK/out" \
+  && [ "$(grep -cE '^    [-+][^-+]' "$WORK/out")" = 2 ] && ! grep -q '0123456789abcdef' "$WORK/out"; then
+  PASS=$((PASS + 1))
+else
+  FAILS=$((FAILS + 1)); echo "FAIL: check-copies prints the diff with pins left out"; sed 's/^/    /' "$WORK/out"
+fi
+# A copy checked out with CRLF line endings matches.
 rm -rf "$R/.github/workflows"
+awk '{ printf "%s\r\n", $0 }' "$HERE/../templates/github/scripts/review-gate.cjs" >"$R/.github/scripts/review-gate.cjs"
+expect "a copy with CRLF line endings passes" 0 env CHECK_COPIES_FETCH="$FETCH" bash "$C" "$R"
+if grep -q '^current: .github/scripts/review-gate.cjs' "$WORK/out" && grep -q "$(printf '\r')" "$R/.github/scripts/review-gate.cjs"; then
+  PASS=$((PASS + 1))
+else
+  FAILS=$((FAILS + 1)); echo "FAIL: check-copies ignores CRLF line endings"; sed 's/^/    /' "$WORK/out"
+fi
+cp "$HERE/../templates/github/scripts/review-gate.cjs" "$R/.github/scripts/"
 sed -i.bak 's#checks/check-actions-pinned.sh#checks/gone.sh#' "$R/scripts/engineering/check-actions-pinned.sh"
 expect "a source that can't be read fails with 2" 2 env CHECK_COPIES_FETCH="$FETCH" bash "$C" "$R"
 expect "a folder outside git fails with 2" 2 bash "$C" "$WORK/bin"

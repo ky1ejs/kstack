@@ -11,11 +11,13 @@
 # Usage: check-copies.sh [folder in the repo]   (default: the current folder).
 # Exits 0 when every copy matches its source, 1 when any differs, 2 when a
 # source can't be read, a Source: line isn't a plain address on kstack's main,
-# or the folder isn't in a git checkout. Needs git, curl, sed, diff and cmp.
-# Action pins are ignored. A copy the repo edited on purpose, such as
-# review-gate.cjs with its MERGE_METHOD set, pr-events.yml with another
-# default branch, or labeler.yml and dependabot.yml with the repo's own
-# entries, shows as differing: read the diff it prints the command for. Paths
+# or the folder isn't in a git checkout. Needs git, curl, tr, sed, awk, diff
+# and cmp.
+# Action pins and line endings (a copy checked out with CRLF) are ignored. A
+# copy the repo edited on purpose, such as review-gate.cjs with its
+# MERGE_METHOD set, pr-events.yml with another default branch, or labeler.yml
+# and dependabot.yml with the repo's own entries, shows as differing: read the
+# diff it prints under it, which leaves out pins and line endings too. Paths
 # are from the repo's top folder.
 #
 # Not for a required CI check: a new plugin version would then fail every pull
@@ -47,8 +49,9 @@ trap 'rm -f "$tmp" "$a" "$b"' EXIT
 # The setup docs have a repo pin each action to a full commit SHA, and
 # Dependabot then moves the pin and its version comment. Both sides are
 # compared with pins read as "@<commit sha> # v", so a pin alone isn't a
-# difference.
-unpin() { sed -E 's/@[0-9a-f]{40}/@<commit sha>/g; s/(@<commit sha>) # v[0-9][^[:space:]]*/\1 # v/g' "$1"; }
+# difference, and with carriage returns dropped, so a CRLF checkout isn't
+# either.
+unpin() { tr -d '\r' <"$1" | sed -E 's/@[0-9a-f]{40}/@<commit sha>/g; s/(@<commit sha>) # v[0-9][^[:space:]]*/\1 # v/g'; }
 status=0
 found=0
 worse() { [ "$status" = 2 ] || status=$1; }
@@ -81,9 +84,14 @@ while IFS= read -r -d '' f; do
   else
     added=$(diff "$a" "$b" | grep -c '^>')
     removed=$(diff "$a" "$b" | grep -c '^<')
-    # The command names the copy by its full path, so it works from any folder.
-    printf 'differs: %q (-%s +%s lines; see them with: curl -fsSL %q | diff - %q)\n' \
-      "$f" "$removed" "$added" "$url" "$top/$f"
+    # The diff of the two sides as compared, so the lines it shows are the
+    # ones counted: a pin or a line ending never shows as a change.
+    printf 'differs: %q (-%s +%s lines, pins and line endings ignored; source %s)\n' \
+      "$f" "$removed" "$added" "$url"
+    diff -u "$a" "$b" | SRC=$url COPY=$(printf '%q' "$f") awk '
+      NR == 1 && /^--- / { print "    --- " ENVIRON["SRC"]; next }
+      NR == 2 && /^\+\+\+ / { print "    +++ " ENVIRON["COPY"]; next }
+      { print "    " $0 }'
     worse 1
   fi
 done < <(git -C "$top" grep -z --untracked -l -E 'Source: https://raw\.githubusercontent\.com/ky1ejs/kstack/' 2>/dev/null)
