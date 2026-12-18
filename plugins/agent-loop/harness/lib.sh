@@ -440,34 +440,16 @@ al_version() {
 # used the same folder (intake writes a new marker), so it and that run's event
 # log are moved aside to <name>.<old id> and a new id is made.
 al_run_id() {
-  local f id rand tmp old n try
+  local f id rand tmp
   [ -n "$AL_RUN_DIR" ] && [ -d "$AL_RUN_DIR" ] || return 0
   f="$AL_RUN_DIR/run-id"
   if [ -s "$f" ] && al_run_id_current "$f"; then
     head -n 1 "$f"
     return 0
   fi
-  if [ -s "$f" ]; then
-    # Only the script holding the lock moves the old run aside; the others
-    # wait for it, then read the new id. A lock older than the marker was
-    # left by a script killed in an earlier run: clear it, once. A lock
-    # newer than the marker belongs to this run and is never cleared.
-    for try in 1 2; do
-      if mkdir "$f.lock" 2>/dev/null; then
-        if [ -s "$f" ] && ! al_run_id_current "$f"; then
-          old=$(head -n 1 "$f")
-          al_move_aside "$AL_RUN_DIR/events.jsonl" "$AL_RUN_DIR/events.$old.jsonl"
-          al_move_aside "$f" "$AL_RUN_DIR/run-id.$old"
-        fi
-        rmdir "$f.lock" 2>/dev/null
-        break
-      fi
-      [ "$try" = 1 ] && [ -n "${AL_MARKER:-}" ] && [ "$AL_MARKER" -nt "$f.lock" ] && rmdir "$f.lock" 2>/dev/null && continue
-      n=0
-      while [ -d "$f.lock" ] && [ "$n" -lt 20 ]; do sleep 0.1 2>/dev/null || sleep 1; n=$((n + 1)); done
-      break
-    done
-  fi
+  # Only the script holding the lock moves the old run aside; the others wait
+  # for it, then read the new id.
+  [ ! -s "$f" ] || al_locked "$f.lock" sh -c "$AL_ROTATE_SH" sh "$f" "$AL_RUN_DIR" "${AL_MARKER:-}"
   if [ -s "$f" ] && al_run_id_current "$f"; then
     head -n 1 "$f"
     return 0
@@ -487,18 +469,56 @@ al_run_id() {
   if [ -s "$f" ]; then head -n 1 "$f"; else printf '%s\n' "$id"; fi
 }
 
-# al_run_id_current <run-id file>: the id was made in this run, not before the
-# marker was last written. With no marker (AGENT_LOOP_RUN_DIR) it is current.
-# al_move_aside <from> <to>: links <from> to <to>, never over an existing
-# <to>, then removes <from>. Where the file system has no hard links it
-# renames, still never over <to>.
-al_move_aside() {
+# AL_ROTATE_SH <run-id file> <run dir> <marker>: run under the lock. If the
+# run-id is older than the marker, links that run's event log and id to
+# events.<old id>.jsonl and run-id.<old id>, never over an existing file, then
+# removes the originals. Where the file system has no hard links it renames,
+# still never over an existing file. The event log goes first, so a script
+# that finds no run-id finds no earlier run's log either.
+# shellcheck disable=SC2016
+AL_ROTATE_SH='f=$1 d=$2 m=$3
+[ -s "$f" ] && [ -n "$m" ] && [ -f "$m" ] && [ "$m" -nt "$f" ] || exit 0
+old=$(head -n 1 "$f")
+aside() {
   [ -e "$1" ] || return 0
   if ln "$1" "$2" 2>/dev/null; then rm -f "$1"
   elif [ ! -e "$2" ]; then mv "$1" "$2" 2>/dev/null
   fi
 }
+aside "$d/events.jsonl" "$d/events.$old.jsonl"
+aside "$f" "$d/run-id.$old"'
 
+# al_locked <lock file> <command>...: runs the command holding an exclusive
+# lock on the file, waiting up to 2 seconds for it. The lock is the operating
+# system's (perl's flock), so it is freed when its holder exits, even when
+# killed: a lock is never left behind and never needs clearing. Without perl
+# it falls back to a lock folder (<lock file>.d) that is never cleared, so a
+# script killed holding it leaves later calls the earlier run's id. Returns
+# 75 when the lock isn't taken.
+al_locked() {
+  local lock=$1 n=0
+  shift
+  # 0.15.35 used a lock folder at this path; one left behind is empty.
+  [ ! -d "$lock" ] || rmdir "$lock" 2>/dev/null
+  if command -v perl >/dev/null 2>&1; then
+    # $^F keeps the lock's file open through exec, so the command holds it.
+    perl -MFcntl=:flock -e 'BEGIN { $^F = 255 } my $l = shift; open(my $fh, ">>", $l) or exit 75;
+      for (1 .. 20) { if (flock($fh, LOCK_EX | LOCK_NB)) { exec { $ARGV[0] } @ARGV; exit 75 } select(undef, undef, undef, 0.1) } exit 75' "$lock" "$@"
+    return
+  fi
+  while ! mkdir "$lock.d" 2>/dev/null; do
+    [ "$n" -lt 20 ] || return 75
+    sleep 0.1 2>/dev/null || sleep 1
+    n=$((n + 1))
+  done
+  "$@"
+  n=$?
+  rmdir "$lock.d" 2>/dev/null
+  return "$n"
+}
+
+# al_run_id_current <run-id file>: the id was made in this run, not before the
+# marker was last written. With no marker (AGENT_LOOP_RUN_DIR) it is current.
 al_run_id_current() {
   [ -n "${AL_MARKER:-}" ] && [ -f "$AL_MARKER" ] || return 0
   ! [ "$AL_MARKER" -nt "$1" ]
