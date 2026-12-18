@@ -1652,9 +1652,10 @@ if [ -n "$(sel "$HARNESS/review-verdict.sh")" ] && [ "$(sel "$HARNESS/review-ver
 # --- wait-checks.sh: waits for one PR's CI, then exits -----------------------------------------
 
 # waitc <expected-exit> <expected line, as a grep -E pattern> <description> [timeout]
+# The timeout defaults to 60 seconds, so a pass, which takes two reads, never runs out of time.
 waitc() {
   local out code
-  out=$(PATH="$FAKE/bin:$PATH" AGENT_LOOP_CHECKS_INTERVAL=0 AGENT_LOOP_CHECKS_TIMEOUT="${4:-0}" "$HARNESS/wait-checks.sh" 7 "$REPO" 2>&1)
+  out=$(PATH="$FAKE/bin:$PATH" AGENT_LOOP_CHECKS_INTERVAL=0 AGENT_LOOP_CHECKS_TIMEOUT="${4:-60}" "$HARNESS/wait-checks.sh" 7 "$REPO" 2>&1)
   code=$?
   if [ "$code" = "$1" ] && printf '%s\n' "$out" | grep -qE "$2"; then ok; else bad "wait-checks: $3 (exit $code, want $1)" "$out"; fi
 }
@@ -1667,9 +1668,9 @@ waitc 1 '^checks 7 abc failed 1/2: test$' "a failed check ends the wait while an
 good_state; rollup '[{"__typename":"StatusContext","context":"deploy-preview","state":"ERROR"},{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"TIMED_OUT"}]'
 waitc 1 '^checks 7 abc failed 2/2: deploy-preview, build$' "an errored status and a timed-out run both count as failed"
 good_state; rollup '[{"__typename":"CheckRun","name":"test","status":"IN_PROGRESS"},{"__typename":"StatusContext","context":"ci/other","state":"PENDING"}]'
-waitc 3 '^checks 7 abc waiting 2/2 running after 0m$' "the time runs out while checks still run"
+waitc 3 '^checks 7 abc waiting 2/2 running after 0m$' "the time runs out while checks still run" 0
 good_state; rollup '[{"__typename":"StatusContext","context":"loop-review","state":"PENDING"}]'
-waitc 3 '^checks 7 abc waiting 0/0 running after 0m$' "no CI check on the head yet"
+waitc 3 '^checks 7 abc waiting 0/0 running after 0m$' "no CI check on the head yet" 0
 good_state; rollup '[{"__typename":"CheckRun","name":"test","status":"QUEUED"}]'
 jq '.headRefOid="def" | .statusCheckRollup=[{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"SUCCESS"}]' "$FAKE/pr.json" > "$FAKE/pr-next.json"
 waitc 0 '^checks 7 def passed 1$' "waits through a queued check and follows a new head" 60
@@ -1677,7 +1678,8 @@ waitc 0 '^checks 7 def passed 1$' "waits through a queued check and follows a ne
 # another can: the first read shows every check finished, the next one more.
 good_state; rollup '[{"__typename":"CheckRun","name":"changes","status":"COMPLETED","conclusion":"SUCCESS"}]'
 jq '.statusCheckRollup += [{"__typename":"CheckRun","name":"test","status":"QUEUED"}]' "$FAKE/pr.json" > "$FAKE/pr-next.json"
-out=$(PATH="$FAKE/bin:$PATH" AGENT_LOOP_CHECKS_INTERVAL=0 AGENT_LOOP_CHECKS_TIMEOUT=0 "$HARNESS/wait-checks.sh" 7 "$REPO" 2>&1); code=$?
+# A timeout of 1 second: the first read always gets its second read.
+out=$(PATH="$FAKE/bin:$PATH" AGENT_LOOP_CHECKS_INTERVAL=0 AGENT_LOOP_CHECKS_TIMEOUT=1 "$HARNESS/wait-checks.sh" 7 "$REPO" 2>&1); code=$?
 if [ "$code" = 3 ] && [ "$out" = "checks 7 abc waiting 1/2 running after 0m" ]; then ok; else bad "wait-checks: one read with every check finished isn't a pass when a check appears on the next (exit $code)" "$out"; fi
 good_state; rollup '[{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"SKIPPED"},{"__typename":"CheckRun","name":"docs","status":"COMPLETED","conclusion":"NEUTRAL"}]'
 waitc 0 '^checks 7 abc passed 2$' "skipped and neutral checks pass, as the merge gate counts them"
