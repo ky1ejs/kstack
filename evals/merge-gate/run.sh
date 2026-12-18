@@ -278,6 +278,30 @@ fresh
 add_pr_status PENDING loop-review
 expect "PR: a pending loop-review status holds it" "$(says "$(verdict)" "Check \"loop-review\" is PENDING on the PR.")" "refused: Check \"loop-review\" is PENDING on the PR."
 
+# A failing loop-review status beside a review that clears the PR. Set after
+# the review, the CI job disagrees with the gate, as an old copy of
+# templates/ci/loop-review.yml would. Set before it, the job hasn't run on the
+# review yet: a wait, until 10 minutes have passed.
+fresh
+add_pr_status FAILURE loop-review
+edit pr-view.json '(.statusCheckRollup[] | select(.context == "loop-review") | .startedAt) = "2026-12-13T09:30:00Z"'
+expect "PR: a failing loop-review status set after a review that clears the PR" "$(says "$(verdict)" "set after the latest review, which clears its current changes. The repo's loop-review workflow is likely older")" "refused: set after the latest review, which clears its current changes. The repo's loop-review workflow is likely older"
+
+fresh
+add_pr_status FAILURE loop-review
+expect "PR: a failing loop-review status the job left 10 minutes after the review" "$(says "$(verdict)" "its job hasn't run on that review in 10 minutes")" "refused: its job hasn't run on that review in 10 minutes"
+
+fresh
+add_pr_status FAILURE loop-review
+edit "pulls~60~reviews.json" --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '(.[] | select(.id == 6319015460) | .submitted_at) = $t'
+expect "PR: a failing loop-review status from before a review a minute old" "$(says "$(verdict)" "its job hasn't finished on the latest review")" "refused: its job hasn't finished on the latest review"
+
+fresh
+add_pr_status FAILURE loop-review
+edit pr-view.json '(.statusCheckRollup[] | select(.context == "loop-review") | .startedAt) = "2026-12-13T09:30:00Z"'
+add_pr_check IN_PROGRESS "" loop-review-verdict
+expect "PR: a failing loop-review status while its job runs again" "$(says "$(verdict)" "its job hasn't finished on the latest review")" "refused: its job hasn't finished on the latest review"
+
 fresh
 edit pr-view.json '.statusCheckRollup = [{__typename: "StatusContext", context: "loop-review", state: "SUCCESS", startedAt: null, targetUrl: null}]'
 expect "PR: only the review's own status isn't CI" "$(says "$(verdict)" "No CI checks ran")" "refused: No CI checks ran"
@@ -340,20 +364,31 @@ cp "$T/case/api/compare~main...$HEAD_SHA.json" "$T/case/api/compare~main...$NEW_
 route "GET repos/ky1ejs/kstack/compare/main...$NEW_HEAD" "compare~main...$NEW_HEAD.json"
 expect "a rebase after the review that changed nothing" "$(verdict)" merge
 
-# A rebase onto a main that changed lines above the PR's own: the patch's hunk
-# headers move (and the file's blob ID changes), its lines don't.
-moved_case() { # <the new head's patch>
+# A rebase onto a main that changed lines above the PR's own: the merge base
+# moves, and so do the patch's hunk headers (and the file's blob ID), but not
+# its lines. On the same merge base, a moved hunk is the author's own change.
+moved_case() { # <the new head's merge base> <the new head's patch>
   fresh
   edit pr-view.json --arg h "$NEW_HEAD" '.headRefOid = $h'
-  edit "compare~main...$HEAD_SHA.json" '.files[0].patch = "@@ -10,3 +10,4 @@ intro\n a\n+b\n c\n d"'
+  edit "compare~main...$HEAD_SHA.json" '.merge_base_commit = {sha: "4444444444444444444444444444444444444444"} | .files[0].patch = "@@ -10,3 +10,4 @@ intro\n a\n+b\n c\n d"'
   cp "$T/case/api/compare~main...$HEAD_SHA.json" "$T/case/api/compare~main...$NEW_HEAD.json"
   route "GET repos/ky1ejs/kstack/compare/main...$NEW_HEAD" "compare~main...$NEW_HEAD.json"
-  edit "compare~main...$NEW_HEAD.json" --arg p "$1" '.files[0].patch = $p | .files[0].sha = "3333333333333333333333333333333333333333"'
+  edit "compare~main...$NEW_HEAD.json" --arg mb "$1" --arg p "$2" '.merge_base_commit.sha = $mb | .files[0].patch = $p | .files[0].sha = "3333333333333333333333333333333333333333"'
 }
-moved_case $'@@ -14,3 +14,4 @@ intro\n a\n+b\n c\n d'
+moved_case 5555555555555555555555555555555555555555 $'@@ -14,3 +14,4 @@ intro\n a\n+b\n c\n d'
 expect "a rebase that only moved the PR's lines" "$(verdict)" merge
 
-moved_case $'@@ -14,3 +14,4 @@ intro\n a\n+B\n c\n d'
+moved_case 5555555555555555555555555555555555555555 $'@@ -14,3 +14,4 @@ intro\n a\n+B\n c\n d'
 expect "a rebase that moved the PR's lines and changed one" "$(says "$(verdict)" "Run the cold review again.")" "refused: Run the cold review again."
+
+moved_case 4444444444444444444444444444444444444444 $'@@ -14,3 +14,4 @@ intro\n a\n+b\n c\n d'
+expect "a push on the same merge base that moved an edit" "$(says "$(verdict)" "Run the cold review again.")" "refused: Run the cold review again."
+
+# A loop-review status failing because the review is stale gives the review's
+# reason, not the one about an old copy of the CI job.
+moved_case 4444444444444444444444444444444444444444 $'@@ -14,3 +14,4 @@ intro\n a\n+b\n c\n d'
+add_pr_status FAILURE loop-review
+v=$(verdict)
+expect "a failing loop-review status beside a stale review" "$(says "$v" "Run the cold review again.") $(printf '%s' "$v" | grep -c 'Check "loop-review"')" "refused: Run the cold review again. 0"
 
 summary

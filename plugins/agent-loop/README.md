@@ -198,7 +198,7 @@ Add `--require-up-to-date yes` to the `branch-rules.sh` commands if `GOAL.md` tu
 
 When you upgrade to 0.15.16 or later, run `branch-rules.sh --check ...` again. If main's rules still require an up-to-date branch, either turn that rule off or set `require-up-to-date: yes`. Until you do, from 0.15.18 the merge gate refuses a branch behind main that the host reports as behind, because the host would refuse the merge too.
 
-When you upgrade to 0.15.34 or later, copy `templates/ci/loop-review.yml` into the repo again. Its check now ignores line numbers that a rebase moved, as the merge gate does. Until you copy it, the old check fails such a PR and the merge waits for a new review.
+When you upgrade to 0.15.34 or later, copy `templates/ci/loop-review.yml` into the repo again. Its check now ignores line numbers that a rebase moved, as the merge gate does. Until you copy it, the old check fails such a PR while the review clears it, so once the status is newer than the review, the merge gate refuses it with a message that names the old workflow, and the loop raises a decision for you.
 
 When you upgrade from 0.1.0, copy `templates/ci/loop-review.yml` into the repo again. Its job is now named `loop-review-verdict`, and the merge gate leaves that job out of its CI count; the old `verdict` job counts as CI, so on its own it would meet `require-ci: yes`.
 
@@ -270,7 +270,7 @@ Any other workflow is the loop's to write. Weakening an existing check needs the
 
 ### 3. Parsed review verdict
 
-**Rule.** The loop reads the verdict and counts from the machine line at the end of the reviewer's review body, `<!-- loop-review: {"verdict": …, "blocking": N, "nonblocking": N} -->`, with `"scope": "delta"` added on a delta check, on the repo host, never from the reviewer's report. Only reviews count, never plain PR comments, and the verdict covers only the commit it was posted on: if the PR's changes differ by merge time, the review runs again. Line numbers don't count: a rebase that only moves the PR's lines keeps the verdict. A missing or unparseable line counts as no verdict and the review runs again.
+**Rule.** The loop reads the verdict and counts from the machine line at the end of the reviewer's review body, `<!-- loop-review: {"verdict": …, "blocking": N, "nonblocking": N} -->`, with `"scope": "delta"` added on a delta check, on the repo host, never from the reviewer's report. Only reviews count, never plain PR comments, and the verdict covers only the commit it was posted on: if the PR's changes differ by merge time, the review runs again. After a rebase, line numbers don't count: one that only moves the PR's lines keeps the verdict. A missing or unparseable line counts as no verdict and the review runs again.
 
 **Script.** `harness/review-verdict.sh <pr> [dir] [owner/repo]`, used by the merge gate and the done check. With `- reviewer-login: <login>` in `GOAL.md`, only that account's reviews count.
 
