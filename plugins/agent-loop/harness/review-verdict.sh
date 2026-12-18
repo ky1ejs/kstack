@@ -16,10 +16,12 @@
 #     is a full review. Only full reviews count toward the review-cycle limit.
 #   - that it covers the PR as it is now: "current" is true when the review was
 #     on the head commit, or on a commit whose changes against the base branch
-#     are the same (a rebase that changed nothing in the PR).
+#     are the same (a rebase that changed nothing in the PR's own lines,
+#     wherever main's changes moved them).
 #
 # Output also carries review_id, the ID of the review the verdict came from,
-# which the parent records as counted_review (LOOP.md: Limits).
+# which the parent records as counted_review (LOOP.md: Limits), and its
+# submitted_at time.
 #
 # Usage: review-verdict.sh <pr|CURRENT> [repo-dir] [owner/repo]
 # Needs: gh, signed in; jq.
@@ -92,20 +94,25 @@ if ! verdict=$(printf '%s' "$line" | jq -ce '
   exit 1
 fi
 
-# Does the review cover the PR's current changes?
+# Does the review cover the PR's current changes? Its changes against the base
+# must match the head's. When the merge base moved (a rebase), each file's
+# patch is compared with its hunk headers blanked, so main's changes above the
+# PR's lines don't count; on the same merge base, line numbers count too, so a
+# push that moves an edit is new changes. A file with no patch (binary or too
+# large) is compared by its blob ID, which any change moves. Keep changes() and
+# same_changes() the same as templates/ci/loop-review.yml's: validate.sh checks.
 reviewed=$(printf '%s' "$latest" | jq -r '.commit')
 changes() {
-  api "repos/$repo/compare/$base...$1" --jq '[.files[] | {filename, status, d: (.patch // .sha)}] | sort_by(.filename) | tojson' 2>/dev/null
+  api "repos/$repo/compare/$base...$1" --jq '{mb: .merge_base_commit.sha, raw: ([.files[] | {filename, status, d: (.patch // .sha)}] | sort_by(.filename)), moved: ([.files[] | {filename, status, d: ((.patch // .sha // "") | split("\n") | map(if startswith("@@") then "@@" else . end) | join("\n"))}] | sort_by(.filename))} | tojson' 2>/dev/null
+}
+same_changes() { # <changes at the review> <changes now>
+  [ -n "$1" ] && { [ "$1" = "$2" ] || jq -en --argjson a "$1" --argjson b "$2" '$a.mb != $b.mb and $a.moved == $b.moved' > /dev/null 2>&1; }
 }
 current=false
-if [ "$reviewed" = "$head" ]; then
+if [ "$reviewed" = "$head" ] || same_changes "$(changes "$reviewed")" "$(changes "$head")"; then
   current=true
-else
-  a=$(changes "$reviewed")
-  b=$(changes "$head")
-  if [ -n "$a" ] && [ "$a" = "$b" ]; then current=true; fi
 fi
 
 printf '%s' "$verdict" | jq -c --arg c "$reviewed" --argjson cur "$current" --arg by "$(printf '%s' "$latest" | jq -r '.login')" \
-  --argjson id "$(printf '%s' "$latest" | jq '.id')" \
-  '. + {commit: $c, current: $cur, by: $by, review_id: $id}'
+  --argjson id "$(printf '%s' "$latest" | jq '.id')" --arg at "$(printf '%s' "$latest" | jq -r '.t')" \
+  '. + {commit: $c, current: $cur, by: $by, review_id: $id, submitted_at: $at}'

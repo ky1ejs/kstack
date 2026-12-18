@@ -16,6 +16,8 @@
 #     and the Codex one parses as TOML where python3 can read it
 #   - agent-loop's answer-check cadences in LOOP.md, DECISIONS.md and its
 #     README match the defaults in GOAL.template.md
+#   - agent-loop's merge gate and loop-review CI job compare a PR's changes
+#     with the same jq filter and test
 #
 # Usage: scripts/validate.sh. Needs jq.
 
@@ -260,6 +262,20 @@ if [ -f "$loop_skill/GOAL.template.md" ]; then
     case "$wait_hours" in 8 | 8[0-9] | 11 | 18) wait_article=an ;; esac
     expect_text plugins/agent-loop/README.md "$wait_article $wait_hours-hour wait takes about $(( wait_hours * 60 * (wait_sleeps + 1) / wait_every )) turns"
   fi
+fi
+
+# agent-loop: the merge gate and the loop-review CI job read "the PR's changes"
+# with the same jq filter and test, or one could pass a review the other refuses.
+changes_filter() { # <file>: the jq filter of its compare call, then same_changes' test
+  grep -o "compare/[^ ]* --jq '[^']*'" "$1" | sed "s/.*--jq '//; s/'\$//"
+  grep -o "jq -en --argjson a \"\$1\" --argjson b \"\$2\" '[^']*'" "$1"
+}
+gate_filter=$(changes_filter plugins/agent-loop/harness/review-verdict.sh)
+ci_filter=$(changes_filter plugins/agent-loop/templates/ci/loop-review.yml)
+if [ "$(printf '%s\n' "$gate_filter" | grep -c .)" != 2 ] || [ "$(printf '%s\n' "$ci_filter" | grep -c .)" != 2 ]; then
+  err "agent-loop: can't find the compare filter and same_changes test, once each, in harness/review-verdict.sh or templates/ci/loop-review.yml"
+elif [ "$gate_filter" != "$ci_filter" ]; then
+  err "agent-loop: harness/review-verdict.sh and templates/ci/loop-review.yml compare the PR's changes with different jq filters or same_changes tests"
 fi
 
 if [ "$ERRORS" -gt 0 ]; then
