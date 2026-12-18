@@ -86,6 +86,7 @@ A cadence written with the source `default` or `settings: default` follows the p
 - Overrides of any repo field for this goal only. **given**
 - Extra ask-first steps for this goal. **given**
 - Turn or time limit. **default:** 200 turns
+- Parent context limit: past it, the parent finishes the round and stops with status restart, so a fresh session carries the run on (LOOP.md, "Keeping your context small"). **default:** 250k tokens
 
 ## Harness settings (in `GOAL.md`)
 
