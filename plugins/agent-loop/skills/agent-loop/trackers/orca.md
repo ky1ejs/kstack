@@ -57,7 +57,7 @@ Orca's local MCP server also has `get_current_task` and `update_task_status`, fo
 ## The goal
 
 - **Project:** one per goal, named for the goal, and holding nothing else. Every item of the goal goes in it, so the project replaces the goal's label. Its description holds the round log (below). To file the goal under a larger effort, put its project in that effort's initiative rather than reusing an existing project.
-- **Goal task:** one task in the project titled `Goal: <the goal>`, with the `goal` label. This is the goal item, though the project, not this task, holds the goal's tasks ("Task items"). Its description holds the goal statement and the **Done when** checks, and it is where the human edits them. Its status is the run's status: `IN_PROGRESS` while the run works, `DONE` once done. Write any other stop reason as the description's first line, such as `run: waiting (2026-12-10 09:40 UTC)`, with a blank line after it so it doesn't join the goal statement, and remove both when the run resumes.
+- **Goal task:** one task in the project titled `Goal: <the goal>`, with the `goal` label. This is the goal item, though the project, not this task, holds the goal's tasks ("Task items"). Its description holds the goal statement and the **Done when** checks, and it is where the human edits them. Its status is the run's status: `IN_PROGRESS` while the run works, `DONE` once done. Write any other stop reason but restart, which leaves the goal task as it is (`LOOP.md`, "When to stop"), as the description's first line, such as `run: waiting (2026-12-10 09:40 UTC)`, with a blank line after it so it doesn't join the goal statement, and remove both when the run resumes.
 
 ## Task items
 

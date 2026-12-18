@@ -337,6 +337,7 @@ These are judgment, or need the model's own reading, so no harness enforces them
 
 ## Not yet verified
 
+- All three agents: whether the harness shows the parent its context size, which the restart past the parent context limit needs (rule 4), and, in Claude Code, whether the restart wrapper's `claude -p` prints the session's last message so that its last line is the stop comment's first line.
 - Codex: whether hooks fire inside subagents (rule 13), and whether the reviewer agent loads from `~/.codex/agents/` and runs on its pinned model (rule 8).
 - Cursor: whether hooks fire inside subagents (rule 13), whether the plugin's reviewer agent and `/loop-start` command load, and whether the reviewer runs on its pinned model or falls back to another (rule 8).
 - Claude Code: whether the `WorktreeRemove` event can block (rule 12), whether a plugin can ship permission deny rules (rule 1), and whether a `claude -p` session stays alive while only a background command is running ("Checking for answers").
