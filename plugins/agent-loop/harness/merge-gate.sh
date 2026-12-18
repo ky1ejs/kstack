@@ -12,7 +12,9 @@
 #     require an up-to-date branch, so the host would refuse the merge.
 #   - every check on its head commit passed, and at least one ran besides the
 #     loop-review status and its job, which only mirror the review
-#     (unless GOAL.md says "- require-ci: no")
+#     (unless GOAL.md says "- require-ci: no"). A failing loop-review status
+#     beside a review that clears the PR gets its own reason, since only the
+#     human can fix that job.
 #   - the base branch's latest commit has no failed checks among those that
 #     speak for its own code (lib.sh: al_main_check_runs), unless the PR is
 #     the fix for a red main: it carries the main-fix label and every check
@@ -130,6 +132,7 @@ else
 fi
 
 # The PR's own checks.
+loop_review_failing=
 require_ci=$(al_setting require-ci yes)
 checks=$(printf '%s' "$info" | jq -r '
   (.statusCheckRollup // [])[]
@@ -150,8 +153,12 @@ else
     # The job only sets the loop-review status, which is checked here, and
     # its runs are cancelled as new review events arrive.
     [ "$check_name" != loop-review-verdict ] || continue
-    case "$state" in
-      SUCCESS|NEUTRAL|SKIPPED) ;;
+    case "$check_name:$state" in
+      *:SUCCESS|*:NEUTRAL|*:SKIPPED) ;;
+      # A failing loop-review status mirrors the review: the verdict check
+      # below says why, or, when the review clears the PR, says this status
+      # disagrees with it.
+      loop-review:FAILURE|loop-review:ERROR) loop_review_failing=$state ;;
       *) fail "Check \"$check_name\" is $state on the PR." ;;
     esac
   done <<CHECKS_EOF
@@ -286,6 +293,8 @@ if verdict=$("$HARNESS_DIR/review-verdict.sh" "$number" "$DIR" "$repo" 2>&1); th
   fi
   if [ "$(printf '%s' "$verdict" | jq -r '.current')" != true ]; then
     fail "The latest review was on $(printf '%s' "$verdict" | jq -r '.commit'), and the PR's changes are different now. Run the cold review again."
+  elif [ "$v" = "ok to merge" ] && [ "$b" = 0 ] && [ -n "$loop_review_failing" ]; then
+    fail "Check \"loop-review\" is $loop_review_failing on the PR, though the latest review clears its current changes. If its job hasn't run since that review, wait for it. If it has, the repo's loop-review workflow is likely older than agent-loop's templates/ci/loop-review.yml: the human copies the template in again, since it's a gate file the loop can't change."
   fi
 else
   fail "$verdict"

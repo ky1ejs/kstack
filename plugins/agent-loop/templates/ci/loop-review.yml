@@ -8,7 +8,8 @@
 # <!-- loop-review: {...} --> (cold-review plugin, REVIEW.md: Summary). Plain PR comments never count. Success needs all of:
 #   - "ok to merge" with 0 blocking findings;
 #   - the review is on the head commit, or on a commit whose changes against
-#     the base branch are the same (a rebase that changed nothing in the PR);
+#     the base branch are the same (a rebase that changed nothing in the PR's
+#     own lines, wherever main's changes moved them);
 #   - when the repo variable LOOP_REVIEWER_LOGIN is set, the review is by that
 #     account.
 # With the check required, the repo host refuses a merge the cold review
@@ -64,7 +65,10 @@ jobs:
                    line: (([(.body // "") | match("<!--\\s*loop-review:\\s*(\\{[^}]*\\})\\s*-->"; "g") | .captures[0].string] | last) // "")} ]
             | sort_by(.t) | last // empty')
           changes() {
-            gh api "repos/$REPO/compare/$base...$1" --jq '[.files[] | {filename, status, d: ((.patch // .sha // "") | split("\n") | map(if startswith("@@") then "@@" else . end) | join("\n"))}] | sort_by(.filename) | tojson'
+            gh api "repos/$REPO/compare/$base...$1" --jq '{mb: .merge_base_commit.sha, raw: ([.files[] | {filename, status, d: (.patch // .sha)}] | sort_by(.filename)), moved: ([.files[] | {filename, status, d: ((.patch // .sha // "") | split("\n") | map(if startswith("@@") then "@@" else . end) | join("\n"))}] | sort_by(.filename))} | tojson'
+          }
+          same_changes() { # <changes at the review> <changes now>
+            [ -n "$1" ] && { [ "$1" = "$2" ] || jq -en --argjson a "$1" --argjson b "$2" '$a.mb != $b.mb and $a.moved == $b.moved' > /dev/null 2>&1; }
           }
           state=failure
           desc="No review with a loop-review line yet"
@@ -80,7 +84,7 @@ jobs:
               blocking=$(jq -r '.blocking' <<<"$verdict")
               desc="$(jq -r '.verdict' <<<"$verdict"): $blocking blocking, $(jq -r '.nonblocking' <<<"$verdict") non-blocking"
               if [ "$(jq -r '.verdict' <<<"$verdict")" = "ok to merge" ] && [ "$blocking" = 0 ]; then
-                if [ "$reviewed" = "$sha" ] || [ "$(changes "$reviewed")" = "$(changes "$sha")" ]; then
+                if [ "$reviewed" = "$sha" ] || same_changes "$(changes "$reviewed")" "$(changes "$sha")"; then
                   state=success
                 else
                   desc="The review was on ${reviewed:0:7}; the PR's changes are different now"
