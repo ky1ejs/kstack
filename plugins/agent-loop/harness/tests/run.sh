@@ -2295,6 +2295,27 @@ late_id=$(head -n 1 "$RUN/run-id")
 if [ -n "$late_id" ] && [ "$late_id" != "$mid_id" ] && [ ! -d "$RUN/run-id.lock" ] && [ -f "$RUN/run-id.$mid_id" ] && [ $((t1 - t0)) -le 1 ]; then ok
 else bad "a stale run-id lock is cleared and the new run gets a new id" "mid $mid_id late $late_id; $((t1 - t0))s; $(ls "$RUN")"; fi
 
+# Several first calls racing on a lock left in an earlier run: one id for the
+# new run, its log never moved aside as an earlier run's, no file overwritten.
+race_bad=""
+for trial in 1 2 3 4 5; do
+  prev_id=$(head -n 1 "$RUN/run-id")
+  mkdir "$RUN/run-id.lock"
+  sleep 1
+  echo "$RUN" > "$REPO/.git/loop/active"
+  for _ in 1 2 3 4 5 6; do
+    (cd "$REPO" && env -u AGENT_LOOP_RUN_EXPORT "$HARNESS/run-export.sh" --reason waiting >/dev/null 2>&1) &
+  done
+  wait
+  now_id=$(head -n 1 "$RUN/run-id")
+  if [ -z "$now_id" ] || [ "$now_id" = "$prev_id" ] || [ -e "$RUN/run-id.$now_id" ] || [ -e "$RUN/events.$now_id.jsonl" ] \
+    || [ -d "$RUN/run-id.lock" ] || ! [ -f "$RUN/run-id.$prev_id" ] \
+    || ! jq -e -s --arg r "$now_id" 'length == 6 and all(.[]; .run_id == $r)' "$RUN/events.jsonl" >/dev/null 2>&1; then
+    race_bad="$race_bad trial $trial: prev $prev_id now $now_id;"
+  fi
+done
+if [ -z "$race_bad" ]; then ok; else bad "first calls racing on a stale lock agree on one new id" "$race_bad $(ls "$RUN")"; fi
+
 out=$("$HARNESS/run-export.sh" --bogus 2>&1); code=$?
 if [ "$code" = 64 ]; then ok; else bad "run-export refuses an unknown argument (exit $code)" "$out"; fi
 

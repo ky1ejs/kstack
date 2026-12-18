@@ -449,23 +449,23 @@ al_run_id() {
   fi
   if [ -s "$f" ]; then
     # Only the script holding the lock moves the old run aside; the others
-    # wait for it, then read the new id. The move takes milliseconds, so a
-    # lock still there after 2 seconds was left by a killed script: clear it
-    # and try once more.
+    # wait for it, then read the new id. A lock older than the marker was
+    # left by a script killed in an earlier run: clear it, once. A lock
+    # newer than the marker belongs to this run and is never cleared.
     for try in 1 2; do
       if mkdir "$f.lock" 2>/dev/null; then
         if [ -s "$f" ] && ! al_run_id_current "$f"; then
           old=$(head -n 1 "$f")
-          [ ! -f "$AL_RUN_DIR/events.jsonl" ] || mv -f "$AL_RUN_DIR/events.jsonl" "$AL_RUN_DIR/events.$old.jsonl" 2>/dev/null
-          mv -f "$f" "$AL_RUN_DIR/run-id.$old" 2>/dev/null || rm -f "$f"
+          al_move_aside "$AL_RUN_DIR/events.jsonl" "$AL_RUN_DIR/events.$old.jsonl"
+          al_move_aside "$f" "$AL_RUN_DIR/run-id.$old"
         fi
         rmdir "$f.lock" 2>/dev/null
         break
       fi
+      [ "$try" = 1 ] && [ -n "${AL_MARKER:-}" ] && [ "$AL_MARKER" -nt "$f.lock" ] && rmdir "$f.lock" 2>/dev/null && continue
       n=0
       while [ -d "$f.lock" ] && [ "$n" -lt 20 ]; do sleep 0.1 2>/dev/null || sleep 1; n=$((n + 1)); done
-      [ -d "$f.lock" ] || break
-      [ "$try" = 2 ] || rmdir "$f.lock" 2>/dev/null
+      break
     done
   fi
   if [ -s "$f" ] && al_run_id_current "$f"; then
@@ -489,6 +489,16 @@ al_run_id() {
 
 # al_run_id_current <run-id file>: the id was made in this run, not before the
 # marker was last written. With no marker (AGENT_LOOP_RUN_DIR) it is current.
+# al_move_aside <from> <to>: links <from> to <to>, never over an existing
+# <to>, then removes <from>. Where the file system has no hard links it
+# renames, still never over <to>.
+al_move_aside() {
+  [ -e "$1" ] || return 0
+  if ln "$1" "$2" 2>/dev/null; then rm -f "$1"
+  elif [ ! -e "$2" ]; then mv "$1" "$2" 2>/dev/null
+  fi
+}
+
 al_run_id_current() {
   [ -n "${AL_MARKER:-}" ] && [ -f "$AL_MARKER" ] || return 0
   ! [ "$AL_MARKER" -nt "$1" ]
