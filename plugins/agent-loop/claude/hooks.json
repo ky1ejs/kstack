@@ -1,0 +1,16 @@
+{
+  "description": "agent-loop run data: when a session in a repo with an active loop run ends, hand the run's data to the command in AGENT_LOOP_RUN_EXPORT, in the background. Does nothing without an active run.",
+  "hooks": {
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/harness/run-export.sh --hook >/dev/null 2>&1; exit 0",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

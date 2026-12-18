@@ -203,6 +203,7 @@ gh pr list --state merged --limit 100 --json number,headRefName,mergedAt,title \
   --jq "[.[] | select(.headRefName | startswith(\"$prefix\"))][:20][] | \"#\(.number)\t\(.mergedAt)\t\(.title)\"" 2>/dev/null | sed 's/^/  /'
 
 echo
+if [ "$done" = 1 ]; then al_event status repo_host "done"; else al_event status repo_host "not done"; fi
 if [ "$done" = 1 ]; then
   echo "Repo host: done. Check the tracker and the Done when list before calling the goal done."
   exit 0

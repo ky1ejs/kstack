@@ -33,6 +33,9 @@
 # Needs: gh, signed in; jq.
 
 set -u
+HARNESS_DIR=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=lib.sh
+. "$HARNESS_DIR/lib.sh"
 
 PR=${1:-}
 DIR=${2:-$PWD}
@@ -50,6 +53,15 @@ for tool in gh jq; do
   command -v "$tool" >/dev/null 2>&1 || { echo "wait-checks: $tool is not installed" >&2; exit 2; }
 done
 cd "$DIR" || exit 2
+al_find_run_dir "$DIR" || true
+
+# finish <exit code> <line>: prints the result line, records it in the run's
+# event log with the minutes waited, and exits.
+finish() {
+  echo "$2"
+  al_event ci_wait pr "$PR" result "$2" minutes "$((($(date +%s) - start) / 60))"
+  exit "$1"
+}
 
 pr_args=("$PR")
 [ -z "$REPO_ARG" ] || pr_args+=(--repo "$REPO_ARG")
@@ -102,15 +114,13 @@ $checks
 CHECKS_EOF
 
   if [ -n "$failed" ]; then
-    echo "checks $PR $head failed $nfailed/$total: $failed"
-    exit 1
+    finish 1 "checks $PR $head failed $nfailed/$total: $failed"
   fi
   if [ "$total" -gt 0 ] && [ "$running" = 0 ]; then
     this_done="$head
 $(printf '%s\n' "$checks" | cut -f1 | sort)"
     if [ "$this_done" = "$last_done" ]; then
-      echo "checks $PR $head passed $total"
-      exit 0
+      finish 0 "checks $PR $head passed $total"
     fi
     last_done=$this_done
   else
@@ -121,8 +131,7 @@ $(printf '%s\n' "$checks" | cut -f1 | sort)"
   # that would run more than one interval past the time.
   if [ $((now - start + INTERVAL)) -gt "$TIMEOUT" ] \
     && { [ -z "$last_done" ] || [ $((now - start)) -gt $((TIMEOUT + INTERVAL)) ]; }; then
-    echo "checks $PR $head waiting $running/$total running after $(((now - start) / 60))m"
-    exit 3
+    finish 3 "checks $PR $head waiting $running/$total running after $(((now - start) / 60))m"
   fi
   sleep "$INTERVAL"
 done

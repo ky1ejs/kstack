@@ -31,8 +31,10 @@ agent-loop/
     review-verdict.sh                the latest loop-review verdict as JSON
     loop-status.sh                   the repo host's part of the STATUS block
     wait-checks.sh                   waits in the background for one PR's CI, then exits
+    run-export.sh                    hands the run's id, event log and transcript to your export command
     tests/run.sh
   hooks/hooks.json                   hook wiring for Claude Code and Codex
+  claude/hooks.json                  Claude Code only: the session-end export
   cursor/hooks.json                  hook wiring for Cursor
   claude/commands/loop-start.md      Claude Code start command
   cursor/commands/loop-start.md      Cursor start command
@@ -127,6 +129,41 @@ A parent that ended without a stop comment (a crash, or the turn limit mid-wait)
 A start by hand on a `Stopped: waiting` run works the same way: with nothing new, it says so in the session and writes nothing. So does a start by hand on a `Stopped: done` run, without a check. If you changed something else for the run, such as merging a PR, adding a task or changing a **Done when** check, add `Take a round even with no new answer.` after the goal, and it takes one round whatever the round log shows.
 
 Where your tracker can send a webhook when a decision closes, a small listener that wakes the parent, or starts the loop, is quicker than polling. Keep the slow check as well, since a missed webhook would leave an answer unread.
+
+## Run data
+
+Each run keeps its own record, so runs can be compared later: cost, time, refusals, review rounds. The harness writes two files in the run folder, which lives in the git common dir and is never committed:
+
+- `run-id`: the run's id, such as `pr-bar-20261218T151036Z-8c1ce3` (the run folder's name, a UTC time and a random suffix). It is made the first time a harness script runs in the run, usually the intake's dry-run push, so the time is close to the run's start but not exactly it. It stays the same across restarts. A goal that reuses an earlier run's folder writes a new `loop/active` marker at intake, so a `run-id` older than the marker is moved aside with that run's event log (`run-id.<old id>`, `events.<old id>.jsonl`) and a new id is made.
+- `events.jsonl`: one JSON line per event, each with `ts`, `run_id`, `harness`, `script` and `event`. Events: `refused` (a hard stop, with its reason), `merge_gate` (PR, head, passed or refused, with the reasons), `ci_wait` (PR, result, minutes), `status` (done or not done) and `export`.
+
+Agents can read these, and an earlier run's moved-aside copies, but not write them: the hard stops refuse it.
+
+The transcripts hold most of a run's story (tokens, turns, subagents), and they live where the agent keeps them, not in the repo. So the plugin doesn't decide where run data goes. You do, with one command in `AGENT_LOOP_RUN_EXPORT`. `harness/run-export.sh` runs it with `sh -c`:
+
+- at every stop the parent makes (LOOP.md: When to stop), with `--reason <stop reason>`
+- in Claude Code, also when a session ends, through the `SessionEnd` hook in `claude/hooks.json`. Claude Code gives a plugin's session-end hook about 1.5 seconds, so the hook starts the export in the background and returns; its output goes to `<run-dir>/work/export.log`
+
+The command gets these variables:
+
+| Variable | Holds |
+|---|---|
+| `AGENT_LOOP_RUN_ID` | the run's id |
+| `AGENT_LOOP_RUN_DIR` | the run folder: `GOAL.md`, `run-id`, `events.jsonl`, `work/` |
+| `AGENT_LOOP_REPO_DIR` | the top folder of the repo the run works in |
+| `AGENT_LOOP_REPO_URL` | the `origin` remote's URL, with any user name or token removed |
+| `AGENT_LOOP_REASON` | the stop reason, or `session-end` |
+| `AGENT_LOOP_SESSION_ID` | the agent's session id, where the hook names one |
+| `AGENT_LOOP_TRANSCRIPT` | the session transcript's path, where the hook names one |
+| `AGENT_LOOP_HARNESS` | the harness version |
+
+The same run is exported more than once (each stop, each session end), so the command should overwrite what it sent before for that run and session. It gets `AGENT_LOOP_RUN_EXPORT_TIMEOUT` seconds (default 90, under a shell tool's usual 2-minute limit), then its whole process group is stopped (TERM, then KILL 5 seconds later) and it counts as failed. If you raise the limit, the parent's shell tool has to allow longer too. The session-end export runs out of the session's process group where `setsid` exists, and ignores the signals a closing session sends.
+
+The `loop/active` marker stays after a done stop until you remove it, so the session-end hook would otherwise export your later, unrelated sessions in that clone. Once a done stop's export has run and one session has ended after it, the hook exports nothing more from that run. With no command set, `run-export.sh` records that in the event log, prints one line saying so, and exports nothing. A failed command never stops the loop: the parent names the failure in its stop comment.
+
+A transcript holds whatever the agent read, secrets included. Send it only somewhere private, encrypt it before it leaves the machine, and give the command a token that can write but not read. Set `AGENT_LOOP_RUN_EXPORT` in the environment the agent runs in, not in the repo.
+
+Codex and Cursor have no session-end hook wired here, so only the parent's export at each stop runs there (Not yet verified).
 
 ## Making the repo host enforce it too
 
@@ -346,6 +383,8 @@ These are judgment, or need the model's own reading, so no harness enforces them
 
 - Cursor: whether `.cursor-plugin/plugin.json` ships hooks through its `hooks` field, whether `CURSOR_PLUGIN_ROOT` is set for plugin hooks, and whether `failClosed` applies to every event in `cursor/hooks.json`. Not yet run in Cursor.
 - Codex: the hooks were written to its documented input and exit codes but not yet run in Codex. Codex runs them only once the user trusts the plugin's hooks.
+- Codex and Cursor: whether the parent runs `run-export.sh` at each stop, the only export they get, and where each keeps a session's transcript for the export command to find (Run data).
+- Claude Code: whether the detached session-end export finishes after the session's process exits, on macOS and in cloud sessions (Run data).
 
 Until these are checked, each subagent's brief repeats the hard stops. [The live tests](../../docs/live-tests.md) list how to check each one.
 
