@@ -2282,18 +2282,92 @@ hook 2 "edit an earlier run's id" "$(file_in Edit "$RUN/run-id.$old_id")"
 hook 2 "append to an earlier run's event log" "$(bash_in "echo '{}' >> $RUN/events.$old_id.jsonl")"
 hook 2 "remove an earlier run's event log" "$(bash_in "rm $RUN/events.$old_id.jsonl")"
 
-# A lock left by a killed script doesn't stop the next run getting its own id.
+# A lock held by a script that was then killed doesn't stop the next run
+# getting its own id: the system frees it.
 mid_id=$(head -n 1 "$RUN/run-id")
-mkdir "$RUN/run-id.lock"
+perl -MFcntl=:flock -e 'open(F, ">>", shift) or die; flock(F, LOCK_EX) or die; sleep 30' "$RUN/run-id.lock" &
+holder=$!
 sleep 1
+kill -9 "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
 echo "$RUN" > "$REPO/.git/loop/active"
-(cd "$REPO" && env -u AGENT_LOOP_RUN_EXPORT "$HARNESS/run-export.sh" --reason waiting >/dev/null 2>&1)
 t0=$(date +%s)
 (cd "$REPO" && env -u AGENT_LOOP_RUN_EXPORT "$HARNESS/run-export.sh" --reason waiting >/dev/null 2>&1)
 t1=$(date +%s)
 late_id=$(head -n 1 "$RUN/run-id")
-if [ -n "$late_id" ] && [ "$late_id" != "$mid_id" ] && [ ! -d "$RUN/run-id.lock" ] && [ -f "$RUN/run-id.$mid_id" ] && [ $((t1 - t0)) -le 1 ]; then ok
-else bad "a stale run-id lock is cleared and the new run gets a new id" "mid $mid_id late $late_id; $((t1 - t0))s; $(ls "$RUN")"; fi
+if [ -n "$late_id" ] && [ "$late_id" != "$mid_id" ] && [ -f "$RUN/run-id.$mid_id" ] && [ $((t1 - t0)) -le 1 ]; then ok
+else bad "a lock whose holder was killed doesn't keep the earlier run's id" "mid $mid_id late $late_id; $((t1 - t0))s; $(ls "$RUN")"; fi
+
+# A lock still held is waited on for at most 2 seconds and never taken over:
+# the call goes on with the id as it stands.
+perl -MFcntl=:flock -e 'open(F, ">>", shift) or die; flock(F, LOCK_EX) or die; sleep 6' "$RUN/run-id.lock" &
+holder=$!
+sleep 1
+echo "$RUN" > "$REPO/.git/loop/active"
+t0=$(date +%s)
+(cd "$REPO" && env -u AGENT_LOOP_RUN_EXPORT "$HARNESS/run-export.sh" --reason waiting >/dev/null 2>&1)
+t1=$(date +%s)
+if [ "$(head -n 1 "$RUN/run-id")" = "$late_id" ] && [ $((t1 - t0)) -le 4 ]; then ok
+else bad "a held lock is waited on, not taken over" "$(head -n 1 "$RUN/run-id") vs $late_id; $((t1 - t0))s"; fi
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+
+# First calls racing after a new marker: one id for the new run, its log
+# never moved aside as an earlier run's, no file overwritten. Two and six
+# scripts at once, half the rounds with an empty lock folder left by 0.15.35
+# in place of the lock file.
+race_bad=""
+round=0
+for procs in 2 2 2 2 2 2 2 2 6 6 6 6; do
+  prev_id=$(head -n 1 "$RUN/run-id")
+  round=$((round + 1))
+  if [ $((round % 2)) = 0 ]; then
+    rm -f "$RUN/run-id.lock"
+    mkdir "$RUN/run-id.lock" || race_bad="$race_bad round $round: no lock folder made;"
+  fi
+  sleep 1
+  echo "$RUN" > "$REPO/.git/loop/active"
+  i=0
+  while [ "$i" -lt "$procs" ]; do
+    (cd "$REPO" && env -u AGENT_LOOP_RUN_EXPORT "$HARNESS/run-export.sh" --reason waiting >/dev/null 2>&1) &
+    i=$((i + 1))
+  done
+  wait
+  now_id=$(head -n 1 "$RUN/run-id")
+  if [ -z "$now_id" ] || [ "$now_id" = "$prev_id" ] || [ -e "$RUN/run-id.$now_id" ] || [ -e "$RUN/events.$now_id.jsonl" ] \
+    || [ "$(head -n 1 "$RUN/run-id.$prev_id" 2>/dev/null)" != "$prev_id" ] \
+    || ! jq -e -s --arg r "$now_id" --argjson n "$procs" 'length == $n and all(.[]; .run_id == $r)' "$RUN/events.jsonl" >/dev/null 2>&1; then
+    race_bad="$race_bad $procs scripts: prev $prev_id now $now_id;"
+  fi
+done
+if [ -z "$race_bad" ]; then ok; else bad "first calls racing after a new marker agree on one new id" "$race_bad $(ls "$RUN")"; fi
+
+# A move aside cut short between its link and its remove (the script was
+# killed) is finished by the next call: the new run's events don't land in
+# the earlier run's log, and the new run gets its own id.
+cut_id=$(head -n 1 "$RUN/run-id")
+ln "$RUN/events.jsonl" "$RUN/events.$cut_id.jsonl"
+sleep 1
+echo "$RUN" > "$REPO/.git/loop/active"
+before=$(wc -l < "$RUN/events.$cut_id.jsonl")
+(cd "$REPO" && env -u AGENT_LOOP_RUN_EXPORT "$HARNESS/run-export.sh" --reason waiting >/dev/null 2>&1)
+fin_id=$(head -n 1 "$RUN/run-id")
+if [ -n "$fin_id" ] && [ "$fin_id" != "$cut_id" ] && [ "$(wc -l < "$RUN/events.$cut_id.jsonl")" = "$before" ] && [ -f "$RUN/run-id.$cut_id" ] \
+  && jq -e -s --arg r "$fin_id" 'length == 1 and all(.[]; .run_id == $r)' "$RUN/events.jsonl" >/dev/null 2>&1; then ok
+else bad "a move aside cut short is finished by the next call" "cut $cut_id fin $fin_id; $(ls "$RUN")"; fi
+
+# Without perl or the flock command, a lock folder serves.
+np_prev=$(head -n 1 "$RUN/run-id")
+sleep 1
+echo "$RUN" > "$REPO/.git/loop/active"
+rm -f "$WORK/np-used"
+np_id=$(bash -c '
+  # shellcheck source=../lib.sh
+  . "$1"
+  AL_RUN_DIR=$2 AL_MARKER=$3 used=$4
+  command() { case "${2-}" in perl|flock) return 1 ;; esac; builtin command "$@"; }
+  mkdir() { case "$1" in *.lock.d) : > "$used" ;; esac; builtin command mkdir "$1"; }
+  al_run_id' sh "$HARNESS/lib.sh" "$RUN" "$REPO/.git/loop/active" "$WORK/np-used" 2>/dev/null)
+if [ -n "$np_id" ] && [ "$np_id" != "$np_prev" ] && [ -f "$RUN/run-id.$np_prev" ] && [ -f "$WORK/np-used" ] && [ ! -e "$RUN/run-id.lock.d" ]; then ok
+else bad "without perl or flock a lock folder serves and is removed" "prev $np_prev now $np_id; $(ls "$RUN")"; fi
 
 out=$("$HARNESS/run-export.sh" --bogus 2>&1); code=$?
 if [ "$code" = 64 ]; then ok; else bad "run-export refuses an unknown argument (exit $code)" "$out"; fi
