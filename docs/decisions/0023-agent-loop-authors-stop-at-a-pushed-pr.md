@@ -2,6 +2,8 @@
 
 Date: 2026-12-18
 
+The CI wait's one-hour limit is superseded by [0024](0024-agent-loop-stops-after-an-hour-waiting-on-the-human.md): it gives up after 30 minutes. The rest of 0023 stands.
+
 ## Context
 
 Eight agent-loop runs (Dec 10 to 14, 2026) cost about $2,035. The largest single cost was authors waiting on CI after opening a PR: shell loops of `sleep` and a check read, or a watch command, for as long as CI ran. Many harnesses keep a subagent's cached context for only about 5 minutes, so each step after a longer gap read the author's whole context again at full price. 730 such calls cost about $508, and 475 of them came straight after a poll loop or a watch command (issue 132).

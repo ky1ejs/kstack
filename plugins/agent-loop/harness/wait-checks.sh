@@ -28,7 +28,8 @@
 #
 # Usage: wait-checks.sh <pr> [repo-dir] [owner/repo]
 # AGENT_LOOP_CHECKS_INTERVAL: seconds between reads (default 30).
-# AGENT_LOOP_CHECKS_TIMEOUT: seconds to wait in all (default 3600).
+# AGENT_LOOP_CHECKS_TIMEOUT: seconds to wait in all (default 1800, so the
+# parent wakes well inside the hour its cached context lasts).
 # Needs: gh, signed in; jq.
 
 set -u
@@ -37,7 +38,7 @@ PR=${1:-}
 DIR=${2:-$PWD}
 REPO_ARG=${3:-}
 INTERVAL=${AGENT_LOOP_CHECKS_INTERVAL:-30}
-TIMEOUT=${AGENT_LOOP_CHECKS_TIMEOUT:-3600}
+TIMEOUT=${AGENT_LOOP_CHECKS_TIMEOUT:-1800}
 if [ -z "$PR" ]; then
   echo "usage: wait-checks.sh <pr> [repo-dir] [owner/repo]" >&2
   exit 64

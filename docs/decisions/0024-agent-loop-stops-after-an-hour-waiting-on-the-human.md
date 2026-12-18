@@ -2,7 +2,7 @@
 
 Date: 2026-12-18
 
-Supersedes the 8-hour length of the waiting check in [0012](0012-agent-loop-waits-for-answers-checking-every-10-minutes.md). Its 10-minute interval stands, and so does the rest of 0012.
+Supersedes the 8-hour length of the waiting check in [0012](0012-agent-loop-waits-for-answers-checking-every-10-minutes.md). Its 10-minute interval stands, and so does the rest of 0012. Also supersedes the one-hour limit on the CI wait in [0023](0023-agent-loop-authors-stop-at-a-pushed-pr.md); the rest of 0023 stands.
 
 ## Context
 
@@ -14,7 +14,8 @@ A run stopped with status waiting already picks up answers cheaply: every start 
 
 - While the run waits only on the human, the parent checks every 10 minutes for 1 hour by default, then stops with status waiting. `GOAL.template.md`, LOOP.md and the README say so, and `scripts/validate.sh` checks that they agree, as before.
 - 0011's rule for stored defaults covers this too: a waiting check of every 10 minutes for 8 hours, marked as a default or taken from an unsourced `.loop/settings.md` value, now follows the 1-hour default. LOOP.md's list of past defaults holds it, and `validate.sh` reads that list as minutes-and-hours pairs.
-- While the session stays up, every gap between the parent's turns stays under an hour. A waiting-check interval of an hour or more counts as a slow check that can't run, so the run stops with status waiting at once.
+- While the session stays up, every gap between the parent's turns stays under an hour. A waiting-check interval of an hour or more counts as a slow check that can't run, so the run stops with status waiting at once. LOOP.md, the template and the README say so where they say a human's number stays.
+- `harness/wait-checks.sh` gives up after 30 minutes by default, not an hour, so a parent woken only by a CI wait isn't idle for the cache's whole lifetime. A wait that runs out is started again at the end of the round, as before.
 - The README says the wait is short on purpose, and to schedule the start command rather than lengthen the wait.
 
 ## Reason
