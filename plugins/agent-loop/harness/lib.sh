@@ -464,7 +464,7 @@ al_run_id() {
 # does nothing without it or without a run.
 al_event() {
   local ev line i=0
-  local args=()
+  local ev_args=()
   [ -n "$AL_RUN_DIR" ] && [ -d "$AL_RUN_DIR" ] || return 0
   al_has_jq || return 0
   ev=$1
@@ -472,14 +472,14 @@ al_event() {
   # Each key and value goes in as its own --arg, which jq never reads as an
   # option, whatever the value starts with.
   while [ $# -gt 0 ]; do
-    args+=(--arg "k$i" "$1" --arg "v$i" "${2-}")
+    ev_args+=(--arg "k$i" "$1" --arg "v$i" "${2-}")
     i=$((i + 1))
     shift
     [ $# -gt 0 ] && shift
   done
   line=$(jq -cn --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg run "$(al_run_id)" \
     --arg v "$(al_version)" --arg script "$(basename "$0")" --arg ev "$ev" \
-    --argjson n "$i" ${args[@]+"${args[@]}"} \
+    --argjson n "$i" ${ev_args[@]+"${ev_args[@]}"} \
     '{ts: $ts, run_id: $run, harness: $v, script: $script, event: $ev}
      + ([range(0; $n) as $i
          | {($ARGS.named["k\($i)"]): ($ARGS.named["v\($i)"] | .[0:2000])}] | add // {})' \

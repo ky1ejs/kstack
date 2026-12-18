@@ -2223,7 +2223,8 @@ out=$(printf '%s' "$(jq -cn --arg d "$WORK/plain" '{hook_event_name:"SessionEnd"
 sleep 1
 if [ "$code" = 0 ] && [ -z "$out" ] && [ ! -e "$WORK/should-not-exist" ]; then ok; else bad "the session-end hook outside a run does nothing (exit $code)" "$out"; fi
 # Values that look like jq options still land, and the hook is wired.
-(AL_RUN_DIR=$RUN; . "$HARNESS/lib.sh"; AL_RUN_DIR=$RUN; al_event probe output "--foo -e x" flag "-n")
+# shellcheck source=../lib.sh
+(. "$HARNESS/lib.sh"; AL_RUN_DIR=$RUN; al_event probe output "--foo -e x" flag "-n")
 if [ "$(tail -n 1 "$EV" | jq -r '[.event, .output, .flag] | join("|")')" = "probe|--foo -e x|-n" ]; then ok; else bad "an event value that looks like a jq option is kept" "$(tail -n 1 "$EV")"; fi
 PLUGIN=$(cd "$HARNESS/.." && pwd)
 if [ "$(jq -r .hooks "$PLUGIN/.claude-plugin/plugin.json")" = ./claude/hooks.json ] \
@@ -2234,7 +2235,8 @@ if [ "$(jq -r .hooks "$PLUGIN/.claude-plugin/plugin.json")" = ./claude/hooks.jso
 mkdir -p "$WORK/race"
 for _ in 1 2 3 4 5; do
   rm -f "$WORK/race/run-id" "$WORK/race"/id.*
-  for j in 1 2 3 4 5 6; do (AL_RUN_DIR=$WORK/race; . "$HARNESS/lib.sh"; AL_RUN_DIR=$WORK/race; al_run_id > "$WORK/race/id.$j") & done
+  # shellcheck source=../lib.sh
+  for j in 1 2 3 4 5 6; do (. "$HARNESS/lib.sh"; AL_RUN_DIR=$WORK/race; al_run_id > "$WORK/race/id.$j") & done
   wait
   [ "$(cat "$WORK/race"/id.* | sort -u | wc -l | tr -d ' ')" = 1 ] || { bad "racing scripts print one run id" "$(cat "$WORK/race"/id.*)"; break; }
 done
