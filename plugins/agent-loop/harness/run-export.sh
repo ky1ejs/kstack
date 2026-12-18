@@ -21,6 +21,9 @@
 #   AGENT_LOOP_SESSION_ID   the agent's session id, where the hook names one
 #   AGENT_LOOP_TRANSCRIPT   the session transcript's path, where the hook names one
 #   AGENT_LOOP_HARNESS      this harness's version
+# The command gets AGENT_LOOP_RUN_EXPORT_TIMEOUT seconds (default 300), then is
+# killed and counts as failed. Once a done stop's export has run and a session
+# has ended after it, the hook exports no more sessions from this clone.
 # The same run can be exported more than once (each stop, each session end),
 # so the command should overwrite what it sent before for the same run and
 # session rather than add a copy.
@@ -64,11 +67,32 @@ if [ "$MODE" = hook ]; then
   export AGENT_LOOP_SESSION_ID="${AGENT_LOOP_SESSION_ID:-}" AGENT_LOOP_TRANSCRIPT="${AGENT_LOOP_TRANSCRIPT:-}"
   export AGENT_LOOP_EXPORT_CWD="$CWD"
   [ -n "${AGENT_LOOP_RUN_EXPORT:-}" ] || { al_event export reason session-end result "not set up"; exit 0; }
+  # The marker stays after a done stop until the human removes it, so later
+  # sessions in this clone aren't the run's. Export the session that made the
+  # done stop, then no more.
+  if al_has_jq && [ -s "$AL_RUN_DIR/events.jsonl" ] && jq -e -s '
+      [.[] | select(.event == "export")] as $ex
+      | ([$ex | to_entries[] | select(.value.reason == "done") | .key] | last) as $d
+      | $d != null and ([$ex[$d + 1:][] | select(.reason == "session-end")] | length) > 0
+    ' "$AL_RUN_DIR/events.jsonl" >/dev/null 2>&1; then
+    exit 0
+  fi
   mkdir -p "$AL_RUN_DIR/work" 2>/dev/null || exit 0
   # The run folder, not the marker, names the run for the detached copy, so a
   # marker removed meanwhile can't send it to another run.
-  AGENT_LOOP_RUN_DIR=$AL_RUN_DIR nohup "$0" --detached --reason session-end \
-    </dev/null >>"$AL_RUN_DIR/work/export.log" 2>&1 &
+  # Logged before it starts, so a session ending while it runs sees it.
+  al_event export reason session-end result started session "$AGENT_LOOP_SESSION_ID"
+  # Out of the hook's process group where setsid exists (Linux), and deaf to
+  # the signals a closing session sends either way (macOS has no setsid).
+  if command -v setsid >/dev/null 2>&1; then
+    AGENT_LOOP_RUN_DIR=$AL_RUN_DIR setsid nohup "$0" --detached --reason session-end \
+      </dev/null >>"$AL_RUN_DIR/work/export.log" 2>&1 &
+  else
+    (
+      trap '' HUP INT TERM
+      AGENT_LOOP_RUN_DIR=$AL_RUN_DIR exec nohup "$0" --detached --reason session-end
+    ) </dev/null >>"$AL_RUN_DIR/work/export.log" 2>&1 &
+  fi
   exit 0
 fi
 
@@ -99,8 +123,30 @@ AGENT_LOOP_HARNESS=$(al_version)
 export AGENT_LOOP_HARNESS
 
 [ "$MODE" = detached ] && echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) export of $AGENT_LOOP_RUN_ID (session ${AGENT_LOOP_SESSION_ID:-unknown})"
-out=$(sh -c "$AGENT_LOOP_RUN_EXPORT" </dev/null 2>&1)
-rc=$?
+# A hung command never holds up the stop: it gets AGENT_LOOP_RUN_EXPORT_TIMEOUT
+# seconds (default 300), then it is killed and counts as failed (exit 124).
+limit=${AGENT_LOOP_RUN_EXPORT_TIMEOUT:-300}
+case "$limit" in ''|*[!0-9]*) limit=300 ;; esac
+log=$(mktemp "${TMPDIR:-/tmp}/run-export.XXXXXX") || log=/dev/null
+sh -c "$AGENT_LOOP_RUN_EXPORT" </dev/null >"$log" 2>&1 &
+pid=$!
+waited=0
+while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt "$limit" ]; do
+  sleep 1
+  waited=$((waited + 1))
+done
+if kill -0 "$pid" 2>/dev/null; then
+  pkill -TERM -P "$pid" 2>/dev/null
+  kill -TERM "$pid" 2>/dev/null
+  wait "$pid" 2>/dev/null
+  rc=124
+  echo "timed out after ${limit}s" >>"$log"
+else
+  wait "$pid"
+  rc=$?
+fi
+out=$(cat "$log" 2>/dev/null)
+[ "$log" = /dev/null ] || rm -f "$log"
 if [ "$rc" = 0 ]; then
   al_event export reason "$REASON" result exported session "$AGENT_LOOP_SESSION_ID"
   [ -z "$out" ] || printf '%s\n' "$out" | tail -n 5

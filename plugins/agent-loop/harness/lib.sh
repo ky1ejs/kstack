@@ -436,7 +436,7 @@ al_version() {
 # the run folder's name, the UTC time and a random suffix, so two clones that
 # run a goal of the same name get different ids. Prints nothing with no run.
 al_run_id() {
-  local f id rand
+  local f id rand tmp
   [ -n "$AL_RUN_DIR" ] && [ -d "$AL_RUN_DIR" ] || return 0
   f="$AL_RUN_DIR/run-id"
   if [ -s "$f" ]; then
@@ -445,11 +445,16 @@ al_run_id() {
   fi
   rand=$(od -An -N3 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')
   id="$(basename "$AL_RUN_DIR")-$(date -u +%Y%m%dT%H%M%SZ)-${rand:-0}"
-  # Write through a new file and a rename, so a reader never sees half an id,
-  # and keep whichever id landed first when two scripts race.
-  if printf '%s\n' "$id" > "$f.$$" 2>/dev/null; then
-    if [ -s "$f" ]; then rm -f "$f.$$"; else mv -f "$f.$$" "$f" 2>/dev/null || rm -f "$f.$$"; fi
+  # Write a new file, then link it into place: ln fails when run-id already
+  # exists, so when two scripts race the first id stays and the other script
+  # prints it too. A reader never sees half an id.
+  # mktemp, not $$, names the new file: subshells share $$.
+  tmp=$(mktemp "$f.XXXXXX" 2>/dev/null) || tmp=""
+  if [ -n "$tmp" ] && printf '%s\n' "$id" > "$tmp" 2>/dev/null; then
+    # Where the file system has no hard links, fall back to a rename.
+    ln "$tmp" "$f" 2>/dev/null || [ -e "$f" ] || mv -f "$tmp" "$f" 2>/dev/null
   fi
+  [ -z "$tmp" ] || rm -f "$tmp"
   if [ -s "$f" ]; then head -n 1 "$f"; else printf '%s\n' "$id"; fi
 }
 
@@ -458,18 +463,27 @@ al_run_id() {
 # the script and the event, then each key and value as a string. Needs jq;
 # does nothing without it or without a run.
 al_event() {
-  local ev line
+  local ev line i=0
+  local args=()
   [ -n "$AL_RUN_DIR" ] && [ -d "$AL_RUN_DIR" ] || return 0
   al_has_jq || return 0
   ev=$1
   shift
-  [ $(( $# % 2 )) -eq 0 ] || set -- "$@" ""
+  # Each key and value goes in as its own --arg, which jq never reads as an
+  # option, whatever the value starts with.
+  while [ $# -gt 0 ]; do
+    args+=(--arg "k$i" "$1" --arg "v$i" "${2-}")
+    i=$((i + 1))
+    shift
+    [ $# -gt 0 ] && shift
+  done
   line=$(jq -cn --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg run "$(al_run_id)" \
     --arg v "$(al_version)" --arg script "$(basename "$0")" --arg ev "$ev" \
+    --argjson n "$i" ${args[@]+"${args[@]}"} \
     '{ts: $ts, run_id: $run, harness: $v, script: $script, event: $ev}
-     + ([range(0; $ARGS.positional | length; 2) as $i
-         | {($ARGS.positional[$i]): ($ARGS.positional[$i + 1] | .[0:2000])}] | add // {})' \
-    --args ${1+"$@"} 2>/dev/null) || return 0
+     + ([range(0; $n) as $i
+         | {($ARGS.named["k\($i)"]): ($ARGS.named["v\($i)"] | .[0:2000])}] | add // {})' \
+    2>/dev/null) || return 0
   printf '%s\n' "$line" >> "$AL_RUN_DIR/events.jsonl" 2>/dev/null || true
 }
 

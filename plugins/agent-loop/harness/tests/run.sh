@@ -2222,6 +2222,38 @@ out=$(printf '%s' "$(jq -cn --arg d "$WORK/plain" '{hook_event_name:"SessionEnd"
   | (cd "$WORK/plain" && AGENT_LOOP_RUN_EXPORT="echo ran > '$WORK/should-not-exist'" "$HARNESS/run-export.sh" --hook) 2>&1); code=$?
 sleep 1
 if [ "$code" = 0 ] && [ -z "$out" ] && [ ! -e "$WORK/should-not-exist" ]; then ok; else bad "the session-end hook outside a run does nothing (exit $code)" "$out"; fi
+# Values that look like jq options still land, and the hook is wired.
+(AL_RUN_DIR=$RUN; . "$HARNESS/lib.sh"; AL_RUN_DIR=$RUN; al_event probe output "--foo -e x" flag "-n")
+if [ "$(tail -n 1 "$EV" | jq -r '[.event, .output, .flag] | join("|")')" = "probe|--foo -e x|-n" ]; then ok; else bad "an event value that looks like a jq option is kept" "$(tail -n 1 "$EV")"; fi
+PLUGIN=$(cd "$HARNESS/.." && pwd)
+if [ "$(jq -r .hooks "$PLUGIN/.claude-plugin/plugin.json")" = ./claude/hooks.json ] \
+  && jq -e '.hooks.SessionEnd[0].hooks[0].command | test("run-export.sh --hook")' "$PLUGIN/claude/hooks.json" >/dev/null \
+  && ! jq -e '.hooks.SessionEnd' "$PLUGIN/hooks/hooks.json" >/dev/null 2>&1; then ok; else bad "Claude Code's manifest wires the SessionEnd export, and the hooks Codex shares don't"; fi
+
+# Two scripts making the run id at once agree on one id.
+mkdir -p "$WORK/race"
+for _ in 1 2 3 4 5; do
+  rm -f "$WORK/race/run-id" "$WORK/race"/id.*
+  for j in 1 2 3 4 5 6; do (AL_RUN_DIR=$WORK/race; . "$HARNESS/lib.sh"; AL_RUN_DIR=$WORK/race; al_run_id > "$WORK/race/id.$j") & done
+  wait
+  [ "$(cat "$WORK/race"/id.* | sort -u | wc -l | tr -d ' ')" = 1 ] || { bad "racing scripts print one run id" "$(cat "$WORK/race"/id.*)"; break; }
+done
+[ "$(cat "$WORK/race"/id.* | sort -u | wc -l | tr -d ' ')" = 1 ] && ok
+
+# A hung export is killed at its time limit and counts as failed.
+out=$(cd "$REPO" && AGENT_LOOP_RUN_EXPORT_TIMEOUT=1 AGENT_LOOP_RUN_EXPORT='sleep 30' "$HARNESS/run-export.sh" --reason blocked 2>&1); code=$?
+if [ "$code" = 1 ] && jq -e -s 'any(.[]; .result == "failed (124)")' "$EV" >/dev/null; then ok; else bad "a hung export is stopped at its time limit (exit $code)" "$out"; fi
+
+# After a done stop's export and one session end, later sessions aren't the run's.
+rm -f "$RUN/work/seen"
+(cd "$REPO" && AGENT_LOOP_RUN_EXPORT=true "$HARNESS/run-export.sh" --reason "done" >/dev/null 2>&1)
+end_hook() { printf '%s' "$(jq -cn --arg d "$REPO" '{hook_event_name:"SessionEnd", cwd:$d, session_id:"s-2"}')" \
+  | AGENT_LOOP_RUN_EXPORT='echo x >> "$AGENT_LOOP_RUN_DIR/work/seen"' "$HARNESS/run-export.sh" --hook; }
+end_hook
+for _ in 1 2 3 4 5; do [ -s "$RUN/work/seen" ] && break; sleep 1; done
+end_hook; sleep 2
+if [ "$(wc -l < "$RUN/work/seen" 2>/dev/null | tr -d ' ')" = 1 ]; then ok; else bad "only the session that made the done stop is exported after it" "$(cat "$RUN/work/seen" 2>/dev/null)"; fi
+
 out=$("$HARNESS/run-export.sh" --bogus 2>&1); code=$?
 if [ "$code" = 64 ]; then ok; else bad "run-export refuses an unknown argument (exit $code)" "$out"; fi
 
