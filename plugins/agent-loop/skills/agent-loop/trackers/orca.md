@@ -2,26 +2,27 @@
 
 How to hold an agent loop in Orca. Read this once the settings name Orca, alongside "Tracker conventions" in `LOOP.md` and `DECISIONS.md`. Where this guide and a fallback in `LOOP.md` differ, this guide wins; the settings win over both.
 
-Checked against Orca's source (`ky1ejs/orca` at commit `6be2473`) on 2026-12-11: its MCP tools, its GraphQL schema and its GitHub webhook. Anything marked **unverified** was not. Decision records ("Decisions") were checked on 2026-12-12 against `ky1ejs/orca` at commit `19dca93`, the merge of PR 262. An Orca from before it has no `create_decision` tool, and setup then picks decision tasks. Sub-tasks, the Graph tab and notification emails were checked on 2026-12-13 against `ky1ejs/orca` at commit `6b453dd`. The loop doesn't use sub-tasks itself ("Sub-tasks"), so it works the same on an Orca from before them.
+Checked against Orca's source (`ky1ejs/orca` at commit `6be2473`) on 2026-12-11: its MCP tools, its GraphQL schema and its GitHub webhook. Anything marked **unverified** was not. Decision records ("Decisions") were checked on 2026-12-12 against `ky1ejs/orca` at commit `19dca93`, the merge of PR 262. An Orca from before it has no `create_decision` tool, and setup then picks decision tasks. Sub-tasks, the Graph tab and notification emails were checked on 2026-12-13 against `ky1ejs/orca` at commit `6b453dd`. The loop doesn't use sub-tasks itself ("Sub-tasks"), so it works the same on an Orca from before them. Comments, guarded updates, task metadata and lean list reads were checked on 2026-12-18 against `ky1ejs/orca` at commit `ee9828e`. This guide needs them ("Connecting").
 
 ## What Orca has, and what it lacks
 
 | The loop needs | Orca has |
 |---|---|
-| a goal item | no epics. A **project** groups tasks, and projects group into initiatives. Projects have a description but no status and no comments. |
+| a goal item | no epics. A **project** groups tasks, and projects group into initiatives. Projects have a description and comments but no status. |
 | parent and child items | sub-tasks: a task has at most one parent, in the same workspace, set with `parentId`. A parent's status doesn't follow its sub-tasks, and neither waits on the other. Archiving a task makes its sub-tasks top-level. The loop doesn't make sub-tasks: the project already groups the goal's tasks ("Sub-tasks"). |
 | task items | tasks, in a project, with title, description, status, priority (`NONE`, `LOW`, `MEDIUM`, `HIGH`, `URGENT`), assignee and labels |
 | dependency links | yes: `link_tasks` with `BLOCKS` (source blocks target), `RELATES_TO`, `DUPLICATES`; `CREATED_FROM` when a task is made with `sourceTaskId` |
 | statuses | fixed: `TODO`, `IN_PROGRESS`, `IN_REVIEW`, `DONE`, `CANCELLED`. No blocked state. |
 | decision items | decision records, on an Orca that has them: a question, options with a recommendation, the decider, the tasks it blocks and the decider's answer. An older Orca has none, and a decision is a task ("Decisions"). |
 | labels | yes, set by ID, and the loop creates its own. A workspace holds at most 100, each named in up to 50 characters, and any member can create, rename, recolour or delete them. `list_tasks` and `search_tasks` filter by them. |
-| custom fields | no |
-| comments | no. Tasks have an audit trail in the GraphQL API, but `get_task` doesn't return it. |
+| custom fields | no typed fields, but a task has `metadata`: up to 50 keys with text values, set key by key, which `list_tasks` can filter on. The loop state lives there ("Loop state"). |
+| comments | yes, on tasks, projects and decisions. They can't be edited or deleted, each can carry an author label, and adding one leaves the item's `updatedAt` as it was. |
+| a write that fails if the item changed | yes: `update_task` and `update_project` take `ifUpdatedAt`, the `updatedAt` from your read, and refuse the write with a `CONFLICT` error, changing nothing, if the item changed since |
 | assignees | workspace members only. There are no bot or app users. |
 | PR links | yes: Orca's GitHub app links a PR to a task by the task's display ID in the PR's title or head branch, and `get_task` returns the task's PRs |
 | an overview | a project's page lists its tasks grouped by status, with priority, assignee, a PR count, and labels as colour dots named on hover. Sub-tasks show there as ordinary tasks. A task's page lists its sub-tasks with a progress bar, and its Graph tab draws the task with its linked tasks and sub-tasks, up to three links away. There is no board or roadmap, and a blocked task shows under Todo, told apart only by its `blocked` label's dot. |
 
-So the loop leans on the description for everything Orca has no field for: the round log, task comments, decision answers and loop state.
+So the loop keeps each task's loop state in its metadata and its log in comments, and the round log in comments on the goal's project. A description holds what a person reads the item for, plus two things the loop appends to or reads there: the project's `## Decisions` notes and a decision task's answer.
 
 ## Connecting
 
@@ -37,11 +38,14 @@ The tools the loop uses:
 - `list_workspaces`, `list_workspace_members`, `list_labels`, `create_label`
 - `create_project`, `get_project`, `update_project`
 - `create_task`, `get_task`, `update_task`, `list_tasks`, `search_tasks`
+- `add_comment`, `list_comments`
 - `link_tasks`, `unlink_tasks`, `list_task_links`
 - `get_docs`, for Orca's own notes on its tools
 - with decision records: `create_decision`, `get_decision`, `list_decisions`, `update_decision`, `cancel_decision` and `reopen_decision`
 
 Orca's local MCP server also has `get_current_task` and `update_task_status`, for an agent Orca's desktop app launched on a task. The loop doesn't depend on them.
+
+This guide needs an Orca with comments and task metadata, from `ky1ejs/orca` commit `ee9828e` or later. If the MCP server lists no `add_comment`, or `update_task` takes no `metadata`, tell the human: their Orca needs updating, or the run needs agent-loop 0.15.35 or earlier, whose guide keeps everything in descriptions. Write nothing else to Orca. Outside an interactive session, stop with status blocked (`LOOP.md`, "When to stop"), with that as the stop reason in the goal task's first line ("The goal") and in your reply, since there are no comments to post a stop comment in.
 
 **Tools the loop leaves alone.** The MCP servers can also create, rename and delete workspaces (`create_workspace`, `update_workspace`, `delete_workspace`), manage members and invitations (`invite_workspace_member`, `remove_workspace_member`, `update_workspace_member_role`, `list_workspace_invitations`, `cancel_workspace_invitation`, `list_my_invitations`, `respond_to_invitation`), rename, recolour or delete labels (`update_label`, `delete_label`), archive tasks, projects and initiatives (`delete_task`, `delete_project`, `delete_initiative`), and answer a decision (`answer_decision`). The loop calls none of them. Only the decider answers a decision, even where the loop signs in as the decider's own account and Orca would accept the answer. Workspaces, members, invitations and settings are the human's, and a label rename or delete changes every task that carries it. Changing a workspace's slug also changes every task's display ID, which breaks the PR links ("PRs"). A task the loop no longer needs is `CANCELLED`, never archived. Where a step needs one of these, such as accepting the loop account's invitation, it is the human's: ask in the intake batch, or raise a decision outside an interactive session.
 
@@ -56,7 +60,7 @@ Orca's local MCP server also has `get_current_task` and `update_task_status`, fo
 
 ## The goal
 
-- **Project:** one per goal, named for the goal, and holding nothing else. Every item of the goal goes in it, so the project replaces the goal's label. Its description holds the round log (below). To file the goal under a larger effort, put its project in that effort's initiative rather than reusing an existing project.
+- **Project:** one per goal, named for the goal, and holding nothing else. Every item of the goal goes in it, so the project replaces the goal's label. Its comments hold the round log, and its description the `## Decisions` notes (below). To file the goal under a larger effort, put its project in that effort's initiative rather than reusing an existing project.
 - **Goal task:** one task in the project titled `Goal: <the goal>`, with the `goal` label. This is the goal item, though the project, not this task, holds the goal's tasks ("Task items"). Its description holds the goal statement and the **Done when** checks, and it is where the human edits them. Its status is the run's status: `IN_PROGRESS` while the run works, `DONE` once done. Write any other stop reason but restart, which leaves the goal task as it is (`LOOP.md`, "When to stop"), as the description's first line, such as `run: waiting (2026-12-10 09:40 UTC)`, with a blank line after it so it doesn't join the goal statement, and remove both when the run resumes.
 
 ## Task items
@@ -75,28 +79,17 @@ Where `LOOP.md` puts a task under the goal item, in Orca that means in the goal'
 - **Sub-tasks the human makes.** The human may add sub-tasks under one of the goal's tasks. Each one in the goal's project is a task of the goal like any other added task: scan it (`LOOP.md` step 3) and link it from what it says (step 4). Its parent waits for it only if step 4 links it as blocking.
 - **Tasks from older runs.** From agent-loop 0.14.0 to 0.15.28, the loop made every task a sub-task of the goal task and logged `[loop] Created under` or `[loop] Put under` lines. Leave those tasks and lines as they are. The loop never sets, changes or clears a task's `parentId`, so a run started before 0.15.29 carries on with its old tasks nested and its new ones at the top level of the project.
 
-**Labels replace.** `update_task` with `labelIds` sets the whole list, and an empty list clears it. Read the task's labels first and send them all back with your change, never just the one you are adding.
+**Labels replace.** `update_task` with `labelIds` sets the whole list, and an empty list clears it. Read the task's labels first and send them all back with your change, never just the one you are adding. Send the `updatedAt` from that read as `ifUpdatedAt`, so a label someone added since isn't dropped: on a `CONFLICT`, read the labels again and retry once.
 
-**The description replaces too.** `update_task` with `description` writes the whole description. Read it just before every write, change only your part, and write it all back. Authors and the parent both write task descriptions (the log and the loop state), so this read-then-write is how neither loses the other's lines. Orca can't update only if unchanged, so a rare overlap can still drop a line: after every write, read the task back and put back anything lost.
+**The description replaces too.** `update_task` with `description` writes the whole description. The loop writes a task's description when it creates the task, when it sets the goal task's stop reason ("The goal"), for an answer given in an interactive session on a decision task ("Decision tasks") and once to move an older run's loop state ("Loop state"). The log is in comments and the loop state in metadata, so the parent and an author never write the same description. When you do rewrite one, read it just before, change only your part, and send `ifUpdatedAt` from that read; on a `CONFLICT`, read it again and redo your change. Don't log with `descriptionAppend`: it moves `updatedAt`, so an author's next guarded write would fail for no change of owner ("Loop state").
 
-## Comments: the log section
+## Comments
 
-Orca has no comments, so each task's description ends with a log, just above the loop-state line:
+Each task comment `LOOP.md` asks for is an Orca comment on the task: `add_comment` with the task's `taskId` and the writer's tag as `authorLabel`, `[loop]` for the parent and the owner ID in brackets for an author, such as `[CUT-42/author-1]`. Start the body with the same tag, as `LOOP.md` asks ("Assignment"), since the label doesn't show everywhere. Orca dates each comment, so the body needs no time. Comments can't be edited or deleted, and adding one leaves the task's `updatedAt` as it was, so a comment needs no read first and never makes a guarded write fail. `list_comments` with the `taskId` reads them, newest first; pass `since` with the time of your last read to get only the new ones.
 
-```
-<acceptance criteria and the rest of the task>
+**Round comments** (`LOOP.md`, "Round comments") go on the goal's project, not the goal task: `add_comment` with the project's `projectId` and `authorLabel: [loop]`, in the round comment format from `LOOP.md`. A stop comment (`LOOP.md`, "When to stop") is a round comment too, starting with its `Stopped:` line, and the goal task's first-line stop reason ("The goal", above) is set as well. On a done stop, set the goal task `DONE` before you add the comment, so the comment is the last write (`LOOP.md`, "When to stop"). To read the run's last stop comment, `list_comments` with the `projectId` and take the newest whose body starts with `Round` or `Stopped:` under the `[loop]` label.
 
-## Log
-- 2026-12-10 09:12 UTC [loop] Assigned to CUT-42/author-1 on the fast tier.
-- 2026-12-10 09:15 UTC [CUT-42/author-1] Work started.
-- 2026-12-10 10:02 UTC [CUT-42/author-1] PR #41 opened. `npm test`: exit 0.
-
-loop-state: {"owner": "CUT-42/author-1", ...}
-```
-
-- One line per entry, newest last, each starting with the date and time, read from the clock (`LOOP.md`, "Checking"), and the writer's tag: `[loop]` for the parent, the owner ID for an author. Write every entry `LOOP.md` asks for as a task comment here.
-- Never edit or delete an older entry.
-- The round log goes in the project's description (`update_project`), under `## Rounds`, one entry per round, in the round comment format from `LOOP.md`. Keeping it off the tasks keeps it out of every STATUS block, since `list_tasks` returns each task's whole description. If the project's description passes about 40,000 characters, move the older rounds into a new project named `<goal> round log <n>` and leave one line pointing to it. Keep the `## Decisions` section ("Decision records", below) where it is. A stop comment (`LOOP.md`, "When to stop") is the newest entry under `## Rounds`, starting with its `Stopped:` line; the goal task's first-line stop reason ("Goal task", above) is set as well. On a done stop, set the goal task `DONE` before you add the entry, so the entry is the last write (`LOOP.md`, "When to stop").
+**Older runs.** Up to agent-loop 0.15.35, each task's log was a `## Log` section at the end of its description, and the round log a `## Rounds` section of the project's description. Leave both as they are and add new entries as comments. Where you need a task's history, read its `## Log` as well as its comments. A run resumed after the upgrade reads its last stop entry from `## Rounds` until the project has a round comment.
 
 ## Decisions
 
@@ -113,7 +106,7 @@ With `decisions: records`, a decision is an Orca decision, filed with `create_de
 
 **Only the decider answers.** The decider answers on the decision's page in Orca, or through their own client. The loop never calls `answer_decision`. In an interactive session, ask the human to answer it in Orca, naming its display ID, such as `CUT-D3`, and carry on with what it doesn't block. Their answer reaches the loop like any other.
 
-**The loop's notes.** A decision record has no comments or labels, and the loop changes it only while it is open. So the loop's `[loop]` notes on a decision (`Raised:`, `Applying:`, `Recorded:`, `No longer needed:` and `Asked back:`) go in a `## Decisions` section of the project's description, above `## Rounds`. Write one line per note, starting with the date and time, `[loop]` and the decision's display ID: `- 2026-12-12 10:04 UTC [loop] CUT-D3 Recorded: A, keep the token in the Keychain. Added CUT-51.` Right after `create_decision`, add a `Raised:` line with the question. This section stands in for the `loop-read` label: a decision is read once it has a `Recorded:` or `No longer needed:` line there. Never edit or delete an older line.
+**The loop's notes.** A decision record has no labels, and the loop changes it only while it is open. So the loop's `[loop]` notes on a decision (`Raised:`, `Applying:`, `Recorded:`, `No longer needed:` and `Asked back:`) go in a `## Decisions` section of the project's description. Write one line per note, starting with the date and time, `[loop]` and the decision's display ID: `- 2026-12-12 10:04 UTC [loop] CUT-D3 Recorded: A, keep the token in the Keychain. Added CUT-51.` Add each line with `update_project` and `descriptionAppend`, never by resending the description; the run's first note appends the `## Decisions` heading, with a blank line before it, ahead of its line. Right after `create_decision`, add a `Raised:` line with the question. This section stands in for the `loop-read` label: a decision is read once it has a `Recorded:` or `No longer needed:` line there. Never edit or delete an older line. In a project from a run before agent-loop 0.15.36, the section may stand above a `## Rounds` section, so new lines land below the rounds: read every such line wherever it stands in the description.
 
 **Reading the answer.** `get_decision` gives the decider's `chosenOption`, their `answer` in words, or both. Then follow `DECISIONS.md`:
 
@@ -145,18 +138,18 @@ With `decisions: tasks`, a decision is a task in the goal's project:
 - **Labels:** `needs-human`, set in `create_task`. Decisions are found by their title and project, not the label.
 - **Assignee:** the decider, by their user ID from `list_workspace_members`.
 - **Status:** `TODO` while open. `DONE` means answered.
-- **Description:** the fields from `DECISIONS.md`, with a blank line between fields, then an empty `## Answer` section, then `## Log`, each heading with a blank line before and after it. Most Markdown renderers join lines that only a single newline separates, and a line straight after a list item joins that item. Set the Answer field to: "Write your answer under the Answer heading below, then set this task to Done."
+- **Description:** the fields from `DECISIONS.md`, with a blank line between fields, then an empty `## Answer` section, its heading with a blank line before and after it. Most Markdown renderers join lines that only a single newline separates, and a line straight after a list item joins that item. Set the Answer field to: "Write your answer under the Answer heading below, then set this task to Done."
 - **Blocks:** `link_tasks` with the decision as source, each blocked task as target, type `BLOCKS`. A decision about one task's merge blocks that task. A decision that blocks only a **Done when** check blocks the goal task.
 
-**Write only while it is closed.** The human types their answer into the same description the loop would write, and `update_task` replaces the whole description. So once a decision is raised, the loop writes its description only while it is `DONE` or `CANCELLED`, when the human has finished with it, and reopens it in that same `update_task` call where it needs to. While it is `TODO`, the loop changes only its links and labels, and puts any note about it in the round log. To add a newly blocked task to an open decision, link it and say so in the round log. To close a decision that is no longer needed (`DECISIONS.md`, "Settle its other decisions"), add `loop-read` first, then read the description and, in one `update_task` call, set it to `CANCELLED` and append the `[loop]` line to its log, keeping everything else as you read it.
+**Notes go in comments.** The human types their answer into the description, and `update_task` replaces the whole description, so after creating a decision task the loop never writes its description, apart from an answer given in an interactive session (below). The loop's `[loop]` notes on it (`Recorded:`, a request for an answer, a follow-up question and `No longer needed:`) are comments on the decision task, as "Comments" says for any task. A decision task from a run before agent-loop 0.15.36 may end with a `## Log` section: leave it as it is and add new notes as comments. Its status, links and labels can change while it is open. To add a newly blocked task to an open decision, link it and say so in a comment on the decision. To close a decision that is no longer needed (`DECISIONS.md`, "Settle its other decisions"), add `loop-read` first, then add the `[loop]` comment, then set it to `CANCELLED`.
 
-**Reading the answer.** The answer is the text under `## Answer`. Apart from an answer given in an interactive session (below), the loop never writes there: its notes and questions go in the decision's log as `[loop]` lines. Then follow `DECISIONS.md`:
+**Reading the answer.** The answer is the text under `## Answer`. Then follow `DECISIONS.md`:
 
-- `DONE` with an answer under `## Answer`: read it, act, record (`[loop] Recorded:` in the log), then add `loop-read` (with every other label kept).
-- `DONE` with nothing under `## Answer`, or `CANCELLED`: in one `update_task`, set it back to `TODO` and, the first time, add a `[loop]` line to the log asking for an answer.
-- An answer under `## Answer` while still `TODO` isn't an answer yet. Don't write to it: note in the round log that it reads as answered but isn't Done, and notify as the settings say.
-- To ask a follow-up question on an unclear answer, in one `update_task` write the question in the log and set it back to `TODO`. Leave their answer where it is: it is the record of what they said.
-- An answer the human gave in an interactive session goes under `## Answer` as `Answered by the human in this session (<date>): "<their words>"`, written in the same `update_task` that sets the decision to `DONE`. This is the one time the loop writes under `## Answer`, so the reader finds the answer there like any other.
+- `DONE` with an answer under `## Answer`: read it, act, record it in a `[loop] Recorded:` comment, then add `loop-read` (with every other label kept).
+- `DONE` with nothing under `## Answer`, or `CANCELLED`: the first time, add a `[loop]` comment asking for an answer, then set it back to `TODO`.
+- An answer under `## Answer` while still `TODO` isn't an answer yet: note in the round comment that it reads as answered but isn't Done, and notify as the settings say.
+- To ask a follow-up question on an unclear answer, add the question as a `[loop]` comment and set it back to `TODO`. Their answer stays where it is: it is the record of what they said.
+- An answer the human gave in an interactive session goes under `## Answer` as `Answered by the human in this session (<date>): "<their words>"`, written in the same `update_task` that sets the decision to `DONE`, with `ifUpdatedAt` from your read just before, so an edit the human made meanwhile isn't overwritten; on a `CONFLICT`, read it again and redo the write. This is the one time the loop writes a decision task's description after creating it, so the reader finds the answer there like any other.
 
 **Checking for answers.** The cadence check (`LOOP.md`, "Checking for answers") is the search reconcile uses ("Finding tasks by label"): `search_tasks` with the workspace's `workspaceSlug`, `query: "Decision:"` and the goal's `projectId`, keeping the tasks titled `Decision:` whose status is `DONE` or `CANCELLED` and that lack the `loop-read` label. Don't filter on `needs-human`: decision tasks are found by title, and one may have been raised before that label existed. An empty result means nothing to read. An answer written under `## Answer` while the task is still `TODO` doesn't show here, as above: it isn't an answer until the task is `DONE`.
 
@@ -175,7 +168,7 @@ Assigning a decision task emails the decider the same way, where the server has 
 | Loop stage | Orca |
 |---|---|
 | ready | `TODO`, without the `blocked` label |
-| blocked (by a task, a decision, a limit, or stuck) | `TODO` with the `blocked` label, and a log entry saying why |
+| blocked (by a task, a decision, a limit, or stuck) | `TODO` with the `blocked` label, and a comment saying why |
 | authoring | `IN_PROGRESS` |
 | in review, actioning review | `IN_REVIEW` |
 | merged | `DONE`, set by the parent (or Orca's auto close on merge, which the parent then checks) |
@@ -189,7 +182,17 @@ Priority is the human's way to steer the order from Orca. The loop sets `MEDIUM`
 
 ## Loop state
 
-The description's last line, `loop-state: {...}`, as `LOOP.md` shows, below the log. Everyone reads the description just before writing it and changes only their own fields.
+The loop state is task metadata: one key per field `LOOP.md` lists, named with a `loop.` prefix so it can't clash with keys other tools set, such as `loop.owner`, `loop.tier`, `loop.stage`, `loop.pr` and `loop.tries`. Metadata values are text. Write a number as it is, a boolean as the string `"true"` or `"false"` (Orca refuses a JSON boolean, and the whole write with it), and a null by leaving the key out, or sending `null` to remove one that is there. Read them the same way: a missing key is null, and `"3"` is 3.
+
+`update_task` with `metadata` merges key by key, so a write names only the fields it changes, and the parent and an author can't drop each other's fields. Its reply is the task as written, with its new `updatedAt`, so there is nothing to read back after a write.
+
+**Writes that depend on the owner.** Every `update_task` an author makes, and every one of yours that sets or clears `loop.owner`, sends `ifUpdatedAt` with the `updatedAt` from the read the write was decided on (`get_task`, `list_tasks`, or the reply to your own last write to the task). On a `CONFLICT`, read the task again and check `loop.owner`. An author retries once if it is still its own ID, and otherwise stops and reports back, writing nothing more. You retry once if the owner is still the one you expected (none, or the author you are replacing), and otherwise leave the task to the next reconcile. A second `CONFLICT` counts as a changed owner. You never write a task while an author you started is running (`LOOP.md`, "Loop state"), and comments and PR links don't move `updatedAt`, so an author's write fails only when someone else changed the task: a new owner, Orca's automations moving its status, or the human editing it. Your other writes, such as a status or stage correction on a task no author holds, need no `ifUpdatedAt`.
+
+This closes the gap `LOOP.md` describes for trackers that can't refuse a write on a change: an old author's write after you reassign the task fails on the new `updatedAt`, and its next read shows the new owner. So you don't read the owner back after assigning or releasing a task, or compare it with your last owner comment in reconcile.
+
+**The owner check before a push.** An author checks it still holds its task with `list_tasks`: the goal's `projectId`, `metadataKey: loop.owner`, `metadataValue` its own ID and `summary: true`. Its task is in the reply only while it is the owner. Use this small read, not `get_task`, for a check that writes nothing.
+
+**Tasks from older runs.** Up to agent-loop 0.15.35, the loop state was the description's last line, `loop-state: {...}`, which a summary list doesn't show. So every run that takes a round checks that the move below has been made. On a start after a `Stopped: waiting` comment, it checks right after the comment that opens the round, which stays its first write (`LOOP.md`, "Starting a run"). On any other start, it checks first, before reconcile. Either way the check comes before anything reads loop state, such as reconcile and the STATUS block. A start that stops at its startup check reads no loop state, so it makes no check and writes nothing. The goal task's metadata holds `loop-state-moved` once it has. Where it doesn't, move every line. `list_tasks` with the goal's `projectId`, `descriptionTail: 2000` and a `limit` above the goal's task count; if the reply has as many tasks as the limit, list again with a higher one, since Orca returns 100 by default. For each task whose tail has a `loop-state:` line and whose metadata has no `loop.` keys, `get_task` it for the whole description (the tail is only its end), then one `update_task` with `ifUpdatedAt` from that read, `metadata` holding every field of the line except the nulls, with `narrow_bar` and any other boolean as a string, and `description` as read without the line and the blank line above it. On a `CONFLICT`, read the task again and redo the move. When every task is done, set `loop-state-moved` to `"0.15.36"` in the goal task's metadata. A run stopped partway through runs the pass again and skips the tasks that already have `loop.` keys; a new goal has no lines, so it sets the key at once. The key isn't a `loop.` key, so it is no part of the goal task's loop state. Once a task has `loop.` keys, nobody reads or writes a `loop-state:` line on it. An author that finds a `loop-state:` line and no `loop.` keys writes nothing, stops and reports back.
 
 ## Assignment
 
@@ -198,7 +201,7 @@ Orca has no bot users, and `assigneeId` must be a workspace member. The loop sta
 - **With a separate account** (the choice for an unattended host, "Connecting"): this is the agent's tracker user that `LOOP.md` assigns tasks to. The human makes it and invites it to the goal's workspace, as a member rather than an owner, and to no other. Orca also gives every new account a `Personal` workspace of its own, which the loop never uses. Registering takes the Orca instance's invite code and an email address of the account's own, and the account then accepts the workspace invitation; all of these are the human's steps in Orca. The loop signs in as it, and the settings name it. Assign and release tasks as `LOOP.md` says. Where the Orca server has notification emails set up, each assignment through the remote MCP server emails this account; the account's owner can turn them off in Orca's settings.
 - **Without one:** the loop writes as the human's account. Leave the assignee alone and add the `loop-owned` label while an author holds the task.
 
-An author's log lines carry its owner ID, so the parent's and the human's lines can be told apart even on one account.
+An author's comments carry its owner ID, as their author label and at the start of the body, so the parent's and the human's comments can be told apart even on one account.
 
 ## PRs
 
@@ -206,9 +209,18 @@ Orca's GitHub app links a PR to a task when the task's display ID appears in the
 
 ## The STATUS block
 
-`list_tasks` with the goal's `projectId` and a `limit` above the goal's task count. It returns every task with its status, priority, labels, assignee and description; paste it as returned. The round log lives on the project, so it stays out of this list. With decision tasks, open decisions are the tasks titled `Decision:` with status `TODO`. With decision records, open decisions are the goal's unread decisions ("Checking for answers", above) whose status, read with `get_decision`, is `OPEN`.
+`list_tasks` with the goal's `projectId`, `summary: true` and a `limit` above the goal's task count. It returns every task with its status, priority, labels, assignee, metadata (the loop state), PR numbers and `updatedAt`, without descriptions; paste it as returned. With decision tasks, open decisions are the tasks titled `Decision:` with status `TODO`. With decision records, open decisions are the goal's unread decisions ("Checking for answers", above) whose status, read with `get_decision`, is `OPEN`.
 
-**Finding tasks by label.** `list_tasks` with the goal's `projectId` and `labelIds` returns only the tasks that carry every label given, such as `[blocked]` for the blocked tasks or `[main-fix]` for the task fixing main. It can't leave out a label, so to find the closed decisions reconcile hasn't read, run `search_tasks` with the workspace's `workspaceSlug` from the settings, `query: "Decision:"` and the `projectId`, and drop the ones with status `TODO` or the `loop-read` label. With decision records, read the project's `## Decisions` section, call `get_decision` on each unread decision there, and keep those whose status is `ANSWERED` or `CANCELLED`, as "Checking for answers" says, after the `list_decisions` call that adds any missing `Raised:` line.
+**Finding tasks by label.** `list_tasks` with the goal's `projectId`, `summary: true` and `labelIds` returns only the tasks that carry every label given, such as `[blocked]` for the blocked tasks or `[main-fix]` for the task fixing main. It can't leave out a label, so to find the closed decisions reconcile hasn't read, run `search_tasks` with the workspace's `workspaceSlug` from the settings, `query: "Decision:"` and the `projectId`, and drop the ones with status `TODO` or the `loop-read` label. With decision records, read the project's `## Decisions` section, call `get_decision` on each unread decision there, and keep those whose status is `ANSWERED` or `CANCELLED`, as "Checking for answers" says, after the `list_decisions` call that adds any missing `Raised:` line.
+
+## Reading less
+
+Every reply lands in the reader's context, and a long run reads the tracker hundreds of times, so read no more than a step needs:
+
+- **Lists.** `list_tasks` and `search_tasks` take `summary: true`, which leaves out descriptions and keeps everything else, the loop state included. Use it for every list except one whose step reads descriptions, such as the scan for new tasks (`LOOP.md` step 3). To find the tasks that have an owner, add `metadataKey: loop.owner`.
+- **One task.** `get_task` returns the whole task: description, relationships, linked PRs and blocking decisions. Call it where a step needs one of those, such as the open-blocker check, the PR link check or an author reading its acceptance criteria, and read the loop state from a summary list otherwise.
+- **Comments.** `list_comments` with `since` reads only the comments added after your last read.
+- **Waiting on Orca.** `update_task` replies with the whole task, description included, and `get_task` can't be asked for only some fields. Both wait on [ky1ejs/orca#330](https://github.com/ky1ejs/orca/issues/330); until it lands, keep descriptions short, since every task write carries its description back.
 
 ## External tasks
 
@@ -246,3 +258,9 @@ Read on 2026-12-13 from the live MCP server's own tool descriptions:
 - `list_decisions`: newest first, `first` at most 200, and no cursor or offset to read further; `status` is one of `OPEN`, `ANSWERED`, `CANCELLED` or `ALL`, and defaults to `OPEN`
 - `get_task`: `blockingDecisions` lists the decisions that hold the task up, open ones first
 - `get_decision`: takes a decision's UUID or its display ID, such as `CUT-D3`
+
+Read on 2026-12-18, at `ky1ejs/orca` commit `ee9828e`:
+
+- `docs/mcp.md` and `docs/decisions/0016-comments.md`: comments, `descriptionAppend`, `ifUpdatedAt` and its `CONFLICT` error, and task metadata, merged key by key with text values
+- `docs/decisions/0017-lean-reads.md`: `summary` and `metadataKey` on `list_tasks`, and that a PR link doesn't move `updatedAt`
+- `backend/src/mcp/tools/task-tools.ts`: `update_task`'s inputs, and that it replies with the whole task
