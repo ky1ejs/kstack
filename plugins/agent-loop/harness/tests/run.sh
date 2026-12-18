@@ -1234,7 +1234,8 @@ case "$*" in
       read -r m s < "$FAKE_GH/mergeable-again"
       printf '{"mergeable":"%s","mergeStateStatus":"%s"}\n' "$m" "${s:-CLEAN}"
     else cat "$FAKE_GH/pr.json"; fi ;;
-  *"pr view"*) cat "$FAKE_GH/pr.json" ;;
+  # pr-next.json, when it exists, replaces pr.json after this read, so a test can step a PR's checks on.
+  *"pr view"*) cat "$FAKE_GH/pr.json"; [ ! -f "$FAKE_GH/pr-next.json" ] || mv "$FAKE_GH/pr-next.json" "$FAKE_GH/pr.json" ;;
   *"/reviews"*) cat "$FAKE_GH/reviews.json" ;;
   *compare*behind_by*) cat "$FAKE_GH/behind" ;;
   *compare*) all="$*"; sha=${all##*...}; sha=${sha%% *}; cat "$FAKE_GH/changes-$sha" 2>/dev/null || echo "[\"$sha\"]" ;;
@@ -1300,7 +1301,7 @@ J
  {"id":102,"submitted_at":"2026-12-01T12:00:00Z","commit_id":"abc","user":{"login":"bot"},"body":"Summary\n<!-- loop-review: {\"verdict\": \"ok to merge\", \"blocking\": 0, \"nonblocking\": 1} -->"},
  {"id":103,"submitted_at":"2026-12-01T13:00:00Z","commit_id":"abc","user":{"login":"author"},"body":"LGTM"}]
 J
-  rm -f "$FAKE"/changes-* "$FAKE/content" "$FAKE/mergeable-again"
+  rm -f "$FAKE"/changes-* "$FAKE/content" "$FAKE/mergeable-again" "$FAKE/pr-next.json"
   sed -i.bak '/require-up-to-date/d' "$RUN/GOAL.md"
   echo 0 > "$FAKE/behind"
   echo '{"check_runs":[{"name":"build","status":"completed","conclusion":"success"}]}' > "$FAKE/main-runs.json"
@@ -1648,6 +1649,39 @@ done
 # The CI template copies review-verdict.sh's selection and scope check; keep the two the same.
 sel() { grep -E 'select\(\(\.body|match\("<!--|has\("scope"\) then \.scope else "full" end\) \|' "$1" | sed -E 's/^[[:space:]|]+//'; }
 if [ -n "$(sel "$HARNESS/review-verdict.sh")" ] && [ "$(sel "$HARNESS/review-verdict.sh")" = "$(sel "$HARNESS/../templates/ci/loop-review.yml")" ]; then ok; else bad "the CI template's review selection matches review-verdict.sh" "$(sel "$HARNESS/review-verdict.sh"; sel "$HARNESS/../templates/ci/loop-review.yml")"; fi
+# --- wait-checks.sh: waits for one PR's CI, then exits -----------------------------------------
+
+# waitc <expected-exit> <expected line, as a grep -E pattern> <description> [timeout]
+waitc() {
+  local out code
+  out=$(PATH="$FAKE/bin:$PATH" AGENT_LOOP_CHECKS_INTERVAL=0 AGENT_LOOP_CHECKS_TIMEOUT="${4:-0}" "$HARNESS/wait-checks.sh" 7 "$REPO" 2>&1)
+  code=$?
+  if [ "$code" = "$1" ] && printf '%s\n' "$out" | grep -qE "$2"; then ok; else bad "wait-checks: $3 (exit $code, want $1)" "$out"; fi
+}
+rollup() { jq --argjson r "$1" '.statusCheckRollup=$r' "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"; }
+good_state; waitc 0 '^checks 7 abc passed 1$' "every check passed; the loop-review status doesn't count"
+good_state; rollup '[{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"SUCCESS"},{"__typename":"StatusContext","context":"loop-review","state":"FAILURE"},{"__typename":"CheckRun","name":"loop-review-verdict","status":"COMPLETED","conclusion":"CANCELLED"}]'
+waitc 0 '^checks 7 abc passed 1$' "a red loop-review and a cancelled verdict job aren't failing CI"
+good_state; rollup '[{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"FAILURE"},{"__typename":"CheckRun","name":"lint","status":"IN_PROGRESS"}]'
+waitc 1 '^checks 7 abc failed 2: test$' "a failed check ends the wait while another still runs"
+good_state; rollup '[{"__typename":"StatusContext","context":"deploy-preview","state":"ERROR"},{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"TIMED_OUT"}]'
+waitc 1 '^checks 7 abc failed 2: deploy-preview, build$' "an errored status and a timed-out run both count as failed"
+good_state; rollup '[{"__typename":"CheckRun","name":"test","status":"IN_PROGRESS"},{"__typename":"StatusContext","context":"ci/other","state":"PENDING"}]'
+waitc 3 '^checks 7 abc waiting 2 2 running after 0m$' "the time runs out while checks still run"
+good_state; rollup '[{"__typename":"StatusContext","context":"loop-review","state":"PENDING"}]'
+waitc 3 '^checks 7 abc waiting 0 none after 0m$' "no CI check on the head yet"
+good_state; rollup '[{"__typename":"CheckRun","name":"test","status":"QUEUED"}]'
+jq '.headRefOid="def" | .statusCheckRollup=[{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"SUCCESS"}]' "$FAKE/pr.json" > "$FAKE/pr-next.json"
+waitc 0 '^checks 7 def passed 1$' "waits through a queued check and follows a new head" 60
+good_state; rollup '[{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"SKIPPED"},{"__typename":"CheckRun","name":"docs","status":"COMPLETED","conclusion":"NEUTRAL"}]'
+waitc 0 '^checks 7 abc passed 2$' "skipped and neutral checks pass, as the merge gate counts them"
+mkdir -p "$WORK/failgh/bin"; printf '#!/usr/bin/env bash\necho "HTTP 404: Not Found" >&2\nexit 1\n' > "$WORK/failgh/bin/gh"; chmod +x "$WORK/failgh/bin/gh"
+out=$(PATH="$WORK/failgh/bin:$PATH" "$HARNESS/wait-checks.sh" 7 "$REPO" 2>&1); code=$?
+if [ "$code" = 2 ] && printf '%s' "$out" | grep -q "couldn't read PR 7"; then ok; else bad "wait-checks: an unreadable PR exits 2 (exit $code)" "$out"; fi
+out=$(AGENT_LOOP_CHECKS_INTERVAL=1m "$HARNESS/wait-checks.sh" 7 "$REPO" 2>&1); code=$?
+if [ "$code" = 64 ]; then ok; else bad "wait-checks: a non-numeric interval is refused (exit $code)" "$out"; fi
+good_state
+
 # A verdict in a plain comment doesn't count: the gate reads reviews only.
 good_state; echo '[]' > "$FAKE/reviews.json"; jq '. + {comments:[{body:"<!-- loop-review: {\"verdict\": \"ok to merge\", \"blocking\": 0, \"nonblocking\": 0} -->"}]}' "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"; gate 1 "verdict only in a comment"
 # A review on an older commit counts only if the PR's changes are the same.
