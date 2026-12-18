@@ -39,7 +39,7 @@ engineering/
     check-copies.sh                 each file a repo copied from this plugin against the plugin's current version
   templates/engineering-checks.yml  GitHub Actions workflow that runs the repo checks
   templates/affected-ci.yml         CI that tests only affected targets, a schema change testing every side, with one aggregate required job
-  templates/github/                 rulesets, Dependabot config, release notes config, review gate and labeler workflows and script, labeler config
+  templates/github/                 rulesets, Dependabot config, release notes config, review gate and labeler workflows and script, labeler config, pull request template
   templates/dead-code/              Knip and Periphery configs, and a CI job per stack that fails on dead code
   tests/run.sh                      tests for the checks, with stub Apple tools and a stub gh, and for the pointer
 ```
@@ -52,7 +52,7 @@ To add an area, such as a web or backend stack, add a file beside `any-tech.md` 
 
 Installed and enabled, the plugin adds this to the start of every session, with the path filled in:
 
-> Engineering rules are installed. Before you start a project, write or change code, add or upgrade a dependency, change CI or the repo's settings, the build or a release, add or change a token or secret, add a platform service, write a repo's agent guidance, or review a pull request, read the `engineering` skill's index at `<plugin>/skills/engineering/SKILL.md` and the area files beside it that your task touches. Where the repo's own agent guidance or decision records differ, the repo wins.
+> Engineering rules are installed. Before you start a project, write or change code, add or upgrade a dependency, change CI or the repo's settings, the build or a release, add or change a token or secret, add a platform service, write a repo's agent guidance, or open or review a pull request, read the `engineering` skill's index at `<plugin>/skills/engineering/SKILL.md` and the area files beside it that your task touches. Where the repo's own agent guidance or decision records differ, the repo wins.
 
 `hooks/session-context.sh` prints it in each agent's hook format; `cursor/rules/engineering.mdc` holds the same text, and the tests keep the two the same. Change both together. Why a pointer and not the rules, and why a rule for Cursor, is in [decision record 0004](../../docs/decisions/0004-engineering-plugin-points-sessions-at-its-rules.md).
 
@@ -145,7 +145,7 @@ No script checks the other three required rules. Whether an API's code is genera
 
 ## Checking a GitHub repo's settings
 
-`checks/check-github-repo.sh` reads a repo's settings, rulesets, environments, Dependabot and labeler configs, labels and workflows, and prints each rule in `github.md` as `ok`, `missing` or `unknown`. It only reads. With `--plan` it prints the `gh` command that would fix each missing rule, for a person to read and run; `skills/engineering/github-setup.md` walks through them in order. Most settings can be read only by an admin, so run it signed in as one; it doesn't belong in CI, whose token can't read them. It needs `gh` and `jq`.
+`checks/check-github-repo.sh` reads a repo's settings, rulesets, environments, Dependabot and labeler configs, labels, pull request template and workflows, and prints each rule in `github.md` as `ok`, `missing` or `unknown`. It only reads. With `--plan` it prints the `gh` command that would fix each missing rule, for a person to read and run; `skills/engineering/github-setup.md` walks through them in order. Most settings can be read only by an admin, so run it signed in as one; it doesn't belong in CI, whose token can't read them. It needs `gh` and `jq`.
 
 ```
 checks/check-github-repo.sh --repo OWNER/REPO --check build --plan

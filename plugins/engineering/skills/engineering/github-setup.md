@@ -111,6 +111,7 @@ Copy into the repo:
 | `scripts/review-gate.cjs`, `scripts/review-gate.test.cjs` | `.github/scripts/` |
 | `release.yml` | `.github/release.yml`, if the repo publishes releases |
 | `dependabot.yml` | `.github/dependabot.yml`, with an entry per package manager |
+| `pull_request_template.md` | `.github/pull_request_template.md` |
 | `labeler.yml`, `workflows/pr-labels.yml` | `.github/labeler.yml`, `.github/workflows/pr-labels.yml`, in a repo with more than one platform or service |
 
 In `pr-events.yml`, replace `main` with `DEFAULT_BRANCH`. Replace each `<commit sha>` with the full SHA of the release named in the comment beside it, run the gate's tests in CI (`node --test .github/scripts/review-gate.test.cjs`), and give every workflow top-level `permissions:`. Merge this as a pull request before step 6, since the ruleset requires the `review-gate` status these workflows set.

@@ -538,6 +538,56 @@ elif ! not_found; then
   unknown "every label in .github/labeler.yml exists (couldn't read it)"
 fi
 
+# Pull request template. GitHub reads pull_request_template.md, in any case,
+# from .github/, the root or docs/, and when the repo has none, from the
+# owner's public .github repository. A PULL_REQUEST_TEMPLATE/ folder of
+# several templates fills in none by default, so it doesn't count.
+# template_in <repo> [<ref>]: prints where the template is and returns 0, or
+# returns 1 when there is none, or 2 when a folder couldn't be read.
+template_in() {
+  local dir list name state=1
+  for dir in .github "" docs; do
+    if list=$(get "repos/$1/contents${dir:+/$dir}${2:+?ref=$2}"); then
+      name=$(printf '%s' "$list" | jq -r 'if type == "array" then .[] else empty end
+        | select(.type == "file" and (.name | ascii_downcase) == "pull_request_template.md") | .path' | head -n 1)
+      if [ -n "$name" ]; then printf '%s' "$name"; return 0; fi
+    elif ! not_found; then
+      state=2
+    fi
+  done
+  return "$state"
+}
+OWNER=${REPO%%/*}
+TPL_RULE="pull requests get a description template"
+TPL_FIX="# Copy templates/github/pull_request_template.md to .github/pull_request_template.md, keeping its Source: line, and merge it as a pull request."
+where=$(template_in "$REPO" "$BRANCH")
+here=$?
+if [ "$here" = 0 ]; then
+  ok "$TPL_RULE ($where)"
+elif [ "$here" = 2 ]; then
+  unknown "$TPL_RULE (couldn't list the folders it may be in)"
+elif [ "$REPO" = "$OWNER/.github" ]; then
+  missing "$TPL_RULE" "$TPL_FIX"
+elif OWNER_JSON=$(get "repos/$OWNER/.github"); then
+  if is "$OWNER_JSON" '.private == false'; then
+    where=$(template_in "$OWNER/.github")
+    there=$?
+    if [ "$there" = 0 ]; then
+      ok "$TPL_RULE ($OWNER/.github: $where)"
+    elif [ "$there" = 2 ]; then
+      unknown "$TPL_RULE (couldn't list the folders of $OWNER/.github it may be in)"
+    else
+      missing "$TPL_RULE" "$TPL_FIX"
+    fi
+  else
+    missing "$TPL_RULE" "$TPL_FIX"
+  fi
+elif not_found; then
+  missing "$TPL_RULE" "$TPL_FIX"
+else
+  unknown "$TPL_RULE (couldn't read $OWNER/.github)"
+fi
+
 if WFS=$(get "repos/$REPO/contents/.github/workflows?ref=$BRANCH"); then
   wf_bad=0
   for f in $(printf '%s' "$WFS" | jq -r '.[] | select(.type == "file" and (.name | test("\\.ya?ml$"))) | .path'); do

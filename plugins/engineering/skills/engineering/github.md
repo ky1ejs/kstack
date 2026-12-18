@@ -1,6 +1,6 @@
 # GitHub
 
-Rules for a repository on GitHub: its settings, the rules on its default branch and tags, how pull requests get approved and labelled, GitHub Actions, and Dependabot. Read `any-tech.md` too. `github-setup.md` beside this file has the commands that apply these rules to a repo, in order.
+Rules for a repository on GitHub: its settings, the rules on its default branch and tags, how pull requests get described, approved and labelled, GitHub Actions, and Dependabot. Read `any-tech.md` too. `github-setup.md` beside this file has the commands that apply these rules to a repo, in order.
 
 The plugin's `checks/check-github-repo.sh` reads a repo's settings and prints each rule below as ok, missing or unknown. It changes nothing. With `--plan` it also prints the command that would fix each missing rule.
 
@@ -38,6 +38,12 @@ Pull requests opened and pushed only by admins, and Dependabot's minor and patch
 - **If a fork's pull request deletes or breaks `pr-events.yml`, the gate never runs for it and it can't merge.** That is the safe failure.
 
 The tests for the gate's logic are `scripts/review-gate.test.cjs` (`node --test`). Copy them with the script.
+
+## Pull request template
+
+- **Copy `templates/github/pull_request_template.md` to `.github/pull_request_template.md`** (`any-tech.md`, Repository, has the reason). GitHub fills a new pull request's description from it in the web UI. Keep the file name in lower case and in `.github/`: GitHub also reads it from the root or `docs/`, but one place is easier to find, and a repo's own file overrides a default in the owner's `.github` repository.
+- **An agent reads the template and writes the description in its sections.** GitHub fills the description only in its web UI and in `gh pr create` when no body is given. A pull request opened through the API, or with a body passed in, starts from whatever the caller wrote, so an agent opening one never sees the template unless it reads the file. Keep the section headings and their order, drop the comments or leave them, and write "None" in a section that doesn't apply. Add a line to the repo's agent guidance that points at the file, so agents without these rules read it too.
+- **Keep one template.** Several templates in a `PULL_REQUEST_TEMPLATE/` folder each need a query parameter on the URL to be picked, so the web UI fills in none of them by default and agents can't tell which applies.
 
 ## Pull request labels
 
