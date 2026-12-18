@@ -16,6 +16,8 @@
 #     and the Codex one parses as TOML where python3 can read it
 #   - agent-loop's answer-check cadences in LOOP.md, DECISIONS.md and its
 #     README match the defaults in GOAL.template.md
+#   - agent-loop's merge gate and loop-review CI job compare a PR's changes
+#     with the same jq filter
 #
 # Usage: scripts/validate.sh. Needs jq.
 
@@ -260,6 +262,19 @@ if [ -f "$loop_skill/GOAL.template.md" ]; then
     case "$wait_hours" in 8 | 8[0-9] | 11 | 18) wait_article=an ;; esac
     expect_text plugins/agent-loop/README.md "$wait_article $wait_hours-hour wait takes about $(( wait_hours * 60 * (wait_sleeps + 1) / wait_every )) turns"
   fi
+fi
+
+# agent-loop: the merge gate and the loop-review CI job read "the PR's changes"
+# with the same jq filter, or one could pass a review the other refuses.
+changes_filter() { # <file>: the jq filter of its compare call
+  grep -o "compare/[^ ]* --jq '[^']*'" "$1" | sed "s/.*--jq '//; s/'\$//"
+}
+gate_filter=$(changes_filter plugins/agent-loop/harness/review-verdict.sh)
+ci_filter=$(changes_filter plugins/agent-loop/templates/ci/loop-review.yml)
+if [ -z "$gate_filter" ] || [ -z "$ci_filter" ]; then
+  err "agent-loop: can't find the compare filter in harness/review-verdict.sh or templates/ci/loop-review.yml"
+elif [ "$gate_filter" != "$ci_filter" ]; then
+  err "agent-loop: harness/review-verdict.sh and templates/ci/loop-review.yml compare the PR's changes with different jq filters"
 fi
 
 if [ "$ERRORS" -gt 0 ]; then

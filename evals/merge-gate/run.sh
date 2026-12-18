@@ -340,4 +340,20 @@ cp "$T/case/api/compare~main...$HEAD_SHA.json" "$T/case/api/compare~main...$NEW_
 route "GET repos/ky1ejs/kstack/compare/main...$NEW_HEAD" "compare~main...$NEW_HEAD.json"
 expect "a rebase after the review that changed nothing" "$(verdict)" merge
 
+# A rebase onto a main that changed lines above the PR's own: the patch's hunk
+# headers move (and the file's blob ID changes), its lines don't.
+moved_case() { # <the new head's patch>
+  fresh
+  edit pr-view.json --arg h "$NEW_HEAD" '.headRefOid = $h'
+  edit "compare~main...$HEAD_SHA.json" '.files[0].patch = "@@ -10,3 +10,4 @@ intro\n a\n+b\n c\n d"'
+  cp "$T/case/api/compare~main...$HEAD_SHA.json" "$T/case/api/compare~main...$NEW_HEAD.json"
+  route "GET repos/ky1ejs/kstack/compare/main...$NEW_HEAD" "compare~main...$NEW_HEAD.json"
+  edit "compare~main...$NEW_HEAD.json" --arg p "$1" '.files[0].patch = $p | .files[0].sha = "3333333333333333333333333333333333333333"'
+}
+moved_case $'@@ -14,3 +14,4 @@ intro\n a\n+b\n c\n d'
+expect "a rebase that only moved the PR's lines" "$(verdict)" merge
+
+moved_case $'@@ -14,3 +14,4 @@ intro\n a\n+B\n c\n d'
+expect "a rebase that moved the PR's lines and changed one" "$(says "$(verdict)" "Run the cold review again.")" "refused: Run the cold review again."
+
 summary

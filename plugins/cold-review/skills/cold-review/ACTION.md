@@ -59,7 +59,7 @@ Outside an agent loop, from the third full cold review on the PR (`rounds.full` 
 - **Fix every blocking finding** in this PR, as always, or dispute it with evidence. From round 3 the reviewer calls a finding blocking only when merging without the fix would ship a bug, a security hole, lost data, an unmet acceptance criterion or a weaker test (`REVIEW.md`, "From round 3").
 - **Group the follow-ups.** Findings one change would fix share one follow-up. Unrelated findings get one each, so each follow-up's PR stays small.
 
-If nothing blocking is left, the PR needs no further review: handing on changes no code, and the latest review already shows 0 blocking. If you fixed or disputed a blocking finding, a fresh full review is due, and it uses the round-3 bar too. Outside a loop there is no limit on rounds: the person decides whether to keep going. In an agent loop, `LOOP.md` ("Limits") says when that review needs the human's yes.
+If nothing blocking is left, the PR needs no further review: handing on changes no code, and the latest review already shows 0 blocking. If you fixed a blocking finding with a small change, a delta check can confirm it (`REVIEW.md`, "Delta check", says how small); a disputed blocking finding, or a larger fix, needs a fresh full review. Either uses the round-3 bar too. Outside a loop there is no limit on rounds: the person decides whether to keep going. In an agent loop, `LOOP.md` ("Limits") says when that review needs the human's yes.
 
 ## 4. Fix, test and push
 

@@ -92,10 +92,14 @@ if ! verdict=$(printf '%s' "$line" | jq -ce '
   exit 1
 fi
 
-# Does the review cover the PR's current changes?
+# Does the review cover the PR's current changes? Each file's patch is compared
+# with its hunk headers blanked, so a rebase that only moves the PR's lines
+# (main changed lines above them) keeps the review. A file with no patch
+# (binary or too large) is compared by its blob ID, which any change moves.
+# Keep this filter the same as templates/ci/loop-review.yml's: validate.sh checks.
 reviewed=$(printf '%s' "$latest" | jq -r '.commit')
 changes() {
-  api "repos/$repo/compare/$base...$1" --jq '[.files[] | {filename, status, d: (.patch // .sha)}] | sort_by(.filename) | tojson' 2>/dev/null
+  api "repos/$repo/compare/$base...$1" --jq '[.files[] | {filename, status, d: ((.patch // .sha // "") | split("\n") | map(if startswith("@@") then "@@" else . end) | join("\n"))}] | sort_by(.filename) | tojson' 2>/dev/null
 }
 current=false
 if [ "$reviewed" = "$head" ]; then
