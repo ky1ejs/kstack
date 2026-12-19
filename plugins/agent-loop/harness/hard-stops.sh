@@ -16,6 +16,8 @@
 #   - merge a PR that fails the merge gate (merge-gate.sh), or merge in a way
 #     the gate can't check
 #   - change the repo's settings, rules, keys or collaborators on the host
+#   - run a gh command whose subcommand the shell builds, or set or import a
+#     gh alias (issue 205)
 #   - post a loop-review verdict, a re-label reply (**now non-blocking** or
 #     **now blocking**) or a PR review from a named agent other than
 #     the cold reviewer, or anything but reviews and replies from the reviewer
@@ -549,6 +551,20 @@ gh_sub() {
     esac
   done
   printf '%s' "${out# }"
+}
+
+# gh_sub_built <sub>: 0 when gh_sub's first word holds an expansion, a brace
+# or a pattern ($ ` { } * ? [), or, when gh_sub read nothing, when TEXT has
+# gh (or a path to it), then any flags, then a backtick, read with quotes and
+# backslashes out: segments cut there, so gh `echo api` reads as gh alone.
+# shellcheck disable=SC2016 # a regex, not shell
+gh_sub_built() {
+  case "${1%% *}" in
+    *[\$\`{}*?[]*) return 0 ;;
+    '') printf '%s\n' "$TEXT" | tr -d "\"'\\\\" | tr '\n' ' ' \
+          | grep -Eq '(^|[^A-Za-z0-9_.-])([^[:space:];&|()<>`]*/)?gh[[:space:]]+(-[^[:space:];&|()<>`]*[[:space:]]+)*`' ;;
+    *) return 1 ;;
+  esac
 }
 
 # gh_api_parts <segment>: sets API_METHOD and API_ENDPOINT.
@@ -2272,7 +2288,17 @@ check_gh() {
   local seg=$1 sub w prev="" n nums="" repo="" before
   sub=$(gh_sub "$seg")
   CHECKED_GH="$CHECKED_GH$sub$NL"
+  # A subcommand the shell builds ({api,}, $(echo api), $X, ap?, or
+  # backticks, which end the segment at gh) can be any gh command, such as a
+  # gh api write (issue 205).
+  if gh_sub_built "$sub"; then
+    al_add_reason "A gh command whose subcommand the shell builds (gh {api,}, gh \$(echo api), gh \$X, a pattern such as ap? or backticks), so the hard stops can't read which gh command runs. Write it out: gh api ..., gh pr ..."
+    return
+  fi
   case "$sub" in
+    "alias set"|"alias import")
+      al_add_reason "gh aliases are the human's: an alias runs a gh command, or with --shell a shell one, under a name the hard stops never read as that command (gh $sub)."
+      ;;
     "pr merge")
       if [ "$IS_REVIEWER" = 1 ]; then al_add_reason "The cold reviewer only comments: no merges."; return; fi
       case " $seg " in *" --auto "*) al_add_reason "Auto-merge skips the merge gate. Merge with gh pr merge <number> once the gate passes."; return ;; esac
@@ -2717,6 +2743,13 @@ picks_gh() {
   cmd_heads | grep -Eq '^(hash( [^ ]*)* -[A-Za-z]*p|enable( [^ ]*)* -[A-Za-z]*f)'
 }
 
+# sources_code: the command runs . or source (past NAME=value words, the
+# shell's own words, builtin, command and eval, as cmd_heads reads it), which
+# can define a gh function from a file the hook never reads (issue 205).
+sources_code() {
+  cmd_heads | grep -Eq '^(\.|source)( |$)'
+}
+
 check_gh_api() {
   local seg=$1 ep file r b
   gh_api_parts "$seg"
@@ -2812,6 +2845,11 @@ check_gh_api() {
       # a call that reads as plain (issue 188).
       if defines_gh; then
         al_add_reason "A file write through the API in a command that defines a gh function or alias, which can change the words gh gets, such as --input, or whose other quoted words name one (eval or bash -c may run them, so a commit message that names gh() counts too). Run the write in a command of its own: gh api -X PUT <path> -F content=@<file.b64> -f message=<message> -f branch=<branch>."
+        return
+      fi
+      # So can one from a file the command sources (issue 205).
+      if sources_code; then
+        al_add_reason "A file write through the API in a command that runs . or source, whose file can define a gh function or alias that changes the words gh gets, such as --input. Run the write in a command of its own: gh api -X PUT <path> -F content=@<file.b64> -f message=<message> -f branch=<branch>."
         return
       fi
       # So can a gh other than the one PATH finds (issue 202).
