@@ -401,8 +401,15 @@ fi
 
 # Every thread resolved, across every page of threads: one count per page,
 # summed. A failed or odd page leaves the count empty, so the gate refuses.
+# The call names the PR's repo in GH_REPO: a GraphQL call names no repo, and a
+# gh wrapper that picks a token per repo would otherwise go by the folder's
+# origin, which can be another repo's (plain gh ignores it here). It is
+# <owner>/<repo> on github.com, the form such a wrapper reads, and
+# <host>/<owner>/<repo> elsewhere, gh's own form for another host.
+gql_repo=$repo
+[ "$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')" = github.com ] || gql_repo="$host/$repo"
 # shellcheck disable=SC2016
-pages=$(api graphql --paginate -F owner="$owner" -F name="$name" -F number="$number" -f query='
+pages=$(GH_REPO="$gql_repo" gh api --hostname "$host" graphql --paginate -F owner="$owner" -F name="$name" -F number="$number" -f query='
   query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
     repository(owner: $owner, name: $name) {
       pullRequest(number: $number) {

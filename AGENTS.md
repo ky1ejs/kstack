@@ -18,7 +18,7 @@ This repo holds plugins for coding agents. Each plugin works in several agents, 
 4. If you changed a plugin's `harness/`, its hooks or its scripts, run its tests, `evals/run.sh` and `shellcheck -x` on the scripts. A known gap in `evals/` that your change fixes fails until you make it a plain `expect`. Keep scripts working on bash 3.2: no `mapfile`, no associative arrays, and guard empty arrays under `set -u`. If you changed the query in agent-loop's `trackers/orca-wait-changes.sh`, or copied a newer Orca schema into `tests/orca-schema/`, run `npm ci` and `npm run check` there.
 5. In `concise`, `skills/concise/rules.md` and the bodies of `claude/output-styles/concise.md` and `cursor/rules/concise.mdc` are the same text. Change all three together. In `cold-review`, the reviewer agents in `claude/`, `cursor/` and `codex/` share one description and one set of instructions. Change them together.
 
-CI runs the version check, `scripts/validate.sh` and its tests (`scripts/tests/run.sh`), shellcheck, the harness, cold-review and engineering tests, the Orca change feed query check in `tests/orca-schema/`, the evals in `evals/`, and the action pin check on every pull request.
+CI runs the version check, `scripts/validate.sh` and its tests (`scripts/tests/run.sh`), shellcheck, the harness, cold-review, engineering and pr-review-handler tests, the Orca change feed query check in `tests/orca-schema/`, the evals in `evals/`, and the action pin check on every pull request.
 
 ## Reviewing a harness change
 

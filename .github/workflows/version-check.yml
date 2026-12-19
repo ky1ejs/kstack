@@ -62,6 +62,9 @@ jobs:
       - name: Engineering checks tests
         run: plugins/engineering/tests/run.sh
 
+      - name: pr-review-handler tests
+        run: plugins/pr-review-handler/tests/run.sh
+
       - name: Actions pinned to a commit SHA
         run: bash plugins/engineering/checks/check-actions-pinned.sh
 

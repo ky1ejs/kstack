@@ -2,6 +2,8 @@
 
 Date: 2026-12-19
 
+Its clone command is superseded by [0049](0049-cold-reviewers-clone-with-git.md): a reviewer clones with `git clone --branch <head>` and falls back to `gh repo clone` where git has no credentials. The rest of 0040 stands.
+
 ## Context
 
 `REVIEW.md` step 4 had a reviewer whose checkout sat at another commit add a detached worktree in a temp folder and remove it with `git worktree remove --force`. In an agent-loop run on ky1ejs/pillar (agent-loop 0.15.21, 2026-12-13 to 14), every cold reviewer that did this was refused the removal: `hard-stops.sh` refuses `git worktree remove` for a folder without the loop's worktree prefix. Each fell back to `rm -rf`, which left a stale worktree record in the parent's repo. Twice a reviewer's clone landed inside the parent's checkout, after a refused `mkdir` or `cd` left `gh repo clone` running in the wrong folder (issue 120, items 1 and 2).
