@@ -18,6 +18,7 @@ agent-loop/
     agent-loop/DECISIONS.md          the decision: how the loop gets anything from the human
     agent-loop/trackers/             one guide per tracker, read only for the tool in use
       orca.md
+      orca-wait-changes.sh           waits in the background for a change in Orca's change feed, then exits
       github-issues.md
       github-projects.md             board layer on github-issues.md
       linear.md
@@ -126,6 +127,7 @@ While a decision is open, the parent checks for the goal's answered decisions ev
 
 - **Claude Code:** start subagents in the background, so the parent is free while they work. Between checks, run a background command that sleeps for the interval and then exits, such as `sleep 300`: Claude Code tells the parent when a background command ends, which wakes it for the check. Where nothing else is running, a foreground `sleep` works too. The shell tool's timeout is 2 minutes by default and 10 minutes at most, so pass the interval as the command's timeout, and split a longer wait into sleeps of at most 10 minutes: a 20-minute wait is two commands. Whether a `claude -p` session keeps running while only a background command is waiting is **unverified**: in print mode, prefer the foreground `sleep`.
 - **Any agent, where the tracker guide names a command-line read for the check** (GitHub Issues does): run `harness/wait-answers.sh --seen '<what the last check printed>' -- <the read>` in the background instead of a sleep. It makes the read every minute and exits only when the result holds an entry the last one lacks, or after 30 minutes with nothing new, so a read that finds nothing costs the parent no turn. After a round reopens a decision, the parent restarts it with `--seen` from a read made after the round's writes, so the decision's next close wakes it. If it exits 2 (the read failed three times in a row, such as an expired sign-in), the parent doesn't start it again in that session and waits with a sleep instead. Where the harness can't wake the parent on a background command's end, use a sleep as below.
+- **Any agent, on an Orca with a change feed:** run the Orca guide's `trackers/orca-wait-changes.sh` in the background instead, with `ORCA_TOKEN` set in the agent's environment (`trackers/orca.md`, "Waiting for a change"). It reads Orca's change feed every 30 seconds and exits when a watched decision changes, or after 30 minutes, so the backoff isn't needed while it runs.
 - **Codex and Cursor:** a foreground `sleep` between checks, split to fit the shell tool's timeout **(unverified in either)**.
 - **Any harness without a way to wait:** the parent checks before each round and whenever it gets control back, says so in its round comments, and stops with status waiting as soon as nothing but your answers is left.
 
@@ -149,7 +151,7 @@ Where your tracker can send a webhook when a decision closes, a small listener t
 Each run keeps its own record, so runs can be compared later: cost, time, refusals, review rounds. The harness writes two files in the run folder, which lives in the git common dir and is never committed:
 
 - `run-id`: the run's id, such as `pr-bar-20261218T151036Z-8c1ce3` (the run folder's name, a UTC time and a random suffix). It is made the first time a harness script runs in the run, usually the intake's dry-run push, so the time is close to the run's start but not exactly it. It stays the same across restarts. A goal that reuses an earlier run's folder writes a new `loop/active` marker at intake, so a `run-id` older than the marker is moved aside with that run's event log (`run-id.<old id>`, `events.<old id>.jsonl`) and a new id is made. The lock that guards the move is `.run-id.lock`, so a `run-id.*` glob names only earlier runs' ids. Earlier harness versions kept it at `run-id.lock`; the next harness call removes one left there empty.
-- `events.jsonl`: one JSON line per event, each with `ts`, `run_id`, `harness`, `script` and `event`. Events: `refused` (a hard stop, with its reason), `merge_gate` (PR, head, passed or refused, with the reasons), `ci_wait` (PR, result, minutes), `answer_wait` (result and minutes, from `wait-answers.sh`), `status` (done or not done) and `export`.
+- `events.jsonl`: one JSON line per event, each with `ts`, `run_id`, `harness`, `script` and `event`. Events: `refused` (a hard stop, with its reason), `merge_gate` (PR, head, passed or refused, with the reasons), `ci_wait` (PR, result, minutes), `answer_wait` (result and minutes, from `wait-answers.sh`), `orca_wait` (workspace, result and minutes, from the Orca guide's `orca-wait-changes.sh`), `status` (done or not done) and `export`.
 
 Agents can read these, and an earlier run's moved-aside copies, but not write them: the hard stops refuse it, the lock included.
 

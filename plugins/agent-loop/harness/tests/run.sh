@@ -3673,5 +3673,145 @@ else bad "run-id.* names only earlier runs' ids; the lock is .run-id.lock" "$old
 out=$("$HARNESS/run-export.sh" --bogus 2>&1); code=$?
 if [ "$code" = 64 ]; then ok; else bad "run-export refuses an unknown argument (exit $code)" "$out"; fi
 
+# --- orca-wait-changes.sh: waits for a change in Orca's change feed, then exits -------------------
+
+OW="$HARNESS/../skills/agent-loop/trackers/orca-wait-changes.sh"
+OC=$WORK/orca-curl
+mkdir -p "$OC/bin"
+# A fake curl: records each call's arguments, its config on stdin and its
+# request body, then answers with resp.<n> (or the last one there is), the HTTP
+# code in code.<n> (200 by default), or fails as curl does when fail.<n> exists.
+cat > "$OC/bin/curl" <<'CURL'
+#!/usr/bin/env bash
+n=$(( $(cat "$OC/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$OC/n"
+printf '%s\n' "$@" > "$OC/argv.$n"
+cat > "$OC/config.$n"
+while [ $# -gt 0 ]; do
+  [ "$1" = --data-binary ] && printf '%s' "$2" > "$OC/req.$n.json"
+  shift
+done
+# A failing curl still prints the -w trailer on stdout, as the real one does.
+if [ -f "$OC/fail.$n" ]; then echo "curl: (7) Failed to connect" >&2; printf '\n000'; exit 7; fi
+r=$n; while [ "$r" -gt 1 ] && [ ! -f "$OC/resp.$r" ]; do r=$((r - 1)); done
+cat "$OC/resp.$r"
+printf '\n%s' "$(cat "$OC/code.$n" 2>/dev/null || echo 200)"
+CURL
+chmod +x "$OC/bin/curl"
+export OC
+oc_calls() { rm -f "$OC"/n "$OC"/argv.* "$OC"/config.* "$OC"/req.* "$OC"/resp.* "$OC"/code.* "$OC"/fail.*; }
+oc_reset() { oc_calls; rm -f "$WORK/orca.cursor"; }
+saved_cursor() { cut -d' ' -f1 "${1:-$WORK/orca.cursor}" 2>&1; }
+# feed <n> <cursor> <events JSON> [hasMore] [missedEvents]
+feed() {
+  jq -cn --arg c "$2" --argjson e "$3" --argjson h "${4:-false}" --argjson m "${5:-false}" \
+    '{data: {changes: {events: $e, cursor: $c, hasMore: $h, missedEvents: $m}}}' > "$OC/resp.$1"
+}
+ev() { jq -cn --arg c "$1" --arg e "$2" --arg d "${3:-}" '{cursor: $c, event: $e, occurredAt: "2026-12-19T01:00:00.000Z", taskId: null, projectId: "p1", decisionId: (if $d == "" then null else $d end)}'; }
+# orcaw <dir> [args...]: runs the script from <dir> with the fake curl, a token, no waiting.
+orcaw() {
+  local dir=$1
+  shift
+  (cd "$dir" && PATH="$OC/bin:$PATH" ORCA_TOKEN=tok.en-1 ORCA_URL=https://orca.example/ AGENT_LOOP_ORCA_INTERVAL=0 \
+    AGENT_LOOP_ORCA_TIMEOUT="${OW_TIMEOUT:-60}" "$OW" "$@" 2>&1)
+}
+# seed <cursor> <args...>: a wait with these arguments saves <cursor>, then the calls are cleared.
+seed() {
+  local c=$1
+  shift
+  oc_reset; feed 1 "$c" '[]'
+  OW_TIMEOUT=0 orcaw "$WORK" "$@" >/dev/null
+  oc_calls
+}
+ocheck() { if [ "$1" = "$2" ] && printf '%s\n' "$3" | grep -qE "$4"; then ok; else bad "orca-wait-changes: $5 (exit $1, want $2)" "$3"; fi; }
+export AGENT_LOOP_ORCA_CURSOR="$WORK/orca.cursor"
+
+# A fresh wait takes Orca's current cursor first, then reports the change after it.
+oc_reset; feed 1 10 '[]'; feed 2 12 "[$(ev 11 DECISION_CHANGED d1)]"
+out=$(orcaw "$WORK" ws1 --decision d1 --event DECISION_CHANGED); code=$?
+ocheck "$code" 0 "$out" '^orca ws1 changed 1 at 12$' "a change after the first cursor ends the wait"
+ocheck "$code" 0 "$out" '^event 11 DECISION_CHANGED 2026-12-19T01:00:00.000Z task - project p1 decision d1$' "prints one line per event"
+if jq -e '.variables.after == null and .variables.w == "ws1" and .variables.decisionIds == ["d1"] and .variables.events == ["DECISION_CHANGED"] and .variables.taskIds == null and .variables.projectIds == null' "$OC/req.1.json" >/dev/null \
+  && jq -e '.variables.after == "10"' "$OC/req.2.json" >/dev/null && grep -qx https://orca.example/graphql "$OC/argv.1"; then ok
+else bad "orca-wait-changes: the first read has no cursor, the next passes the one it got, with the filters" "$(cat "$OC"/req.*.json)"; fi
+if ! grep -q tok.en-1 "$OC/argv.1" && grep -qx 'header = "Authorization: Bearer tok.en-1"' "$OC/config.1"; then ok
+else bad "orca-wait-changes: the token goes in the config on stdin, never in the arguments" "$(cat "$OC/argv.1" "$OC/config.1")"; fi
+if [ "$(saved_cursor)" = 12 ]; then ok; else bad "orca-wait-changes: the newest cursor is saved" "$(cat "$WORK/orca.cursor" 2>&1)"; fi
+
+# A saved cursor is read from, and every answer's cursor is saved, empty ones too.
+seed 5 ws1 --task t1 --project p1; feed 1 7 '[]'
+out=$(OW_TIMEOUT=0 orcaw "$WORK" ws1 --project p1 --task t1); code=$?
+ocheck "$code" 3 "$out" '^orca ws1 no change after 0m at 7$' "the time runs out with no change"
+if jq -e '.variables.after == "5" and .variables.taskIds == ["t1"] and .variables.projectIds == ["p1"] and .variables.events == null' "$OC/req.1.json" >/dev/null \
+  && [ "$(saved_cursor)" = 7 ]; then ok
+else bad "orca-wait-changes: carries on from the saved cursor, whatever the order of the arguments, and saves an empty answer's cursor" "$(cat "$OC/req.1.json" "$WORK/orca.cursor")"; fi
+
+# A cursor saved for other filters, or another workspace, isn't used: it has
+# moved past events those filters skipped.
+for other in "ws1 --task t1 --project p1 --decision d9" "ws2 --task t1 --project p1" "ws1 --task t1 --project p1 --event TASK_CHANGED"; do
+  seed 5 ws1 --task t1 --project p1; feed 1 30 '[]'
+  # shellcheck disable=SC2086 # split on purpose
+  out=$(OW_TIMEOUT=0 orcaw "$WORK" $other); code=$?
+  if [ "$code" = 3 ] && jq -e '.variables.after == null' "$OC/req.1.json" >/dev/null && [ "$(saved_cursor)" = 30 ]; then ok
+  else bad "orca-wait-changes: '$other' starts from Orca's current cursor, not one saved for other filters (exit $code)" "$out; $(cat "$OC/req.1.json")"; fi
+done
+
+# hasMore reads on at once and reports every event.
+seed 5 ws1 --decision d1 --decision d2; feed 1 8 "[$(ev 6 COMMENT_ADDED d1),$(ev 8 DECISION_CHANGED d1)]" true; feed 2 9 "[$(ev 9 DECISION_CHANGED d2)]"
+out=$(OW_TIMEOUT=0 orcaw "$WORK" ws1 --decision d1 --decision d2); code=$?
+ocheck "$code" 0 "$out" '^orca ws1 changed 3 at 9$' "hasMore reads on before it reports"
+if [ "$(printf '%s\n' "$out" | grep -c '^event ')" = 3 ] && jq -e '.variables.after == "8"' "$OC/req.2.json" >/dev/null; then ok
+else bad "orca-wait-changes: every page's events are printed, the next page after the last cursor" "$out"; fi
+
+# Missed events: the items need reading again.
+seed 5 ws1 --decision d1; feed 1 40 "[$(ev 39 DECISION_CHANGED d1)]" false true
+out=$(orcaw "$WORK" ws1 --decision d1); code=$?
+ocheck "$code" 1 "$out" '^orca ws1 missed events at 40$' "missed events exit 1 even with a change"
+
+# A saved cursor Orca refuses starts again from the current one, and says so.
+seed 99 ws1 --decision d1
+echo '{"errors":[{"message":"after isn'"'"'t a cursor from this workspace'"'"'s change feed","extensions":{"code":"BAD_USER_INPUT"}}],"data":null}' > "$OC/resp.1"; feed 2 3 '[]'
+out=$(orcaw "$WORK" ws1 --decision d1); code=$?
+ocheck "$code" 1 "$out" '^orca ws1 cursor reset at 3$' "a refused cursor is replaced and the items read again"
+if [ "$(saved_cursor)" = 3 ] && jq -e '.variables.after == null' "$OC/req.2.json" >/dev/null; then ok; else bad "orca-wait-changes: the reset reads without a cursor and saves the new one" "$(cat "$WORK/orca.cursor")"; fi
+
+# Orca refusing the sign-in, or an ID, ends the wait at once.
+oc_reset; echo '{"errors":[{"message":"Not authenticated","extensions":{"code":"UNAUTHENTICATED"}}],"data":null}' > "$OC/resp.1"
+out=$(orcaw "$WORK" ws1 --decision d1); code=$?
+ocheck "$code" 2 "$out" "couldn't read the change feed of workspace ws1: HTTP 200: Not authenticated" "a refused sign-in exits 2"
+if [ "$(cat "$OC/n")" = 1 ]; then ok; else bad "orca-wait-changes: a refused sign-in isn't tried again" "$(cat "$OC/n")"; fi
+oc_reset; echo '{"errors":[{"message":"No task ORCA-4 in this workspace","extensions":{"code":"BAD_USER_INPUT"}}],"data":null}' > "$OC/resp.1"
+out=$(orcaw "$WORK" ws1 --task ORCA-4); code=$?
+if [ "$code" = 2 ] && [ "$(cat "$OC/n")" = 1 ]; then ok; else bad "orca-wait-changes: an ID Orca refuses exits 2 at once, with no cursor to reset (exit $code)" "$out"; fi
+
+# A failed read is tried again; three in a row end the wait.
+oc_reset; touch "$OC/fail.1"; echo 'Bad Gateway' > "$OC/resp.2"; echo 502 > "$OC/code.2"; feed 3 4 '[]'; feed 4 6 "[$(ev 5 TASK_CHANGED)]"
+out=$(orcaw "$WORK" ws1 --project p1); code=$?
+ocheck "$code" 0 "$out" '^orca ws1 changed 1 at 6$' "two failed reads are tried again"
+oc_reset; touch "$OC/fail.1" "$OC/fail.2" "$OC/fail.3"; feed 1 1 '[]'
+out=$(orcaw "$WORK" ws1 --project p1); code=$?
+ocheck "$code" 2 "$out" "couldn't read the change feed of workspace ws1: curl: \(7\)" "three failed reads exit 2"
+
+# In a loop run, the cursor lives in the run folder and the end is logged.
+oc_reset; rm -f "$RUN/orca-changes.cursor"; feed 1 20 '[]'; feed 2 21 "[$(ev 21 DECISION_CHANGED d1)]"
+out=$(AGENT_LOOP_ORCA_CURSOR='' orcaw "$REPO" ws1 --decision d1); code=$?
+ocheck "$code" 0 "$out" '^orca ws1 changed 1 at 21$' "a change ends the wait in a run"
+if [ "$(saved_cursor "$RUN/orca-changes.cursor")" = 21 ] && tail -n 1 "$RUN/events.jsonl" | jq -e '.event == "orca_wait" and .result == "orca ws1 changed 1 at 21"' >/dev/null; then ok
+else bad "orca-wait-changes: the run folder holds the cursor and the event log the end" "$(ls "$RUN"; tail -n 1 "$RUN/events.jsonl")"; fi
+hook 0 "running the Orca wait in a run" "$(bash_in "$OW ws1 --decision d1 --event DECISION_CHANGED")"
+
+# Usage errors.
+for args in "" "--decision d1" "ws1" "ws1 --decision" "ws1 --decision d1 --event decision_changed" "ws1 --bogus x"; do
+  # shellcheck disable=SC2086 # split on purpose
+  out=$(orcaw "$WORK" $args); code=$?
+  if [ "$code" = 64 ]; then ok; else bad "orca-wait-changes: '$args' is a usage error (exit $code)" "$out"; fi
+done
+out=$(cd "$WORK" && PATH="$OC/bin:$PATH" ORCA_TOKEN=t AGENT_LOOP_ORCA_INTERVAL=1m "$OW" ws1 --decision d1 2>&1); code=$?
+if [ "$code" = 64 ]; then ok; else bad "orca-wait-changes: a non-numeric interval is refused (exit $code)" "$out"; fi
+out=$(cd "$WORK" && PATH="$OC/bin:$PATH" env -u ORCA_TOKEN "$OW" ws1 --decision d1 2>&1); code=$?
+if [ "$code" = 2 ] && printf '%s' "$out" | grep -q ORCA_TOKEN; then ok; else bad "orca-wait-changes: no token exits 2 (exit $code)" "$out"; fi
+oc_reset; out=$(cd "$WORK" && PATH="$OC/bin:$PATH" ORCA_TOKEN='a"b' "$OW" ws1 --decision d1 2>&1); code=$?
+if [ "$code" = 2 ] && [ ! -f "$OC/n" ]; then ok; else bad "orca-wait-changes: a token that would break curl's config is refused before any read (exit $code)" "$out"; fi
+unset AGENT_LOOP_ORCA_CURSOR
+
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

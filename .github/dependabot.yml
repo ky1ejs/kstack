@@ -9,3 +9,13 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+
+  # The graphql package that checks the Orca change feed query (tests/orca-schema).
+  - package-ecosystem: npm
+    directory: /tests/orca-schema
+    schedule:
+      interval: weekly
+    # Wait seven days before proposing a new release, so a release that is
+    # pulled or found to be compromised in its first days never reaches a PR.
+    cooldown:
+      default-days: 7

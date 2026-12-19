@@ -30,6 +30,7 @@ AGENTS.md                              agent-neutral guidance for working in thi
 scripts/validate.sh                    checks every plugin's manifests and catalog entries agree, and agent-loop's stated cadences
 scripts/tests/run.sh                   tests validate.sh's checks against a base
 evals/                                 runs the hooks and harness on recorded GitHub data and each agent's documented hook input
+tests/orca-schema/                     checks agent-loop's Orca change feed query against a pinned copy of Orca's schema
 plugins/
   <plugin>/
     README.md                          what it does, its files, its harness rules

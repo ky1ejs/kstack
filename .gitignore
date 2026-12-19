@@ -3,3 +3,4 @@ settings.local.json
 cold-review-workspace/
 # eval recordings: the untrimmed responses evals/record.sh keeps
 evals/**/.raw/
+tests/orca-schema/node_modules/
