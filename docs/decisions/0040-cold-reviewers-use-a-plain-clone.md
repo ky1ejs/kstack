@@ -1,4 +1,4 @@
-# NNNN: Cold reviewers review another commit in a plain clone, never a worktree
+# 0040: Cold reviewers review another commit in a plain clone, never a worktree
 
 Date: 2026-12-19
 

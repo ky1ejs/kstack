@@ -1,4 +1,4 @@
-# NNNN: The agent loop treats a CI job past three times its usual duration as stuck
+# 0039: The agent loop treats a CI job past three times its usual duration as stuck
 
 Date: 2026-12-19
 
