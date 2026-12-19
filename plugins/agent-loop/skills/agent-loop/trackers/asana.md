@@ -36,7 +36,7 @@ A **project** per goal, named for the goal:
 
 ## Task items
 
-Tasks in the project, created in the Ready section, tagged with the goal's slug and size. Follow-ups are also tagged `follow-up`, and depend on their origin task. Work the human wants later but outside this goal goes in another project, never this one, since the STATUS listing reads the whole project.
+Tasks in the project, created in the Ready section, tagged with the goal's slug and size. Follow-ups are also tagged `follow-up`, and depend on their origin task. The sweep task (`LOOP.md` step 8) is a task in the project tagged `sweep`, in the blocked state the settings map; each entry is a comment (a story) on it. Its area tasks are tagged `sweep-area`, never `sweep`, and their description names it. Work the human wants later but outside this goal goes in another project, never this one, since the STATUS listing reads the whole project.
 
 ## Comments
 

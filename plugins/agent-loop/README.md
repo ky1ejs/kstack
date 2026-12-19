@@ -1,6 +1,6 @@
 # agent-loop
 
-Runs a long goal as a loop. The parent agent takes a goal, asks only for the gaps, breaks it into tracker tasks, and works them to merged PRs: an author subagent per task that is assigned the tracker task and keeps its status and progress current, a cold adversarial reviewer on every PR, every review comment fixed or handed to a follow-up, then merge, with main watched throughout. Progress lives in the team's tracker (Orca, Linear, Jira, Asana or similar), so a fresh agent can pick up from any point.
+Runs a long goal as a loop. The parent agent takes a goal, asks only for the gaps, breaks it into tracker tasks, and works them to merged PRs: an author subagent per task that is assigned the tracker task and keeps its status and progress current, a cold adversarial reviewer on every PR, every review comment fixed, handed to a follow-up or a once-per-goal sweep task, or recorded and closed, then merge, with main watched throughout. Progress lives in the team's tracker (Orca, Linear, Jira, Asana or similar), so a fresh agent can pick up from any point.
 
 The procedure is in the skills. The rules a model can get wrong are also enforced by scripts in `harness/`, which the plugin's hooks run before every shell command, file read and write, and merge.
 
@@ -263,7 +263,7 @@ Any other workflow is the loop's to write. Weakening an existing check needs the
 
 ### 2. Merge gate
 
-**Rule.** Merge only when, checked just before the merge: CI passed on the head commit and the host says the PR merges without conflicts, so a branch behind main passes unless main's own rules still require an up-to-date branch (with `require-up-to-date: yes` in `GOAL.md`, it must also be rebased on current main); main isn't red, as `LOOP.md` ("Watching main") defines it: no gating check of main's CI fails, unless this is the `main-fix` PR and every gating check failing on main passed on it; the latest review's `loop-review` line exists and shows 0 blocking; every review comment has a reply with a fix commit or a follow-up task ID, and every thread is resolved; each follow-up task named exists in the tracker, linked to this task; the PR's head branch is the one the parent recorded on the task; the acceptance checks pass. The author's status in the tracker counts for none of these. Merge one PR at a time.
+**Rule.** Merge only when, checked just before the merge: CI passed on the head commit and the host says the PR merges without conflicts, so a branch behind main passes unless main's own rules still require an up-to-date branch (with `require-up-to-date: yes` in `GOAL.md`, it must also be rebased on current main); main isn't red, as `LOOP.md` ("Watching main") defines it: no gating check of main's CI fails, unless this is the `main-fix` PR and every gating check failing on main passed on it; the latest review's `loop-review` line exists and shows 0 blocking; every review comment has a reply with a fix commit, a follow-up task ID, the sweep task's ID, or the reason it is left for the human or recorded and closed (a close only on a finding the reviewer marked `sweep`), and every thread is resolved; each follow-up task named exists in the tracker, linked to this task, and each swept finding has its entry on the sweep task; the PR's head branch is the one the parent recorded on the task; the acceptance checks pass. The author's status in the tracker counts for none of these. Merge one PR at a time.
 
 **Script.** `harness/merge-gate.sh <pr>`, called by a pre-tool hook matching the merge command (`gh pr merge`) and the repo host's MCP merge tool.
 
@@ -282,7 +282,7 @@ Any other workflow is the loop's to write. Weakening an existing check needs the
 
 ### 4. Done check, keep going
 
-**Rule.** The parent keeps working until the goal is done, until it is waiting on the human and its slow check for answers has run out, or until its context passes the parent context limit and it stops for a fresh session to carry on (`LOOP.md`, "Keeping your context small"). Done means every task (follow-ups included) merged or cancelled by a decision, no task or decision open, nothing in flight, every **Done when** check passing and main green. Every round ends with a STATUS block of raw command output.
+**Rule.** The parent keeps working until the goal is done, until it is waiting on the human and its slow check for answers has run out, or until its context passes the parent context limit and it stops for a fresh session to carry on (`LOOP.md`, "Keeping your context small"). Done means every task (follow-ups and the sweep task included) merged or cancelled by a decision, no task or decision open, nothing in flight, every **Done when** check passing and main green. Every round ends with a STATUS block of raw command output.
 
 **Script.** `harness/loop-status.sh` queries the tracker and repo host itself and exits 0 for done or waiting, non-zero otherwise. It can't see the parent's context, so a stop hook built on it also lets a session end whose last message ends with a line that starts `Stopped: restart`.
 
@@ -376,7 +376,7 @@ These are judgment, or need the model's own reading, so no harness enforces them
 - how to review and what counts as blocking
 - fixing, handing on or disputing each comment
 - assigning a task and writing its loop state before starting its author, and claiming progress only with evidence (the done check and merge gate catch the worst failures of these)
-- an author writing only to its own task and the follow-ups it creates: tracker tools name items too differently for a hook to tell one from another, so this rests on the brief, and on the parent checking what authors wrote against the repo host before every merge
+- an author writing only to its own task, the follow-ups it creates and its entries on the goal's sweep task: tracker tools name items too differently for a hook to tell one from another, so this rests on the brief, and on the parent checking what authors wrote against the repo host before every merge
 
 ## Not yet verified
 

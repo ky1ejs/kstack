@@ -356,7 +356,7 @@ open_threads=$(printf '%s\n' "$pages" | awk 'NF { if ($0 !~ /^[0-9]+$/) bad = 1;
 case "$open_threads" in
   0) ;;
   ''|*[!0-9]*) fail "Couldn't read the PR's review threads." ;;
-  *) fail "$open_threads review threads are unresolved. Each needs a fix or a follow-up task, then resolving." ;;
+  *) fail "$open_threads review threads are unresolved. Each needs an outcome and a reply (ACTION.md), then resolving." ;;
 esac
 
 # A merge that deploys waits for the human.

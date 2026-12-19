@@ -81,6 +81,7 @@ That prints the item's ID (`PVTI_...`). Adding an issue that is already on the b
 
 - **Task:** Status Ready, Size from step 2 of `LOOP.md`, and Priority P1. A `main-fix` task gets P0. Reconcile moves a task to Blocked once something blocks it, as `LOOP.md` says.
 - **Follow-up:** the same, but Status Blocked, since it is always blocked by its origin task until that task merges.
+- **Sweep task:** Status Blocked until the parent works it (`LOOP.md` step 8), then In Progress, and no Size.
 - **Decision:** Status Needs human.
 - **Goal issue:** Status In progress.
 
