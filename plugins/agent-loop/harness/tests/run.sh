@@ -1412,6 +1412,25 @@ hook 0 "reviewer in its clone: names its trial merge in the clone it is in" "$(b
 hook 0 "reviewer in its clone: reads with git" "$(bash_in 'git log --oneline -5 && git diff origin/main...HEAD' "$c169" cold-reviewer)"
 hook 0 "reviewer in its clone: runs the tests" "$(bash_in 'bash tests/run.sh' "$c169" cold-reviewer)"
 hook 0 "reviewer in its clone: removes its scratch folder" "$(bash_in "rm -rf $rv_dir/c169" "$c169" cold-reviewer)"
+# A run folder that is itself named loop (goal slug loop, the default
+# <common>/loop/loop/) is found from a clone under its work/ folder too.
+git init -q -b main "$WORK/slug-loop"
+sl_run=$WORK/slug-loop/.git/loop/loop
+mkdir -p "$sl_run/work/task-1/review-1"
+printf '# Goal: loop\n' > "$sl_run/GOAL.md"
+echo "$sl_run" > "$WORK/slug-loop/.git/loop/active"
+sl_clone=$sl_run/work/task-1/review-1/repo
+git clone -q "$WORK/origin.git" "$sl_clone" 2>/dev/null
+for a169 in "" cold-reviewer; do
+  t169="cwd in a clone under the work/ folder of a run named loop (${a169:-no agent type})"
+  hook 2 "$t169: merge" "$(bash_in 'gh pr merge 7 --squash' "$sl_clone" "$a169")"
+  hook_says "$t169: push to main from the clone" "Push to main" "$(bash_in 'git push origin HEAD:main' "$sl_clone" "$a169")"
+  hook_says "$t169: push to main by git -C the loop's repo" "Push to main" "$(bash_in "git -C $WORK/slug-loop push origin HEAD:main" "$sl_clone" "$a169")"
+  hook_says "$t169: the refusal names that repo's marker" "$WORK/slug-loop/.git/loop/active" "$(bash_in 'git push origin HEAD:main' "$sl_clone" "$a169")"
+done
+hook_says "reviewer in a clone under a run named loop: approve" "no approvals" "$(bash_in 'gh pr review 7 --approve' "$sl_clone" cold-reviewer)"
+hook 0 "reviewer in a clone under a run named loop: reads with git" "$(bash_in 'git log --oneline -5' "$sl_clone" cold-reviewer)"
+rm -rf "$WORK/slug-loop"
 # Only a repo whose own git folder holds the marker counts. A repo elsewhere,
 # one under a loop/ folder of a repo with no marker, and one under a work
 # tree's loop/ folder that holds a file named active behave as before.

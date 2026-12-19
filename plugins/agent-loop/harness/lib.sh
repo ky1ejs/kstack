@@ -207,19 +207,23 @@ al_find_run_dir() {
 # so a work tree with a loop/active file of its own doesn't count. Returns 1
 # when there is none, or when <dir>'s path holds no loop/ folder, so a repo
 # elsewhere costs no git call. A run folder outside its repo's git common dir
-# isn't found this way: AGENT_LOOP_RUN_DIR names that one.
+# isn't found this way: AGENT_LOOP_RUN_DIR names that one. Each step keeps a
+# trailing slash, so a run folder that is itself named loop (goal slug loop,
+# <common>/loop/loop/) still leaves <common>/loop/ for the next step.
 al_enclosing_loop_dir() {
-  local up common
+  local up dir common
   up=$(cd "$1" 2>/dev/null && pwd -P) || return 1
   up="$up/"
   while :; do
     case "$up" in */loop/*) ;; *) return 1 ;; esac
-    up=${up%/loop/*}
-    [ -f "$up/loop/active" ] || continue
-    common=$(al_common_dir "$up") && [ -n "$common" ] || continue
+    up="${up%/loop/*}/"
+    dir=${up%/}
+    dir=${dir:-/}
+    [ -f "${up}loop/active" ] || continue
+    common=$(al_common_dir "$dir") && [ -n "$common" ] || continue
     common=$(cd "$common" 2>/dev/null && pwd -P) || continue
-    if [ "$common" = "$up" ]; then
-      printf '%s' "$up"
+    if [ "$common" = "$dir" ]; then
+      printf '%s' "$dir"
       return 0
     fi
   done
