@@ -4011,9 +4011,15 @@ out=$(cd "$REPO" && AGENT_LOOP_RUN_EXPORT_TIMEOUT=1 AGENT_LOOP_RUN_EXPORT='sleep
 if [ "$code" = 1 ] && jq -e -s 'any(.[]; .result == "failed (124)")' "$EV" >/dev/null; then ok; else bad "a hung export is stopped at its time limit (exit $code)" "$out"; fi
 
 # A command that ignores TERM, and its children, still stop at the limit.
+# Its sleeps last a length no other process uses (this run's pid and a random
+# number after the point), so the check finds only this export's processes,
+# its shell included, and not another run's or the host's sleeps.
+tmark=$$$RANDOM
 start=$(date +%s)
-out=$(cd "$REPO" && AGENT_LOOP_RUN_EXPORT_TIMEOUT=1 AGENT_LOOP_RUN_EXPORT="trap '' TERM; sleep 40 & sleep 40; wait" "$HARNESS/run-export.sh" --reason blocked 2>&1); code=$?
-if [ "$code" = 1 ] && [ $(($(date +%s) - start)) -le 12 ] && ! pgrep -f 'sleep 40' >/dev/null 2>&1; then ok; else bad "an export that ignores TERM is killed with its children (exit $code)" "$out"; fi
+out=$(cd "$REPO" && AGENT_LOOP_RUN_EXPORT_TIMEOUT=1 AGENT_LOOP_RUN_EXPORT="trap '' TERM; sleep 40.$tmark & sleep 40.$tmark; wait" "$HARNESS/run-export.sh" --reason blocked 2>&1); code=$?
+left=$(pgrep -f "sleep 40\\.$tmark([^0-9]|\$)" 2>/dev/null | tr '\n' ' ')
+if [ "$code" = 1 ] && [ $(($(date +%s) - start)) -le 12 ] && [ -z "$left" ]; then ok; else bad "an export that ignores TERM is killed with its children (exit $code)" "$out${left:+
+still running (pids): $left}"; fi
 
 # After a done stop's export and one session end, later sessions aren't the run's.
 rm -f "$RUN/work/seen"
