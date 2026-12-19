@@ -1353,6 +1353,7 @@ hook 0 "reviewer fetches the PR's head from the base repo" "$(bash_in "git -C $r
 hook 0 "reviewer names the fetched head with a branch in its own clone" "$(bash_in "git -C $rv_dir/repo branch -f review-head FETCH_HEAD" "$REPO" cold-reviewer)"
 hook 0 "reviewer clones the fetched head beside its clone" "$(bash_in "git clone --branch review-head $rv_dir/repo $rv_dir/head" "$REPO" cold-reviewer)"
 hook 0 "reviewer clones its trial merge beside its clone" "$(bash_in "git clone --branch review-merge $rv_dir/repo $rv_dir/merge" "$REPO" cold-reviewer)"
+hook 0 "reviewer runs the tests from its merge clone in one command" "$(bash_in "(cd $rv_dir/merge && bash tests/run.sh)" "$REPO" cold-reviewer)"
 # Its branch writes and clones stay out of the loop's repo (#160 review).
 mkdir -p "$rv_dir" && git clone -q "$REPO" "$rv_dir/real" 2>/dev/null
 hook 0 "reviewer names its trial merge in a real clone of its own" "$(bash_in "git -C $rv_dir/real branch -f review-merge HEAD" "$REPO" cold-reviewer)"
@@ -1369,6 +1370,11 @@ hook 2 "reviewer moves main with --git-dir= before -C its clone" "$(bash_in "git
 hook_says "reviewer moves main with GIT_DIR= and -C its clone" "git branch here can make, move or delete" "$(bash_in "GIT_DIR=$REPO/.git git -C $rv_dir/real branch -f main abc123" "$REPO" cold-reviewer)"
 hook 2 "reviewer moves main with env GIT_WORK_TREE=" "$(bash_in "env GIT_WORK_TREE=$REPO git -C $rv_dir/real branch -f main abc123" "$REPO" cold-reviewer)"
 hook 0 "reviewer sorts the loop repo's branches, value after a space" "$(bash_in 'git branch --sort -committerdate' "$REPO" cold-reviewer)"
+hook 0 "reviewer lists the loop repo's branches in its own format" "$(bash_in "git branch --format '%(refname)'" "$REPO" cold-reviewer)"
+hook 2 "reviewer makes a branch with --sort <key> before its name" "$(bash_in 'git branch --sort refname review-merge abc123' "$REPO" cold-reviewer)"
+hook 2 "reviewer makes a branch with --format <x> before its name" "$(bash_in 'git branch --format x review-merge abc123' "$REPO" cold-reviewer)"
+hook_says "reviewer moves main with an exported GIT_DIR and -C its clone" "git branch here can make, move or delete" "$(bash_in "export GIT_DIR=$REPO/.git; git -C $rv_dir/real branch -f main abc123" "$REPO" cold-reviewer)"
+hook 2 "reviewer moves main with GIT_DIR set, then exported, in earlier segments" "$(bash_in "GIT_DIR=$REPO/.git; export GIT_DIR; git -C $rv_dir/real branch -f main abc123" "$REPO" cold-reviewer)"
 hook_says "reviewer clones with no target folder" "a clone with no target folder" "$(bash_in 'gh repo clone o/r' "$REPO" cold-reviewer)"
 hook_says "reviewer clones with no target, git flags after --" "a clone with no target folder" "$(bash_in 'gh repo clone o/r -- --branch loop/goal/task-1' "$REPO" cold-reviewer)"
 hook_says "reviewer clones into the loop's checkout" "a clone into the repo's working tree" "$(bash_in "gh repo clone o/r $REPO/sub" "$REPO" cold-reviewer)"

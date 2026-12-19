@@ -3120,8 +3120,9 @@ TREES_EOF
 # target folder, outside every working tree of the repo (the run's work/ folder
 # is in the git folder, so it passes). A branch write that names its repo
 # another way (--git-dir, --work-tree, GIT_DIR=, GIT_WORK_TREE=) is read as the
-# loop's repo, whatever -C says, and a clone's relative target is read from the
-# -C folder, where git puts it.
+# loop's repo, whatever -C says, as is any branch write in a command that names
+# one of those variables elsewhere (export GIT_DIR=...; git -C <clone> branch),
+# and a clone's relative target is read from the -C folder, where git puts it.
 check_reviewer_places() {
   local rws=$1 w prev="" after="" sub="" target="" dash=0 n=0 write=0 list=0 repo="" cdir="" pinned=0 common skip=0
   # [GIT_DIR=<dir>] git [-C <dir>] [--git-dir <dir>]... branch|clone ...
@@ -3148,12 +3149,13 @@ check_reviewer_places() {
       case "$sub" in
         branch)
           if [ "$skip" = 1 ]; then skip=0; continue; fi
+          # Their value is the next word; they don't put git branch into list mode.
           case "$w" in
-            --sort|--format) list=1; skip=1; continue ;;
+            --sort|--format) skip=1; continue ;;
           esac
           case "$w" in
             -d|-D|--delete|-m|-M|--move|-c|-C|--copy|-f|--force|-u|--set-upstream-to|--set-upstream-to=*|--unset-upstream|--edit-description|-t|--track|--track=*|--no-track|--create-reflog) write=1 ;;
-            -l|--list|--contains|--no-contains|--merged|--no-merged|--points-at|--sort|--format) list=1 ;;
+            -l|--list|--contains|--no-contains|--merged|--no-merged|--points-at) list=1 ;;
             --*) ;;
             -*) case "$w" in *[dDmMcCfut]*) write=1 ;; esac ;;
             *) n=$((n + 1)) ;;
@@ -3171,7 +3173,7 @@ check_reviewer_places() {
         *) break ;;
       esac
     done
-    if [ "$pinned" = 1 ]; then repo='$'; else repo=$cdir; fi
+    if [ "$pinned" = 1 ] || [ "$GIT_ENV" = 1 ]; then repo='$'; else repo=$cdir; fi
     if [ "$sub" = branch ] && { [ "$write" = 1 ] || { [ "$n" -gt 0 ] && [ "$list" = 0 ]; }; }; then
       case "$repo" in
         *'$'*|*'`'*|*'*'*|*'?'*) common=$COMMON ;;
@@ -3310,6 +3312,9 @@ if [ -n "$CMD" ]; then
   PROTECTED_MENTION=0
   WORKFLOW_MENTION=0
   printf '%s\n' "$TEXT" | grep -Eq '(^|[^[:alnum:]_-])(cd|pushd)([[:space:]]|$)' && MOVES=1
+  # A git variable set in one segment and read by git in a later one.
+  GIT_ENV=0
+  printf '%s\n' "$CMD" | grep -Eq '(^|[^[:alnum:]_])GIT_(DIR|WORK_TREE|COMMON_DIR)([^[:alnum:]_]|$)' && GIT_ENV=1
   while IFS= read -r seg; do
     [ -n "$seg" ] && check_segment "$seg"
   done <<SEG_EOF
