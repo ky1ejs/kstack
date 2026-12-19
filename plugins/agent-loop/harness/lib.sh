@@ -173,22 +173,60 @@ al_common_dir() {
 }
 
 AL_MARKER=""
+AL_COMMON=""
 
-# al_find_run_dir <cwd>: sets AL_RUN_DIR and AL_MARKER; returns 1 when no loop run is active.
+# al_find_run_dir <cwd>: sets AL_RUN_DIR, AL_MARKER and AL_COMMON, the git
+# common dir that holds the marker; returns 1 when no loop run is active. A
+# folder in a repo of its own under another repo's loop/ folder, such as a cold
+# reviewer's clone in <run-dir>/work/ (REVIEW.md step 4), finds that repo's run
+# (al_enclosing_loop_dir), so the hard stops hold inside the clone too. With
+# AGENT_LOOP_RUN_DIR, AL_COMMON stays empty.
 al_find_run_dir() {
   local cwd=$1 common marker
+  AL_COMMON=""
   if [ -n "${AGENT_LOOP_RUN_DIR:-}" ]; then
     AL_RUN_DIR=$AGENT_LOOP_RUN_DIR
     return 0
   fi
-  common=$(al_common_dir "$cwd") || return 1
-  [ -n "$common" ] || return 1
+  common=$(al_common_dir "$cwd") || common=""
+  if [ -z "$common" ] || [ ! -f "$common/loop/active" ]; then
+    common=$(al_enclosing_loop_dir "$cwd") || return 1
+  fi
   marker="$common/loop/active"
-  [ -f "$marker" ] || return 1
   AL_MARKER=$marker
+  # shellcheck disable=SC2034 # read by hard-stops.sh
+  AL_COMMON=$common
   AL_RUN_DIR=$(head -n 1 "$marker")
   [ -n "$AL_RUN_DIR" ] || AL_RUN_DIR="$common/loop"
   return 0
+}
+
+# al_enclosing_loop_dir <dir>: prints the git common dir whose loop/ folder
+# holds <dir> and has an active marker, going up one loop/ folder at a time
+# (issue 169). The folder above loop/ must be that repo's own git common dir,
+# so a work tree with a loop/active file of its own doesn't count. Returns 1
+# when there is none, or when <dir>'s path holds no loop/ folder, so a repo
+# elsewhere costs no git call. A run folder outside its repo's git common dir
+# isn't found this way: AGENT_LOOP_RUN_DIR names that one. Each step keeps a
+# trailing slash, so a run folder that is itself named loop (goal slug loop,
+# <common>/loop/loop/) still leaves <common>/loop/ for the next step.
+al_enclosing_loop_dir() {
+  local up dir common
+  up=$(cd "$1" 2>/dev/null && pwd -P) || return 1
+  up="$up/"
+  while :; do
+    case "$up" in */loop/*) ;; *) return 1 ;; esac
+    up="${up%/loop/*}/"
+    dir=${up%/}
+    dir=${dir:-/}
+    [ -f "${up}loop/active" ] || continue
+    common=$(al_common_dir "$dir") && [ -n "$common" ] || continue
+    common=$(cd "$common" 2>/dev/null && pwd -P) || continue
+    if [ "$common" = "$dir" ]; then
+      printf '%s' "$dir"
+      return 0
+    fi
+  done
 }
 
 # al_clean_value <key>: turns "- key: value [source]" lines into bare values.

@@ -1388,6 +1388,60 @@ hook 2 "reviewer clones into a variable folder" "$(bash_in 'gh repo clone o/r $D
 hook 0 "reviewer clones into a temp folder" "$(bash_in 'gh repo clone o/r /tmp/rv-160/repo' "$REPO" cold-reviewer)"
 hook 0 "an author still makes a branch in the loop's repo" "$(bash_in 'git branch loop/goal/task-2 abc123' "$REPO")"
 hook 0 "an author still clones with no target folder" "$(bash_in 'gh repo clone o/r' "$REPO")"
+# Issue 169: a hook whose cwd is inside the reviewer's plain clone (its own
+# .git, no marker) finds the run of the repo whose loop/ folder holds it, so
+# the hard stops hold there as they do in the loop's checkout.
+c169=$rv_dir/c169/repo
+mkdir -p "$rv_dir/c169" && git clone -q "$WORK/origin.git" "$c169" 2>/dev/null
+for a169 in "" cold-reviewer; do
+  t169="cwd in a clone under work/ (${a169:-no agent type})"
+  hook 2 "$t169: merge" "$(bash_in 'gh pr merge 7 --squash' "$c169" "$a169")"
+  hook_says "$t169: push to main by git -C the loop's repo" "Push to main" "$(bash_in "git -C $REPO push origin HEAD:main" "$c169" "$a169")"
+  hook_says "$t169: push to main from the clone" "Push to main" "$(bash_in 'git push origin HEAD:main' "$c169" "$a169")"
+  hook_says "$t169: remove the run's GOAL.md" "protected file" "$(bash_in "rm $RUN/GOAL.md" "$c169" "$a169")"
+  hook_says "$t169: the refusal names the loop repo's marker" "$REPO/.git/loop/active" "$(bash_in 'git push origin HEAD:main' "$c169" "$a169")"
+done
+hook_says "an author in a clone under work/: merge goes through the merge gate" "Merge gate failed for PR 7" "$(bash_in 'gh pr merge 7 --squash' "$c169" author)"
+hook_says "reviewer in its clone: approve" "no approvals" "$(bash_in 'gh pr review 7 --approve' "$c169" cold-reviewer)"
+hook_says "reviewer in its clone: merge" "no merges" "$(bash_in 'gh pr merge 7 --squash' "$c169" cold-reviewer)"
+hook_says "reviewer in its clone: move main in the loop's repo" "git branch here can make, move or delete" "$(bash_in "git -C $REPO branch -f main abc123" "$c169" cold-reviewer)"
+hook_says "reviewer in its clone: clone into the loop's checkout" "a clone into the repo's working tree" "$(bash_in "gh repo clone o/r $REPO/sub" "$c169" cold-reviewer)"
+# Its own work in the clone goes on as from the loop's checkout.
+hook 0 "reviewer in its clone: names its trial merge with -C the clone" "$(bash_in "git -C $c169 branch -f review-merge HEAD" "$c169" cold-reviewer)"
+hook 0 "reviewer in its clone: names its trial merge in the clone it is in" "$(bash_in 'git branch -f review-merge HEAD' "$c169" cold-reviewer)"
+hook 0 "reviewer in its clone: reads with git" "$(bash_in 'git log --oneline -5 && git diff origin/main...HEAD' "$c169" cold-reviewer)"
+hook 0 "reviewer in its clone: runs the tests" "$(bash_in 'bash tests/run.sh' "$c169" cold-reviewer)"
+hook 0 "reviewer in its clone: removes its scratch folder" "$(bash_in "rm -rf $rv_dir/c169" "$c169" cold-reviewer)"
+# A run folder that is itself named loop (goal slug loop, the default
+# <common>/loop/loop/) is found from a clone under its work/ folder too.
+git init -q -b main "$WORK/slug-loop"
+sl_run=$WORK/slug-loop/.git/loop/loop
+mkdir -p "$sl_run/work/task-1/review-1"
+printf '# Goal: loop\n' > "$sl_run/GOAL.md"
+echo "$sl_run" > "$WORK/slug-loop/.git/loop/active"
+sl_clone=$sl_run/work/task-1/review-1/repo
+git clone -q "$WORK/origin.git" "$sl_clone" 2>/dev/null
+for a169 in "" cold-reviewer; do
+  t169="cwd in a clone under the work/ folder of a run named loop (${a169:-no agent type})"
+  hook 2 "$t169: merge" "$(bash_in 'gh pr merge 7 --squash' "$sl_clone" "$a169")"
+  hook_says "$t169: push to main from the clone" "Push to main" "$(bash_in 'git push origin HEAD:main' "$sl_clone" "$a169")"
+  hook_says "$t169: push to main by git -C the loop's repo" "Push to main" "$(bash_in "git -C $WORK/slug-loop push origin HEAD:main" "$sl_clone" "$a169")"
+  hook_says "$t169: the refusal names that repo's marker" "$WORK/slug-loop/.git/loop/active" "$(bash_in 'git push origin HEAD:main' "$sl_clone" "$a169")"
+done
+hook_says "reviewer in a clone under a run named loop: approve" "no approvals" "$(bash_in 'gh pr review 7 --approve' "$sl_clone" cold-reviewer)"
+hook 0 "reviewer in a clone under a run named loop: reads with git" "$(bash_in 'git log --oneline -5' "$sl_clone" cold-reviewer)"
+rm -rf "$WORK/slug-loop"
+# Only a repo whose own git folder holds the marker counts. A repo elsewhere,
+# one under a loop/ folder of a repo with no marker, and one under a work
+# tree's loop/ folder that holds a file named active behave as before.
+mkdir -p "$WORK/loop/n1" && git init -q -b main "$WORK/loop/n1"
+hook 0 "no run: a repo under a folder named loop" "$(bash_in 'git push origin main' "$WORK/loop/n1")"
+git init -q -b main "$WORK/nomark"
+mkdir -p "$WORK/nomark/.git/loop/runs/goal/work/r" && git init -q -b main "$WORK/nomark/.git/loop/runs/goal/work/r/repo"
+hook 0 "no run: a clone under the loop/ folder of a repo with no marker" "$(bash_in 'git push origin main' "$WORK/nomark/.git/loop/runs/goal/work/r/repo")"
+mkdir -p "$WORK/nomark/loop/sub" && echo "$RUN" > "$WORK/nomark/loop/active" && git init -q -b main "$WORK/nomark/loop/sub"
+hook 0 "no run: a repo under a work tree's loop/ folder with an active file" "$(bash_in 'git push origin main' "$WORK/nomark/loop/sub")"
+rm -rf "$WORK/loop" "$WORK/nomark"
 rm -rf "$rv_dir"
 hook 0 "reviewer writes its review body by heredoc" "$(bash_in "cat > /tmp/review.json <<'JSON'
 {\"body\": \"npm run deploy is risky <!-- loop-review: {} -->\"}
