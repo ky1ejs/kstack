@@ -195,8 +195,9 @@ WORD_AWK='{ s = $0; while ((i = index(s, w)) > 0) { b = substr(s, i - 1, 1); a =
 
 # unproduced_checks <required checks JSON>: the contexts of required checks that
 # no workflow in $WORK/wf/ seems to produce, one per line. A check counts as
-# produced when a job's id or name gives it (a matrix job adds " (...)", a
-# reusable workflow's job " / ..."), or when a workflow that can write statuses
+# produced when a job's id or name gives it, whole or after cutting what a matrix
+# job adds (" (...)") or a reusable workflow's job adds (" / ..."), since a job's
+# own name may hold either, or when a workflow that can write statuses
 # or check runs names it. Checks pinned to an app other than GitHub Actions are
 # left out: something else sets them.
 unproduced_checks() {
@@ -212,7 +213,7 @@ unproduced_checks() {
       base=$c
       case "$base" in *" ("*")") base=${base% (*} ;; esac
       base=${base%% / *}
-      if awk -F '\t' -v n="$base" '$2 == n { f = 1 } $1 == "name" && index($2, "${{") > 1 && index(n, substr($2, 1, index($2, "${{") - 1)) == 1 { f = 1 } END { exit !f }' "$names"; then
+      if awk -F '\t' -v c="$c" -v n="$base" '$2 == c || $2 == n { f = 1 } $1 == "name" && index($2, "${{") > 1 && index(c, substr($2, 1, index($2, "${{") - 1)) == 1 { f = 1 } END { exit !f }' "$names"; then
         continue
       fi
       for f in "$WORK"/wf/*; do
