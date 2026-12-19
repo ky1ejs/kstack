@@ -78,7 +78,7 @@ Recommended: the [`engineering`](../engineering/README.md) plugin. Intake reads 
 
 ## How the harness turns on
 
-The hooks do nothing in a repo until a run is active there, so the plugin is safe to leave installed. At intake the parent writes the run's settings to `<run-dir>/GOAL.md`, then the run folder's path to `<git-common-dir>/loop/active`. From then on the hook enforces the hard stops in that repo and every worktree of it, and the run can't change its own settings or remove the marker.
+The hooks do nothing in a repo until a run is active there, so the plugin is safe to leave installed. At intake the parent writes the run's settings to `<run-dir>/GOAL.md`, then the run folder's path to `<git-common-dir>/loop/active`. From then on the hook enforces the hard stops in that repo and every worktree of it, and in any repo nested in its git folder's `loop/` folder, such as a cold reviewer's clone under the run's `work/` folder. The run can't change its own settings or remove the marker.
 
 To end a run's enforcement, remove the marker yourself:
 

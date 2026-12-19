@@ -138,7 +138,10 @@ case "$TOOL" in
 esac
 
 PATCH=${PATCH:-}
-COMMON=$(al_common_dir "$CWD")
+# The loop repo's git common dir: the one that holds the marker, which for a
+# clone under the run's work/ folder is the enclosing repo's, not the clone's
+# (al_find_run_dir). With AGENT_LOOP_RUN_DIR, the cwd's repo.
+COMMON=${AL_COMMON:-$(al_common_dir "$CWD")}
 # The run's state: the marker, its folder and the run folder.
 STATE_PATHS="$COMMON/loop/active
 $COMMON/loop
@@ -3429,9 +3432,10 @@ download_to_gate() {
   return 1
 }
 
-# in_loop_tree <abs path>: the path is in a working tree of the cwd's repo
+# in_loop_tree <abs path>: the path is in a working tree of the loop's repo
 # (its checkout or one of its worktrees), and not inside its git folder,
-# where the run's work/ folder lives.
+# where the run's work/ folder lives. The trees are listed from COMMON, so a
+# cwd in a clone under work/ still sees the loop's checkout.
 in_loop_tree() {
   local p=$1 t
   [ -n "$COMMON" ] || return 1
@@ -3440,7 +3444,7 @@ in_loop_tree() {
     [ -n "$t" ] || continue
     case "$p/" in "${t%/}"/*) return 0 ;; esac
   done <<TREES_EOF
-$(git -C "$CWD" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
+$(git -C "$COMMON" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
 TREES_EOF
   return 1
 }
