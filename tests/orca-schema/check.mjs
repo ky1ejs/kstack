@@ -51,6 +51,7 @@ const SHELL_INPUTS = {
 const JSON_FIELDS = {
   'ChangeEvent.data': {
     authorLabel: "a COMMENT_ADDED event's data, as Orca's docs/webhooks.md lists it",
+    updatedAt: "a TASK_CHANGED, PROJECT_CHANGED or DECISION_CHANGED event's data, as Orca's docs/webhooks.md lists it",
   },
 };
 
