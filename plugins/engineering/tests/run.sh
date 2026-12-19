@@ -464,6 +464,34 @@ printf 'jobs:\n  a:\n    outputs:\n      dead-code: ${{ steps.dead-code.outputs.
 commit_all "$R"
 expect "a dead-code output and step id don't count for Go" 1 "$D" "$R"
 
+# An apostrophe in a plain YAML value opens no quote, so the comment after it
+# is still a comment.
+dc_ts_go "pnpm knip"
+printf 'jobs:\n  a:\n    steps:\n      - run: pnpm knip\n        with:\n          note: the team'"'"'s run # make dead-code later\n' >"$R/.github/workflows/ci.yml"
+commit_all "$R"
+expect "a comment after an apostrophe in a plain value doesn't count for Go" 1 "$D" "$R"
+for cmd in "pnpm knip; echo don't # make dead-code" "pnpm knip; echo 'it is # open # make dead-code"; do
+  dc_ts_go "$cmd"
+  expect "a comment after a quote that opens nothing doesn't count for Go: $cmd" 1 "$D" "$R"
+done
+dc_ts_go "echo \"it's\" # note && make dead-code"
+expect "a comment after a closed quote holding an apostrophe is still dropped" 1 "$D" "$R"
+dc_ts_go "echo \"it's #1\" && make dead-code"
+expect "an apostrophe inside double quotes keeps the # in them" 0 "$D" "$R"
+
+# Reading or setting an output named dead-code isn't a checker.
+dc_ts_go "pnpm knip"
+# shellcheck disable=SC2016 # ${{ }} is the workflow's expression, not shell
+printf 'jobs:\n  scan:\n    outputs:\n      dead-code: ${{ steps.check.outputs.dead-code }}\n    steps:\n      - id: check\n        run: pnpm knip\n  report:\n    needs: scan\n    steps:\n      - run: echo "${{ needs.scan.outputs.dead-code }}"\n      - run: echo ${{ steps.check.outputs.dead-code }}\n      - run: echo "dead-code=true" >> "$GITHUB_OUTPUT"\n' >"$R/.github/workflows/ci.yml"
+commit_all "$R"
+expect "reading or setting a dead-code output doesn't count for Go" 1 "$D" "$R"
+
+# A job whose id is outputs is a job, not an outputs: block.
+dc_ts_go "pnpm knip"
+printf 'jobs:\n  lint:\n    steps:\n      - run: pnpm knip\n  outputs:\n    runs-on: x\n    outputs:\n      dead-code: x\n    steps:\n      - run: make dead-code\n' >"$R/.github/workflows/ci.yml"
+commit_all "$R"
+expect "a job whose id is outputs is read" 0 "$D" "$R"
+
 dc_repo
 mkdir -p "$R/café/app"
 printf '{ "name": "app", "scripts": { "build": "x" } }\n' >"$R/café/app/package.json"
@@ -1193,17 +1221,17 @@ expect "--drop-check with no name" 3 "$G" --repo o/r --update-ruleset 1 --drop-c
 
 # The audit warns about a required check nothing produces, without failing for it.
 good_repo
-fix repos/o/r/rules/branches/main '[{"type": "deletion", "ruleset_id": 1, "ruleset_source_type": "Repository"}, {"type": "non_fast_forward", "ruleset_id": 1, "ruleset_source_type": "Repository"}, {"type": "pull_request", "ruleset_id": 1, "ruleset_source_type": "Repository", "parameters": {"required_approving_review_count": 1, "dismiss_stale_reviews_on_push": true, "require_last_push_approval": true, "required_review_thread_resolution": true}}, {"type": "required_status_checks", "ruleset_id": 1, "ruleset_source_type": "Repository", "parameters": {"required_status_checks": [{"context": "review-gate", "integration_id": 15368}, {"context": "build"}, {"context": "loop-review"}, {"context": "test (ubuntu-latest, 22)"}, {"context": "Lint app"}, {"context": "Unit macos"}, {"context": "call / inner"}, {"context": "lint"}, {"context": "deploy", "integration_id": 42}, {"context": "verdict"}]}}]'
+fix repos/o/r/rules/branches/main '[{"type": "deletion", "ruleset_id": 1, "ruleset_source_type": "Repository"}, {"type": "non_fast_forward", "ruleset_id": 1, "ruleset_source_type": "Repository"}, {"type": "pull_request", "ruleset_id": 1, "ruleset_source_type": "Repository", "parameters": {"required_approving_review_count": 1, "dismiss_stale_reviews_on_push": true, "require_last_push_approval": true, "required_review_thread_resolution": true}}, {"type": "required_status_checks", "ruleset_id": 1, "ruleset_source_type": "Repository", "parameters": {"required_status_checks": [{"context": "review-gate", "integration_id": 15368}, {"context": "build"}, {"context": "loop-review"}, {"context": "test (ubuntu-latest, 22)"}, {"context": "Lint app"}, {"context": "Unit macos"}, {"context": "call / inner"}, {"context": "Build (release)"}, {"context": "Lint / format"}, {"context": "lint"}, {"context": "deploy", "integration_id": 42}, {"context": "verdict"}]}}]'
 fix 'repos/o/r/contents/.github/workflows?ref=main' '[{"type": "file", "name": "ci.yml", "path": ".github/workflows/ci.yml"}, {"type": "file", "name": "review-gate.yml", "path": ".github/workflows/review-gate.yml"}, {"type": "file", "name": "notes.yml", "path": ".github/workflows/notes.yml"}]'
 # shellcheck disable=SC2016 # workflow text, not shell
-fix_file .github/workflows/ci.yml 'on: pull_request\npermissions:\n  contents: read\njobs:\n  build:\n    runs-on: ubuntu-latest\n  test:\n    strategy:\n      matrix:\n        os: [ubuntu-latest]\n    steps:\n      - name: lint\n  "lint-job":\n    name: "Lint app" # the check'"'"'s name\n  unit:\n    name: Unit ${{ matrix.os }}\n  call:\n    uses: ./.github/workflows/inner.yml\n'
+fix_file .github/workflows/ci.yml 'on: pull_request\npermissions:\n  contents: read\njobs:\n  build:\n    runs-on: ubuntu-latest\n  test:\n    strategy:\n      matrix:\n        os: [ubuntu-latest]\n    steps:\n      - name: lint\n  "lint-job":\n    name: "Lint app" # the check'"'"'s name\n  unit:\n    name: Unit ${{ matrix.os }}\n  call:\n    uses: ./.github/workflows/inner.yml\n  release:\n    name: Build (release)\n  format:\n    name: Lint / format\n'
 fix_file .github/workflows/notes.yml 'on: push\npermissions:\n  contents: read\njobs:\n  echo:\n    steps:\n      - run: echo loop-review verdict\n'
 expect "a required check nothing produces is a warning" 0 "$G" --repo o/r
 expect_out "names the check" "warning: required check loop-review: no workflow on main seems to produce it"
 expect_out "names a step's name that isn't a job" "warning: required check lint: no workflow on main seems to produce it"
 expect_out "names a word in a workflow that sets no status" "warning: required check verdict:"
 expect_out "says how to drop it" "drop it with --update-ruleset 1 --drop-check \"loop-review\""
-for c in "review-gate" "build" "test (ubuntu-latest, 22)" "Lint app" "Unit macos" "call / inner" "deploy"; do
+for c in "review-gate" "build" "test (ubuntu-latest, 22)" "Lint app" "Unit macos" "call / inner" "Build (release)" "Lint / format" "deploy"; do
   if grep -Fq "warning: required check $c:" "$WORK/out"; then FAILS=$((FAILS + 1)); echo "FAIL: warned about $c"; cat "$WORK/out"; else PASS=$((PASS + 1)); fi
 done
 fix_file .github/workflows/notes.yml 'on: push\npermissions:\n  contents: read\njobs:\n  status:\n    permissions:\n      statuses: write\n    steps:\n      - run: gh api repos/o/r/statuses/x -f context=loop-review\n'
