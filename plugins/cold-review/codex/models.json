@@ -1,5 +1,6 @@
 {
   "orchestrator": "astra",
   "strong": "gpt-6.2-sol",
-  "fast": "gpt-6-luna"
+  "fast": "gpt-6-luna",
+  "run_parent": "strong"
 }

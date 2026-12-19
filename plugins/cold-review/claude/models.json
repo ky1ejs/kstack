@@ -1,5 +1,6 @@
 {
   "orchestrator": "fable",
   "strong": "opus",
-  "fast": "sonnet"
+  "fast": "sonnet",
+  "run_parent": "strong"
 }

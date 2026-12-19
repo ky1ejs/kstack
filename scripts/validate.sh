@@ -21,6 +21,9 @@
 #     held, so a default change that leaves out the outgoing value fails.
 #   - agent-loop's merge gate and loop-review CI job compare a PR's changes
 #     with the same jq filter and test
+#   - each provider's models.json holds the tiers and the run_parent tier
+#     (scripts/reviewer-models.sh), and agent-loop's GOAL.template.md lists
+#     every key of it under Models, so the goal's tier snapshot records each
 #
 # Usage: scripts/validate.sh [base-ref]. Needs jq. CI passes the pull
 # request's base (or HEAD~1 on main). With no base ref, it compares with the
@@ -347,6 +350,23 @@ if [ "$(printf '%s\n' "$gate_filter" | grep -c .)" != 2 ] || [ "$(printf '%s\n' 
   err "agent-loop: can't find the compare filter and same_changes test, once each, in harness/review-verdict.sh or templates/ci/loop-review.yml"
 elif [ "$gate_filter" != "$ci_filter" ]; then
   err "agent-loop: harness/review-verdict.sh and templates/ci/loop-review.yml compare the PR's changes with different jq filters or same_changes tests"
+fi
+
+# agent-loop: GOAL.template.md's Models section lists every key a provider's
+# models.json holds, so a tier added there, such as run_parent, is recorded in
+# each goal's tier snapshot.
+goal_template=plugins/agent-loop/skills/agent-loop/GOAL.template.md
+if [ -f "$goal_template" ]; then
+  models_section=$(awk '/^### Models$/ { on = 1; next } on && /^#/ { exit } on { print }' "$goal_template")
+  for provider_models in plugins/cold-review/*/models.json; do
+    while IFS= read -r tier; do
+      [ -n "$tier" ] || continue
+      printf '%s\n' "$models_section" | grep -Fq -- "- \`$tier\`" ||
+        err "$goal_template: the Models section should list \`$tier\` from $provider_models"
+    done <<EOF_TIERS
+$(jq -r 'keys[]' "$provider_models")
+EOF_TIERS
+  done
 fi
 
 if [ "$ERRORS" -gt 0 ]; then
