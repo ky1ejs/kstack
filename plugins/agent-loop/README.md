@@ -52,6 +52,8 @@ How a tracker holds the loop (goal, tasks, decisions, links, statuses, loop stat
 
 From 0.15.36, the Orca guide keeps each task's loop state in Orca's task metadata and the task and round logs in Orca comments, and guards owner-dependent writes with `ifUpdatedAt`, so the loop no longer rewrites whole descriptions or reads a task back after each write. It needs an Orca with comments and task metadata (`ky1ejs/orca` at `ee9828e` or later). A run started on an earlier version carries on: before its first run on 0.15.36 reads any loop state, the parent moves every task's `loop-state:` line into metadata and marks the goal task once it is done, and older `## Log` and `## Rounds` sections stay where they are.
 
+From 0.15.49, the loop's notes on Orca decision records are comments on the decision, and acknowledging its answer marks it read, so the decider sees on the decision what the loop did. It needs an Orca with acknowledgements (`ky1ejs/orca` at `31a9f4b` or later) for decision records; on an older one, a new goal uses decision tasks. A goal started earlier keeps reading the `## Decisions` lines in its project's description and adds new notes as comments, plus the `Recorded:` or `No longer needed:` line that closes each decision raised there.
+
 ## Requirements
 
 The [`cold-review`](../cold-review/README.md) plugin, installed beside this one: its skill is the reviewer's brief, and it ships the Claude Code reviewer agent. The manifests declare no dependency on it, since whether each client reads one isn't checked, so install both; the loop stops before intake if the `cold-review` skill is missing.
