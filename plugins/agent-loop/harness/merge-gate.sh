@@ -260,18 +260,28 @@ join_lines() { awk 'NF { printf "%s%s", (n++ ? ", " : ""), $0 }'; }
 # release, deploy or upload job that runs only after a merge, is reported and
 # doesn't hold merges; LOOP.md ("Watching main") raises a decision for it.
 # Where the required checks can't be read, every failed check holds merges,
-# as before, and the refusal says so.
+# as before, and the refusal says so. So does a failed read of the checks on
+# the PR merged into main: it can't show that a check is report-only.
 rules_note=""
 report_only=""
 if [ -n "$main_bad" ]; then
   on_pr=$(printf '%s' "$checks" | awk -F'\t' 'NF && $2 != "SKIPPED" { print $1 }')
-  ! al_main_merged_checks "$host" "$repo" "$base" \
-    || on_pr=$(printf '%s\n%s\n' "$on_pr" "$AL_MAIN_MERGED_CHECKS")
+  merged_read=yes
+  if al_main_merged_checks "$host" "$repo" "$base"; then
+    on_pr=$(printf '%s\n%s\n' "$on_pr" "$AL_MAIN_MERGED_CHECKS")
+  elif [ $? = 2 ]; then
+    merged_read=no
+  fi
   al_main_required "$host" "$repo" "$base" \
     || rules_note=" Couldn't read the checks $base's rules require on pull requests, or they require none, so every failed check on $base holds merges."
   al_main_split "$main_bad" "$on_pr"
   main_bad=$AL_MAIN_GATING
   report_only=$AL_MAIN_REPORT
+  if [ "$merged_read" = no ] && [ -n "$report_only" ]; then
+    main_bad=$(printf '%s\n%s\n' "$main_bad" "$report_only" | awk 'NF')
+    report_only=""
+    rules_note="$rules_note Couldn't read the checks that ran on the PR merged into $base, so every failed check on $base holds merges."
+  fi
 fi
 if [ -n "$main_bad" ]; then
   if [ "$main_fix" = true ]; then
