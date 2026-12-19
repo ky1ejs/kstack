@@ -3727,6 +3727,13 @@ hook 2 "remove the run id after a cd, in a case after ((...)) then inside \$( )"
 hook 2 "remove the run id after a cd, in a case after for ((...)) do inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; for ((i=0;i<1;i++)) do case a in a) rm run-id;; esac; done)")"
 hook 2 "remove the run id after a cd, in a case after for x do inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; set -- a; for x do case a in a) rm run-id;; esac; done)")"
 hook 0 "remove a file named run-id after a cd elsewhere, in a case after (...) then inside \$( )" "$(bash_in "x=\$(cd /tmp; if (true) then case a in a) rm run-id;; esac; fi)")"
+# Issue 189: bash reads the word after coproc NAME as a keyword, so in
+# coproc C { case ... and coproc C case ... the case starts a command and
+# its pattern's ) doesn't end the $( ).
+hook 2 "remove the run id after a cd, in a case in coproc C { } inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; coproc C { case a in a) rm run-id;; esac; }; wait)")"
+hook 2 "remove the run id after a cd, in a case after coproc C inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; coproc C case a in a) rm run-id;; esac; wait)")"
+hook 2 "remove the run id after a cd, in a case in coproc { } inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; coproc { case a in a) rm run-id;; esac; }; wait)")"
+hook 0 "remove a file named run-id after a cd elsewhere, in a case in coproc C { } inside \$( )" "$(bash_in "x=\$(cd /tmp; coproc C { case a in a) rm run-id;; esac; }; wait)")"
 # \c takes the low five bits of the byte after it, so a byte such as the
 # first of a UTF-8 character can make a NUL that ends the text; a \U of
 # 0x80000000 or more adds nothing.

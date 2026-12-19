@@ -599,9 +599,10 @@ function kw(s, n, j, w,   e) {
 # cmdpos: the word at j starts a command (b is the opening parenthesis);
 # after the ) of a case pattern too, when cs is set. So does a word after
 # then, do, else or elif, and after a keyword that takes a command (if,
-# while, until, {, !, time, time -p, coproc) when that keyword itself starts
-# a command, and a function body: the word after f(), f ( ) or function f,
-# with or without its (), when f is the name of a function being defined.
+# while, until, {, !, time, time -p, coproc, and coproc NAME) when that
+# keyword itself starts a command, and a function body: the word after f(),
+# f ( ) or function f, with or without its (), when f is the name of a
+# function being defined.
 function cmdpos(s, j, b, cs,   k, e, c, w) {
   k = j - 1
   while (k > b && substr(s, k, 1) ~ /[ \t]/) k--
@@ -635,8 +636,16 @@ function cmdpos(s, j, b, cs,   k, e, c, w) {
   # them as keywords straight after a compound command too: (...) then,
   # { ...; } then, [[ ... ]] then, ((...)) then, for ((...)) do and for x do.
   if (w ~ /^(then|do|else|elif)$/) return 1
-  if (w !~ /^(if|while|until|[{]|!|time|coproc)$/) return 0
-  return cmdpos(s, k + 1, b, cs)
+  if (w ~ /^(if|while|until|[{]|!|time|coproc)$/) return cmdpos(s, k + 1, b, cs)
+  # coproc NAME compound-command: bash reads the word after coproc and one
+  # more word as a keyword, so in coproc C { or coproc C case the { or case
+  # starts a command when coproc does.
+  e = k
+  while (e > b && substr(s, e, 1) ~ /[ \t]/) e--
+  if (e == k || e <= b) return 0
+  k = e
+  while (k > b && substr(s, k, 1) !~ /[ \t\n;&|()]/) k--
+  return substr(s, k + 1, e - k) == "coproc" && cmdpos(s, k + 1, b, cs)
 }
 # fname: the word at j follows the keyword function, and that keyword starts
 # a command, so the word is the name of a function being defined.
