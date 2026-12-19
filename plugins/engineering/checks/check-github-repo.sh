@@ -32,6 +32,7 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 TEMPLATES="$HERE/../templates/github"
 ACTIONS_APP=15368 # the GitHub Actions app, which sets review-gate
+TAB=$(printf '\t')
 
 REPO=""
 CHECKS=""
@@ -189,26 +190,40 @@ unproduced_hint() {
   fi
 }
 
+# unproduced_warning <context> <source> <ruleset ID> <"waits" or "would wait">:
+# the warning for a required check no workflow seems to produce. A check open to
+# any source ("any") may be set by another app or service, such as CircleCI,
+# Codecov or Vercel, so its warning doesn't claim that every pull request waits.
+unproduced_warning() {
+  if [ "$2" = any ]; then
+    echo "warning: required check $1: no workflow on $BRANCH seems to produce it; unless another app or service sets it, every pull request $4 for it; $(unproduced_hint "$1" "$3")"
+  else
+    echo "warning: required check $1: no workflow on $BRANCH seems to produce it, so every pull request $4 for it; $(unproduced_hint "$1" "$3")"
+  fi
+}
+
 # Whether a word appears in a file on its own, not as part of a longer name.
 # shellcheck disable=SC2016 # awk's own variables
 WORD_AWK='{ s = $0; while ((i = index(s, w)) > 0) { b = substr(s, i - 1, 1); a = substr(s, i + length(w), 1); if ((i == 1 || b !~ /[[:alnum:]_.-]/) && (a == "" || a !~ /[[:alnum:]_.-]/)) { found = 1; exit } s = substr(s, i + 1) } } END { exit !found }'
 
 # unproduced_checks <required checks JSON>: the contexts of required checks that
-# no workflow in $WORK/wf/ seems to produce, one per line. A check counts as
+# no workflow in $WORK/wf/ seems to produce, one per line, each followed by a tab
+# and "any" when any app may set it or "actions" when it is pinned to GitHub
+# Actions. A check counts as
 # produced when a job's id or name gives it, whole or after cutting what a matrix
 # job adds (" (...)") or a reusable workflow's job adds (" / ..."), since a job's
 # own name may hold either, or when a workflow that can write statuses
 # or check runs names it. Checks pinned to an app other than GitHub Actions are
 # left out: something else sets them.
 unproduced_checks() {
-  local names c base f
+  local names c src base f
   names="$WORK/wf.names"
   : >"$names"
   for f in "$WORK"/wf/*; do
     [ -f "$f" ] && awk "$JOBS_AWK" "$f" >>"$names"
   done
-  printf '%s' "$1" | jq -r --argjson app "$ACTIONS_APP" '.[] | select(.integration_id == null or .integration_id == $app) | .context' | awk '!seen[$0]++' \
-    | while IFS= read -r c; do
+  printf '%s' "$1" | jq -r --argjson app "$ACTIONS_APP" '.[] | select(.integration_id == null or .integration_id == $app) | "\(.context)\t\(if .integration_id == null then "any" else "actions" end)"' | awk -F '\t' '!seen[$1]++' \
+    | while IFS="$TAB" read -r c src; do
       [ -n "$c" ] || continue
       base=$c
       case "$base" in *" ("*")") base=${base% (*} ;; esac
@@ -221,7 +236,7 @@ unproduced_checks() {
         grep -Eq '^[[:space:]]*(statuses|checks):[[:space:]]*write|write-all' "$f" || continue
         if sed 's/#.*//' "$f" | awk -v w="$c" "$WORD_AWK"; then continue 2; fi
       done
-      printf '%s\n' "$c"
+      printf '%s\t%s\n' "$c" "$src"
     done
 }
 
@@ -320,8 +335,8 @@ if [ -n "$UPDATE" ]; then
     echo "warning: couldn't read every workflow on the default branch, so required checks weren't compared with them" >&2
   else
     unproduced_checks "$(printf '%s\n' "$RESULT" | jq -c '[.ruleset.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]]')" \
-      | while IFS= read -r c; do
-        echo "warning: required check $c: no workflow on $BRANCH seems to produce it, so every pull request would wait for it; $(unproduced_hint "$c" "$UPDATE")" >&2
+      | while IFS="$TAB" read -r c src; do
+        unproduced_warning "$c" "$src" "$UPDATE" "would wait" >&2
       done
   fi
   exit 0
@@ -807,11 +822,12 @@ else
   unknown "workflows (couldn't list .github/workflows)"
 fi
 
-# A required check that no workflow produces never reports, so every pull
-# request waits for it: often a check whose workflow was replaced or deleted.
+# A required check that no workflow produces never reports, unless another app
+# or service sets it, so every pull request waits for it: often a check whose
+# workflow was replaced or deleted.
 if [ -n "$REQUIRED" ] && [ "$wf_state" != 1 ] && [ ! -s "$WORK/wf.bad" ]; then
-  unproduced_checks "$REQUIRED" | while IFS= read -r c; do
-    echo "warning: required check $c: no workflow on $BRANCH seems to produce it, so every pull request waits for it; $(unproduced_hint "$c" "$OWN_RULESET")"
+  unproduced_checks "$REQUIRED" | while IFS="$TAB" read -r c src; do
+    unproduced_warning "$c" "$src" "$OWN_RULESET" waits
   done
 fi
 

@@ -9,10 +9,10 @@ Pillar's agent guidance said "Do not edit workflows under `.github/workflows`", 
 ## Choice
 
 - Where a repo's agent guidance restricts changes to CI, it words the rule as an ask: an agent doesn't change a workflow without the repo owner's yes, recorded in a decision record that names the workflow and the change (`any-tech.md`, CI).
-- The only files banned outright are those that decide whether a pull request may merge: on GitHub, the review gate's `review-gate.yml`, `pr-events.yml` and `.github/scripts/review-gate.cjs`, and any other workflow that sets a check standing in for a review (`github.md`, GitHub Actions, which gives example wording).
+- The only files banned outright are those that decide whether a pull request may merge: on GitHub, the review gate's `review-gate.yml`, `pr-events.yml` and `.github/scripts/review-gate.cjs`, and any other workflow that sets a check standing in for a review (`github.md`, GitHub Actions, which gives example wording). Every repo with the gate carries this ban in its agent guidance, whether or not it restricts other workflows; the setup adds it in the pull request that adds the gate (`github-setup.md`, step 4).
 - A workflow's header comment that mentions the rule points to the guidance file instead of repeating the sentence. The engineering templates' headers don't restate it.
 - The dead code, API and CI rules say they need a workflow, so an agent adopting one in a repo that restricts CI asks for the yes when it takes on the work, not when it reaches the workflow (`SKILL.md`, Required rules).
-- This is a default for how guidance is worded, not a fifth required rule, and it doesn't add a restriction a repo doesn't have.
+- The ask is a default for how guidance is worded, not a fifth required rule, and it doesn't restrict workflows in a repo whose guidance doesn't. The gate ban is part of the gate's setup, not of that default.
 
 ## Reason
 

@@ -2,7 +2,7 @@
 
 Date: 2026-12-18
 
-Supersedes the part of 0016 that has `check-copies.sh` print a command that shows a copy's diff.
+Supersedes the part of [0016](0016-engineering-copies-name-their-source.md) that has `check-copies.sh` print a command that shows a copy's diff.
 
 ## Context
 
