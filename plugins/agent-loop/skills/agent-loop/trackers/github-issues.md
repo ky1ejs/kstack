@@ -24,7 +24,7 @@ Sub-issue and dependency endpoints take the issue's numeric `id`, not its `numbe
 
 ## Setup at intake
 
-Create the labels if they don't exist (`gh label create <name> -R <owner>/<repo>`): `goal`, the goal's slug, `needs-human`, `loop-read`, `follow-up`, `sweep`, `main-fix`, `loop-owned`, `loop:ready`, `loop:blocked`, `loop:in-progress`, `loop:in-review`, and `size:small` and `size:large`. With a Projects board, skip the `loop:` and `size:` labels: the board's fields hold them (`github-projects.md`). Creating a label in the loop's own tracker repo is part of creating this goal's items; in another team's repo, ask first.
+Create the labels if they don't exist (`gh label create <name> -R <owner>/<repo>`): `goal`, the goal's slug, `needs-human`, `loop-read`, `follow-up`, `sweep`, `sweep-area`, `main-fix`, `loop-owned`, `loop:ready`, `loop:blocked`, `loop:in-progress`, `loop:in-review`, and `size:small` and `size:large`. With a Projects board, skip the `loop:` and `size:` labels: the board's fields hold them (`github-projects.md`). Creating a label in the loop's own tracker repo is part of creating this goal's items; in another team's repo, ask first.
 
 ## The goal
 
@@ -34,7 +34,7 @@ An issue labelled `goal` and the goal's slug, titled `Goal: <the goal>`. Its des
 
 - An issue labelled with the goal's slug and its size (with a board, its Size field instead), then added as a sub-issue of the goal issue: `gh api repos/<owner>/<repo>/issues/<goal-number>/sub_issues -F sub_issue_id=<task-id>`.
 - **Follow-ups:** also labelled `follow-up` and linked as blocked by the origin task. Their description names the origin task and the review thread. The goal issue is the parent's alone, so an author that creates a follow-up doesn't add it there: the parent adds it as a sub-issue of the goal issue (not of its origin task) when it checks the author's work or at its next reconcile.
-- **The sweep task** (`LOOP.md` step 8): an issue titled `Sweep`, labelled with the goal's slug, `sweep` and `loop:blocked`, and a sub-issue of the goal issue. Each entry is an issue comment on it (`gh issue comment <n> -R <owner>/<repo> --body-file <file>`), which an author may post. Its area tasks are issues labelled `sweep`, sub-issues of the goal issue, whose description names the sweep issue. Closing it as not planned is its cancelled state under `follow-ups: list`.
+- **The sweep task** (`LOOP.md` step 8): an issue titled `Sweep`, labelled with the goal's slug, `sweep` and `loop:blocked`, and a sub-issue of the goal issue. Each entry is an issue comment on it (`gh issue comment <n> -R <owner>/<repo> --body-file <file>`), which an author may post. Its area tasks are issues labelled `sweep-area`, never `sweep`, sub-issues of the goal issue, whose description names the sweep issue. Closing it as not planned is its cancelled state under `follow-ups: list`.
 
 ## Comments
 
@@ -58,12 +58,12 @@ A decision is an issue:
 **Checking for answers.** The cadence check (`LOOP.md`, "Checking for answers") lists the goal's closed decisions and keeps those without `loop-read`:
 
 ```
-gh issue list -R <owner>/<repo> --label needs-human --label <goal-slug> --state closed --limit 200 --json number,stateReason,labels --jq '[.[] | select(all(.labels[]; .name != "loop-read")) | {number, stateReason}]'
+gh issue list -R <owner>/<repo> --label needs-human --label <goal-slug> --state closed --limit 200 --json number,stateReason,closedAt,labels --jq '[.[] | select(all(.labels[]; .name != "loop-read")) | {number, stateReason, closedAt}]'
 ```
 
-`[]` means nothing to read. Each number it prints is a decision to read: closed as completed, or as not planned, which is a close with no answer. Repeated `--label` flags must all match.
+`[]` means nothing to read. Each number it prints is a decision to read: closed as completed, or as not planned, which is a close with no answer. Repeated `--label` flags must all match. `closedAt` makes each close its own entry, so a decision the loop reopened and the human closed again reads as new, even when it closes the same way.
 
-It is a command-line read, so where your harness wakes you when a background command ends, wait between checks with `harness/wait-answers.sh --seen '<what this printed last>' -- gh issue list …` with the same arguments, in the background (`LOOP.md`, "How to wait between checks"): it makes this read every minute and wakes you only when the list holds an entry the last one lacked. If it exits 2, the read failed three times in a row (often an expired `gh` sign-in): don't start it again in this session, and wait as `LOOP.md` says for a harness without it.
+It is a command-line read, so where your harness wakes you when a background command ends, wait between checks with `harness/wait-answers.sh --seen '<what this printed last>' -- gh issue list …` with the same arguments, in the background (`LOOP.md`, "How to wait between checks"): it makes this read every minute and wakes you only when the list holds an entry the last one lacked. After a round reopens a decision, stop it and start a new one with `--seen` set to this read made after the round's writes, as `LOOP.md` says. If it exits 2, the read failed three times in a row (often an expired `gh` sign-in): don't start it again in this session, and wait as `LOOP.md` says for a harness without it.
 
 Assignment sends a GitHub notification to the assignee, if their notification settings allow it. These tools don't notify people of their own actions, so when the loop writes as the decider's own account (the usual case), the assignment goes out silently: notify as `GOAL.md` says, and at intake ask the human how they want to hear about decisions.
 

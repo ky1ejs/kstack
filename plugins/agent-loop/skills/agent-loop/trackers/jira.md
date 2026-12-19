@@ -30,7 +30,7 @@ An epic labelled `goal` and the goal's slug. Its description holds the goal stat
 
 ## Task items
 
-Issues of type Task (or the project's usual type) with `parent` set to the epic's key, labelled with the goal's slug and size. Follow-ups also get `follow-up` and a Blocks link from their origin task. The sweep task (`LOOP.md` step 8) is an issue like any other under the epic, labelled `sweep`, in the blocked state the settings map; each entry is a comment on it. Its area tasks also get `sweep` and a Relates link to it.
+Issues of type Task (or the project's usual type) with `parent` set to the epic's key, labelled with the goal's slug and size. Follow-ups also get `follow-up` and a Blocks link from their origin task. The sweep task (`LOOP.md` step 8) is an issue like any other under the epic, labelled `sweep`, in the blocked state the settings map; each entry is a comment on it. Its area tasks get `sweep-area`, never `sweep`, and a Relates link to it.
 
 ## Comments
 
