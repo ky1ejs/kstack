@@ -181,16 +181,40 @@ pind < 0 { pind = indent(line) }
 indent(line) == pind && line ~ /^[ \t]*["']?name["']?[ \t]*:/ { v = line; sub(/^[^:]*:/, "", v); print "name\t" unq(v) }
 AWK
 )
-# unproduced_hint <context>: what to do about a required check nothing produces.
+# unproduced_hint <context> <rulesets>: what to do about a required check
+# nothing produces. <rulesets> lists the rulesets that require it, as
+# space-separated "<source type>:<id>" pairs, such as "Repository:1
+# Organization:77". --update-ruleset changes only the repo's own rulesets, so a
+# check an organization or enterprise ruleset requires is dropped in that
+# owner's settings.
 unproduced_hint() {
+  local r id kind repo="" others="" out=""
   if [ "$1" = review-gate ]; then
     echo "copy the review gate's workflows into the repo (github-setup.md, step 4)"
-  else
-    echo "if its workflow is gone, drop it with --update-ruleset ${2:-ID} --drop-check \"$1\""
+    return
   fi
+  for r in $2; do
+    case "$r" in
+      Repository:*) repo="$repo ${r#*:}" ;;
+      *:*) others="$others $r" ;;
+    esac
+  done
+  [ -n "$repo$others" ] || repo=" ID"
+  for id in $repo; do
+    if [ -z "$out" ]; then
+      out="if its workflow is gone, drop it with --update-ruleset $id --drop-check \"$1\""
+    else
+      out="$out, and with --update-ruleset $id --drop-check \"$1\""
+    fi
+  done
+  for r in $others; do
+    kind=$(printf '%s' "${r%%:*}" | tr '[:upper:]' '[:lower:]')
+    out="${out:+$out; }$kind ruleset ${r#*:} requires it${repo:+ too}, which --update-ruleset can't change: if its workflow is gone, drop it there, in the $kind's ruleset settings"
+  done
+  echo "$out"
 }
 
-# unproduced_warning <context> <source> <ruleset ID> <"waits" or "would wait">:
+# unproduced_warning <context> <source> <rulesets> <"waits" or "would wait">:
 # the warning for a required check no workflow seems to produce. A check open to
 # any source ("any") may be set by another app or service, such as CircleCI,
 # Codecov or Vercel, so its warning doesn't claim that every pull request waits.
@@ -206,10 +230,17 @@ unproduced_warning() {
 # shellcheck disable=SC2016 # awk's own variables
 WORD_AWK='{ s = $0; while ((i = index(s, w)) > 0) { b = substr(s, i - 1, 1); a = substr(s, i + length(w), 1); if ((i == 1 || b !~ /[[:alnum:]_.-]/) && (a == "" || a !~ /[[:alnum:]_.-]/)) { found = 1; exit } s = substr(s, i + 1) } } END { exit !found }'
 
+# A permissions entry that lets a workflow write statuses or check runs, in
+# block style (statuses: write), flow style ({ statuses: write }) or with a
+# quoted key or value ('write', "write"), or write-all.
+STATUS_WRITE_RE='(^|[[:space:]{,])["'"'"']?(statuses|checks)["'"'"']?[[:space:]]*:[[:space:]]*["'"'"']?write([^-[:alnum:]_]|$)|write-all'
+
 # unproduced_checks <required checks JSON>: the contexts of required checks that
 # no workflow in $WORK/wf/ seems to produce, one per line, each followed by a tab
-# and "any" when any app may set it or "actions" when it is pinned to GitHub
-# Actions. A check counts as
+# and "any" when any app may set it or "actions" when a ruleset pins it to
+# GitHub Actions, then a tab and the rulesets that require it, for
+# unproduced_hint. Each check object may carry the ruleset_id and
+# ruleset_source_type of the rule it came from. A check counts as
 # produced when a job's id or name gives it, whole or after cutting what a matrix
 # job adds (" (...)") or a reusable workflow's job adds (" / ..."), since a job's
 # own name may hold either, or when a workflow that can write statuses
@@ -222,8 +253,14 @@ unproduced_checks() {
   for f in "$WORK"/wf/*; do
     [ -f "$f" ] && awk "$JOBS_AWK" "$f" >>"$names"
   done
-  printf '%s' "$1" | jq -r --argjson app "$ACTIONS_APP" '.[] | select(.integration_id == null or .integration_id == $app) | "\(.context)\t\(if .integration_id == null then "any" else "actions" end)"' | awk -F '\t' '!seen[$1]++' \
-    | while IFS="$TAB" read -r c src; do
+  printf '%s' "$1" | jq -r --argjson app "$ACTIONS_APP" '
+      [.[] | select(.integration_id == null or .integration_id == $app)]
+      | reduce .[] as $c ([]; if any(.[]; .context == $c.context)
+                              then map(if .context == $c.context then .items += [$c] else . end)
+                              else . + [{context: $c.context, items: [$c]}] end)
+      | .[]
+      | "\(.context)\t\(if any(.items[]; .integration_id != null) then "actions" else "any" end)\t\([.items[] | select(.ruleset_id != null) | "\(.ruleset_source_type // "Repository"):\(.ruleset_id)"] | unique | join(" "))"' \
+    | while IFS="$TAB" read -r c src rs; do
       [ -n "$c" ] || continue
       base=$c
       case "$base" in *" ("*")") base=${base% (*} ;; esac
@@ -233,10 +270,10 @@ unproduced_checks() {
       fi
       for f in "$WORK"/wf/*; do
         [ -f "$f" ] || continue
-        grep -Eq '^[[:space:]]*(statuses|checks):[[:space:]]*write|write-all' "$f" || continue
+        sed 's/#.*//' "$f" | grep -Eq "$STATUS_WRITE_RE" || continue
         if sed 's/#.*//' "$f" | awk -v w="$c" "$WORD_AWK"; then continue 2; fi
       done
-      printf '%s\t%s\n' "$c" "$src"
+      printf '%s\t%s\t%s\n' "$c" "$src" "$rs"
     done
 }
 
@@ -334,9 +371,9 @@ if [ -n "$UPDATE" ]; then
   if [ "$wf_state" = 1 ] || [ -s "$WORK/wf.bad" ]; then
     echo "warning: couldn't read every workflow on the default branch, so required checks weren't compared with them" >&2
   else
-    unproduced_checks "$(printf '%s\n' "$RESULT" | jq -c '[.ruleset.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]]')" \
-      | while IFS="$TAB" read -r c src; do
-        unproduced_warning "$c" "$src" "$UPDATE" "would wait" >&2
+    unproduced_checks "$(printf '%s\n' "$RESULT" | jq -c --arg id "$UPDATE" '[.ruleset.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | . + {ruleset_id: $id, ruleset_source_type: "Repository"}]')" \
+      | while IFS="$TAB" read -r c src rs; do
+        unproduced_warning "$c" "$src" "$rs" "would wait" >&2
       done
   fi
   exit 0
@@ -509,15 +546,15 @@ fi
 
 # The default branch's rules, from every ruleset that applies to it.
 REQUIRED=""
-OWN_RULESET=""
 if ! RULES=$(get "repos/$REPO/rules/branches/$BRANCH"); then
   unknown "rules on $BRANCH (couldn't read them)"
 else
-  REQUIRED=$(printf '%s' "$RULES" | jq -c '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]]')
+  # Each required check carries the ruleset it comes from, so a warning about it
+  # names the ruleset to change.
+  REQUIRED=$(printf '%s' "$RULES" | jq -c '[.[] | select(.type == "required_status_checks") | . as $r | .parameters.required_status_checks[] | . + {ruleset_id: $r.ruleset_id, ruleset_source_type: $r.ruleset_source_type}]')
   # Change the repo's own ruleset on the branch if it has one, so two don't overlap; otherwise create one.
   check_args=$(printf '%s\n' "$CHECKS" | grep -v '^$' | sed 's/.*/ --check "&"/' | tr -d '\n')
   own=$(printf '%s' "$RULES" | jq -r '[.[] | select(.ruleset_source_type == "Repository") | .ruleset_id | select(. != null)] | unique | .[0] // empty')
-  OWN_RULESET=$own
   if [ -n "$own" ]; then
     rules_note="# Merge the template's rules into ruleset $own, keeping its branches, other rules, required checks and any stricter pull request setting; it also limits its bypass list to admins through a pull request. Check the printed JSON and the changes it lists on stderr first:"
     rules_fix="checks/check-github-repo.sh --repo $REPO --update-ruleset $own$check_args | gh api -X PUT repos/$REPO/rulesets/$own --input -"
@@ -826,8 +863,8 @@ fi
 # or service sets it, so every pull request waits for it: often a check whose
 # workflow was replaced or deleted.
 if [ -n "$REQUIRED" ] && [ "$wf_state" != 1 ] && [ ! -s "$WORK/wf.bad" ]; then
-  unproduced_checks "$REQUIRED" | while IFS="$TAB" read -r c src; do
-    unproduced_warning "$c" "$src" "$OWN_RULESET" waits
+  unproduced_checks "$REQUIRED" | while IFS="$TAB" read -r c src rs; do
+    unproduced_warning "$c" "$src" "$rs" waits
   done
 fi
 

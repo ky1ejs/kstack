@@ -1273,11 +1273,40 @@ done
 fix_file .github/workflows/notes.yml 'on: push\npermissions:\n  contents: read\njobs:\n  status:\n    permissions:\n      statuses: write\n    steps:\n      - run: gh api repos/o/r/statuses/x -f context=loop-review\n'
 expect "a status a workflow sets" 0 "$G" --repo o/r
 if grep -Fq "warning: required check loop-review:" "$WORK/out"; then FAILS=$((FAILS + 1)); echo "FAIL: warned about a status a workflow sets"; cat "$WORK/out"; else PASS=$((PASS + 1)); fi
+# Issue 170: flow-style permissions and a quoted key or value can write statuses
+# too; a commented-out permission can't.
+no_status_warning() { # no_status_warning <name> <notes.yml permissions lines>
+  fix_file .github/workflows/notes.yml "on: push\npermissions:\n  contents: read\njobs:\n  status:\n$2\n    steps:\n      - run: gh api repos/o/r/statuses/x -f context=loop-review\n"
+  expect "$1" 0 "$G" --repo o/r
+  if grep -Fq "warning: required check loop-review:" "$WORK/out"; then FAILS=$((FAILS + 1)); echo "FAIL: $1 (warned)"; cat "$WORK/out"; else PASS=$((PASS + 1)); fi
+}
+no_status_warning "flow-style statuses: write" '    permissions: { statuses: write }'
+no_status_warning "flow-style checks: write after another key" '    permissions: {contents: read, checks: write}'
+no_status_warning "single-quoted write" "    permissions:\n      statuses: 'write'"
+no_status_warning "double-quoted key and value" '    permissions:\n      "checks": "write"'
+fix_file .github/workflows/notes.yml 'on: push\npermissions:\n  contents: read\njobs:\n  status:\n    permissions: { contents: read } # statuses: write\n    steps:\n      - run: gh api repos/o/r/statuses/x -f context=loop-review\n'
+expect "a commented-out statuses: write" 0 "$G" --repo o/r
+expect_out "still warns about a check only a comment could set" "warning: required check loop-review:"
 fix 'repos/o/r/contents/.github/workflows?ref=main' '[]'
 expect "no review gate workflow" 0 "$G" --repo o/r
 expect_out "says to copy the review gate" "warning: required check review-gate: no workflow on main seems to produce it, so every pull request waits for it; copy the review gate's workflows"
 expect_out "a check open to any app still gets the service caveat" "warning: required check loop-review: no workflow on main seems to produce it; unless another app or service sets it"
 expect "unreadable ruleset" 3 "$G" --repo o/r --update-ruleset 9
+
+# Issue 170: the hint names the ruleset a check comes from, and says that an
+# organization ruleset can't be changed with --update-ruleset.
+good_repo
+fix repos/o/r/rules/branches/main '[{"type": "deletion", "ruleset_id": 1, "ruleset_source_type": "Repository"}, {"type": "non_fast_forward", "ruleset_id": 1, "ruleset_source_type": "Repository"}, {"type": "pull_request", "ruleset_id": 1, "ruleset_source_type": "Repository", "parameters": {"required_approving_review_count": 1, "dismiss_stale_reviews_on_push": true, "require_last_push_approval": true, "required_review_thread_resolution": true}}, {"type": "required_status_checks", "ruleset_id": 1, "ruleset_source_type": "Repository", "parameters": {"required_status_checks": [{"context": "review-gate", "integration_id": 15368}, {"context": "build"}, {"context": "shared"}, {"context": "two"}]}}, {"type": "required_status_checks", "ruleset_id": 3, "ruleset_source_type": "Repository", "parameters": {"required_status_checks": [{"context": "old-in-3"}, {"context": "two", "integration_id": 15368}]}}, {"type": "required_status_checks", "ruleset_id": 77, "ruleset_source_type": "Organization", "parameters": {"required_status_checks": [{"context": "org-check", "integration_id": 15368}, {"context": "shared"}]}}]'
+fix repos/o/r/rulesets/3 '{"id": 3, "target": "branch", "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request"}]}'
+fix repos/o/r/rulesets/77 '{"id": 77, "target": "branch", "source_type": "Organization", "bypass_actors": [{"actor_id": 1, "actor_type": "OrganizationAdmin", "bypass_mode": "pull_request"}]}'
+expect "checks from several rulesets" 0 "$G" --repo o/r
+expect_out "names a second repository ruleset" "warning: required check old-in-3: no workflow on main seems to produce it; unless another app or service sets it, every pull request waits for it; if its workflow is gone, drop it with --update-ruleset 3 --drop-check \"old-in-3\""
+expect_out "says an organization ruleset is changed in its settings" "warning: required check org-check: no workflow on main seems to produce it, so every pull request waits for it; organization ruleset 77 requires it, which --update-ruleset can't change: if its workflow is gone, drop it there, in the organization's ruleset settings"
+expect_out "names both rulesets of a shared check" "drop it with --update-ruleset 1 --drop-check \"shared\"; organization ruleset 77 requires it too, which --update-ruleset can't change"
+expect_out "a check one ruleset pins to Actions waits plainly, and both rulesets are named" "warning: required check two: no workflow on main seems to produce it, so every pull request waits for it; if its workflow is gone, drop it with --update-ruleset 1 --drop-check \"two\", and with --update-ruleset 3 --drop-check \"two\""
+for bad in '--update-ruleset 1 --drop-check "old-in-3"' '--drop-check "org-check"'; do
+  if grep -Fq -- "$bad" "$WORK/out"; then FAILS=$((FAILS + 1)); echo "FAIL: printed $bad"; cat "$WORK/out"; else PASS=$((PASS + 1)); fi
+done
 
 good_repo
 fix repos/o/r/actions/permissions '{"enabled": false}'
