@@ -33,6 +33,7 @@ agent-loop/
     wait-checks.sh                   waits in the background for one PR's CI, then exits
     wait-answers.sh                  polls the check for answers in the background, exits on a change
     run-export.sh                    hands the run's id, event log and transcript to your export command
+    loop-now.sh                      prints the current time the way the loop writes it
     tests/run.sh
   hooks/hooks.json                   hook wiring for Claude Code and Codex
   claude/hooks.json                  Claude Code only: the session-end export

@@ -289,6 +289,32 @@ cp -R "$GH_FIXTURE_DIR" "$EMPTY"
 echo '[]' >"$EMPTY/reviews.json"
 expect "fetch-pr.sh counts no rounds on a fresh PR" "$(GH_FIXTURE_DIR="$EMPTY" bash "$SKILL/fetch-pr.sh" "$URL" 2>/dev/null | jq -c '.rounds')" '{"full":0,"delta":0}'
 
+# fetch-pr.sh names the repo the PR's head is in, for REVIEW.md's clone, and
+# null when the fork it came from is gone.
+expect "fetch-pr.sh names the head's repo" "$(bash "$SKILL/fetch-pr.sh" "$URL" 2>/dev/null | jq -r '.pr.headRepo')" acme/relay
+NOFORK="$T/nofork"
+cp -R "$GH_FIXTURE_DIR" "$NOFORK"
+jq '.head.repo = null' "$GH_FIXTURE_DIR/pr.json" >"$NOFORK/pr.json"
+expect "fetch-pr.sh gives a null headRepo when the fork is gone" "$(GH_FIXTURE_DIR="$NOFORK" bash "$SKILL/fetch-pr.sh" "$URL" 2>/dev/null | jq -c '.pr.headRepo')" null
+
+# Every script that calls gh names the PR's repo in GH_REPO, so gh doesn't
+# take it from the folder it runs in, and keeps one the caller set.
+gh_repos() { sort -u "$T/env.log" | tr '\n' ' ' | sed 's/ $//'; }
+for script in fetch-pr.sh review-threads.sh; do
+  : >"$T/env.log"
+  GH_ENV_LOG="$T/env.log" bash "$SKILL/$script" "$URL" >/dev/null 2>&1
+  expect "$script sets GH_REPO from the PR URL" "$(gh_repos)" github.acme-corp.com/acme/relay
+  : >"$T/env.log"
+  GH_ENV_LOG="$T/env.log" GH_REPO=ghe.example.com/other/repo bash "$SKILL/$script" "$URL" >/dev/null 2>&1
+  expect "$script keeps a GH_REPO the caller set" "$(gh_repos)" ghe.example.com/other/repo
+done
+: >"$T/env.log"
+GH_ENV_LOG="$T/env.log" bash "$BUILD" "$URL" "$T/findings.json" "$T/summary.md" "$T/env-review.json" "$HEAD_SHA" >/dev/null 2>&1
+expect "build-review.sh sets GH_REPO from the PR URL" "$(gh_repos)" github.acme-corp.com/acme/relay
+: >"$T/env.log"
+GH_ENV_LOG="$T/env.log" GH_RESOLVE_LOG=/dev/null bash "$SKILL/resolve-thread.sh" "$URL" 5002 >/dev/null 2>&1
+expect "resolve-thread.sh sets GH_REPO from the PR URL" "$(gh_repos)" github.acme-corp.com/acme/relay
+
 # resolve-thread.sh: resolves by the thread's first comment.
 export GH_RESOLVE_LOG="$T/resolved.log"
 : >"$GH_RESOLVE_LOG"

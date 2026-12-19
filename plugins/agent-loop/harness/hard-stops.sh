@@ -2799,7 +2799,7 @@ CRED_EOF
         esac ;;
     esac
     if [ "$IS_REVIEWER" = 1 ] && [ -n "$sub" ] && has_word "$REVIEWER_GIT_RE" "$sub"; then
-      al_add_reason "The cold reviewer only comments: git $sub can change the repo. Check out another commit with git worktree add --detach <temp dir> <sha>."
+      al_add_reason "The cold reviewer only comments: git $sub can change the repo. Review another commit in a plain clone of your own, as REVIEW.md step 4 says."
     fi
   fi
   if [ "$IS_REVIEWER" = 1 ] && has_word '(.*/)?resolve-thread\.sh' "$ws"; then

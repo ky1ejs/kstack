@@ -11,6 +11,8 @@ The reviewer never follows this file. It only comments, and its findings are onl
 
 The scripts named here sit beside this file.
 
+Run from a worktree, or from a clone whose remotes name other repos, `gh` can take the wrong repo, or a token that can't reach the PR's repo, from the folder, and fail with "Resource not accessible". The scripts set `GH_REPO` from the PR URL themselves. Your own `gh` calls name the PR's host and repo too: `gh api` with `--hostname <host>` and the full endpoint, as in step 5, and any other call, such as `gh pr view` or a GraphQL query, with `GH_REPO=<host>/<owner>/<repo>` in front, taken from the PR URL. Leave it off the replies in step 5: they already name both, and a hook may read a reply only when the command starts with `gh`.
+
 ## 1. Read the threads
 
 Run `bash review-threads.sh <pr-url>`. It lists the threads of every review with a `loop-review` line on the PR, from every round, because a re-review judges earlier findings on their own threads rather than opening new ones. For each thread it prints the comment ID, the review that opened it, file, line, label, text, replies oldest first, and whether the thread is resolved. Pass a review ID as a second argument to list only that review's threads. It also prints `rounds`: `rounds.full` is the number of full cold reviews on the PR, which is the round the newest one was. From round 3, step 3 changes (see "From round 3" there).

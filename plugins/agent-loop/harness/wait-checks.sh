@@ -63,6 +63,7 @@ finish() {
   exit "$1"
 }
 
+al_gh_repo "${REPO_ARG:-$PR}"
 pr_args=("$PR")
 [ -z "$REPO_ARG" ] || pr_args+=(--repo "$REPO_ARG")
 

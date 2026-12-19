@@ -174,6 +174,24 @@ al_common_dir() {
 
 AL_MARKER=""
 
+# al_gh_repo <repo or PR URL>: exports GH_REPO for the gh calls that follow,
+# unless the caller set it. gh reads its repo from GH_REPO before the folder
+# it runs in, and from a worktree or a clone with other remotes the folder can
+# name another repo, or lead gh to a token that can't reach this one. Takes
+# owner/repo, host/owner/repo or https://<host>/<owner>/<repo>/pull/<n>; a bare
+# PR number or an empty value sets nothing.
+al_gh_repo() {
+  local r=${1:-}
+  [ -z "${GH_REPO:-}" ] || return 0
+  case "$r" in
+    http://*|https://*) r=$(printf '%s' "$r" | sed -nE 's#^https?://([^/]+)/([^/]+)/([^/]+)/pull/.*#\1/\2/\3#p') ;;
+  esac
+  case "$r" in
+    */*/*/*|*' '*|/*|*/) return 0 ;;
+    ?*/?*) export GH_REPO="$r" ;;
+  esac
+}
+
 # al_find_run_dir <cwd>: sets AL_RUN_DIR and AL_MARKER; returns 1 when no loop run is active.
 al_find_run_dir() {
   local cwd=$1 common marker

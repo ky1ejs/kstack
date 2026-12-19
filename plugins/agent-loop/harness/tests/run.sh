@@ -1212,6 +1212,16 @@ hook 0 "reviewer makes a trial merge tree" "$(bash_in 'git merge-tree --write-tr
 hook 0 "reviewer wraps the trial merge in a commit no branch points to" "$(bash_in 'git commit-tree 0a1b2c -p abc123 -p def456 -m "review: trial merge"' "$REPO" cold-reviewer)"
 hook 0 "reviewer fetches the host's trial merge" "$(bash_in 'git fetch origin refs/pull/7/merge' "$REPO" cold-reviewer)"
 hook 2 "reviewer merges main into the checkout" "$(bash_in 'git merge --no-commit def456' "$REPO" cold-reviewer)"
+# REVIEW.md step 4: a plain clone in a scratch folder under the run's work/ folder, checked and removed.
+rv_dir="$RUN/work/task-1/review-1"
+hook 0 "reviewer makes its scratch folder under the run's work folder" "$(bash_in "mkdir -p $rv_dir" "$REPO" cold-reviewer)"
+hook 0 "reviewer clones the PR's branch into its scratch folder" "$(bash_in "gh repo clone o/r $rv_dir/repo -- --branch loop/goal/task-1" "$REPO" cold-reviewer)"
+hook 0 "reviewer clones on GitHub Enterprise Server" "$(bash_in "gh repo clone ghe.example.com/o/r $rv_dir/repo -- --branch loop/goal/task-1" "$REPO" cold-reviewer)"
+hook 0 "reviewer reads its clone's head" "$(bash_in "git -C $rv_dir/repo rev-parse HEAD" "$REPO" cold-reviewer)"
+hook 0 "reviewer removes its scratch folder" "$(bash_in "rm -rf $rv_dir" "$REPO" cold-reviewer)"
+hook 2 "reviewer still can't check out another commit in its clone" "$(bash_in "git -C $rv_dir/repo checkout --detach abc123" "$REPO" cold-reviewer)"
+hook 0 "reviewer names its trial merge with a branch in its own clone" "$(bash_in "git -C $rv_dir/repo branch review-merge abc123" "$REPO" cold-reviewer)"
+hook 0 "reviewer clones its trial merge beside its clone" "$(bash_in "git clone --branch review-merge $rv_dir/repo $rv_dir/merge" "$REPO" cold-reviewer)"
 hook 0 "reviewer writes its review body by heredoc" "$(bash_in "cat > /tmp/review.json <<'JSON'
 {\"body\": \"npm run deploy is risky <!-- loop-review: {} -->\"}
 JSON" "$REPO" cold-reviewer)"
@@ -1284,6 +1294,7 @@ jq_out() {
     jq -r "($expr) | if type == \"string\" then . elif type == \"null\" then \"\" else tojson end" "$f" || return 1
   done
 }
+[ -z "${FAKE_GH_ENV_LOG:-}" ] || printf '%s\n' "${GH_REPO:-}" >> "$FAKE_GH_ENV_LOG"
 # changes-<sha> files hold a commit's changes against the base (head: changes-abc).
 case "$*" in
   # A re-read of mergeability answers from mergeable-again when it exists.
@@ -1786,6 +1797,39 @@ done
 # The CI template copies review-verdict.sh's selection and scope check; keep the two the same.
 sel() { grep -E 'select\(\(\.body|match\("<!--|has\("scope"\) then \.scope else "full" end\) \|' "$1" | sed -E 's/^[[:space:]|]+//'; }
 if [ -n "$(sel "$HARNESS/review-verdict.sh")" ] && [ "$(sel "$HARNESS/review-verdict.sh")" = "$(sel "$HARNESS/../templates/ci/loop-review.yml")" ]; then ok; else bad "the CI template's review selection matches review-verdict.sh" "$(sel "$HARNESS/review-verdict.sh"; sel "$HARNESS/../templates/ci/loop-review.yml")"; fi
+
+# --- loop-now.sh: the time in the loop's own form ---------------------------------------------
+
+before=$(date -u +"%Y-%m-%d %H:%M UTC")
+now=$("$HARNESS/loop-now.sh"); code=$?
+after=$(date -u +"%Y-%m-%d %H:%M UTC")
+if [ "$code" = 0 ] && printf '%s\n' "$now" | grep -Eqx '[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} UTC' \
+  && { [ "$now" = "$before" ] || [ "$now" = "$after" ]; }; then ok; else bad "loop-now: prints the clock's UTC time as YYYY-MM-DD HH:MM UTC (exit $code)" "$now"; fi
+if [ "$(printf '%s\n' "$now" | wc -l | tr -d ' ')" = 1 ]; then ok; else bad "loop-now: prints one line" "$now"; fi
+"$HARNESS/loop-now.sh" extra >/dev/null 2>&1; code=$?
+if [ "$code" = 64 ]; then ok; else bad "loop-now: refuses an argument (exit $code, want 64)"; fi
+
+# --- GH_REPO: scripts that know the PR's repo name it to gh -----------------------------------
+
+# gh_repo_seen <description> <want> <command...>: the GH_REPO values the fake gh saw, empty ones
+# (calls made before the script knew the repo) left out.
+gh_repo_seen() {
+  local desc=$1 want=$2 got
+  shift 2
+  : > "$WORK/gh-env.log"
+  FAKE_GH_ENV_LOG="$WORK/gh-env.log" PATH="$FAKE/bin:$PATH" "$@" >/dev/null 2>&1
+  got=$(grep . "$WORK/gh-env.log" | sort -u | tr '\n' ' ' | sed 's/ $//')
+  if [ "$got" = "$want" ]; then ok; else bad "$desc" "got '$got', want '$want'"; fi
+}
+good_state
+gh_repo_seen "merge-gate: GH_REPO from the PR's URL once read" github.com/o/r "$HARNESS/merge-gate.sh" 7 "$REPO"
+gh_repo_seen "merge-gate: GH_REPO from the repo argument" ghe.example.com/o/r "$HARNESS/merge-gate.sh" 7 "$REPO" ghe.example.com/o/r
+gh_repo_seen "merge-gate: GH_REPO the caller set stays" x/y env GH_REPO=x/y "$HARNESS/merge-gate.sh" 7 "$REPO" o/r
+gh_repo_seen "review-verdict: GH_REPO from the PR's URL once read" github.com/o/r "$HARNESS/review-verdict.sh" 7 "$REPO"
+gh_repo_seen "review-verdict: GH_REPO from a PR URL argument" ghe.example.com/a/b "$HARNESS/review-verdict.sh" https://ghe.example.com/a/b/pull/7 "$REPO"
+gh_repo_seen "wait-checks: GH_REPO from the repo argument" o/r env AGENT_LOOP_CHECKS_INTERVAL=0 AGENT_LOOP_CHECKS_TIMEOUT=5 "$HARNESS/wait-checks.sh" 7 "$REPO" o/r
+gh_repo_seen "wait-checks: a bare PR number sets no GH_REPO" "" env AGENT_LOOP_CHECKS_INTERVAL=0 AGENT_LOOP_CHECKS_TIMEOUT=5 "$HARNESS/wait-checks.sh" 7 "$REPO"
+
 # --- wait-checks.sh: waits for one PR's CI, then exits -----------------------------------------
 
 # waitc <expected-exit> <expected line, as a grep -E pattern> <description> [timeout]

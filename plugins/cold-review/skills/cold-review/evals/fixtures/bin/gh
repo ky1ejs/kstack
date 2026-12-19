@@ -25,6 +25,7 @@ set -euo pipefail
 #                    reviewer-bot
 #   GH_USER_REFUSE : if set, `gh api user` fails like a GitHub App's
 #                    installation token does
+#   GH_ENV_LOG     : file each call's GH_REPO is appended to (empty when unset)
 #
 # Review threads come from the fixture's reviews.json, comments.json and
 # threads.json.
@@ -34,6 +35,7 @@ CALL_LOG="${GH_CALL_LOG:-/dev/null}"
 REVIEW_LOG="${GH_REVIEW_LOG:-/dev/null}"
 
 printf '%s\n' "gh $*" >>"$CALL_LOG"
+[[ -z "${GH_ENV_LOG:-}" ]] || printf '%s\n' "${GH_REPO:-}" >>"$GH_ENV_LOG"
 
 # Pull --hostname out of the argument list wherever it appears.
 HOST=""

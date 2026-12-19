@@ -14,7 +14,7 @@ set -euo pipefail
 # Outputs a single JSON object to stdout:
 #   {
 #     "pr":    { number, title, body, state, isDraft, merged,
-#                baseRefName, headRefName, headSha, url,
+#                baseRefName, headRefName, headSha, headRepo, url,
 #                host, owner, repo, changedFiles, additions, deletions },
 #     "files": [ { path, status, additions, deletions } ],
 #     "diff":  "<raw unified diff>",
@@ -50,6 +50,10 @@ HOST="${BASH_REMATCH[1]}"
 OWNER="${BASH_REMATCH[2]}"
 REPO="${BASH_REMATCH[3]}"
 NUM="${BASH_REMATCH[4]}"
+# gh reads its repo from GH_REPO before the folder it runs in, which in a
+# worktree or a clone with other remotes can be another repo, or pick a token
+# that can't reach this one. Name the PR's repo unless the caller set one.
+export GH_REPO="${GH_REPO:-$HOST/$OWNER/$REPO}"
 
 command -v gh >/dev/null 2>&1 || die "gh CLI is not installed"
 command -v jq >/dev/null 2>&1 || die "jq is not installed"
@@ -76,6 +80,7 @@ pr_meta=$(echo "$pr_json" | jq \
     baseRefName: .base.ref,
     headRefName: .head.ref,
     headSha: .head.sha,
+    headRepo: (.head.repo.full_name // null),
     url: .html_url,
     host: $host, owner: $owner, repo: $repo,
     changedFiles: .changed_files,
