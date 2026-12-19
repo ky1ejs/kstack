@@ -13,7 +13,8 @@
 // object it reads from. A read it can't place, such as one on a variable the
 // shell fills from a command the check doesn't follow, fails the check rather
 // than pass unchecked. It knows the jq the script uses, not all of jq: a
-// construct it doesn't know fails the check too, so that it can be taught.
+// construct or builtin it doesn't know fails the check too, so that it can be
+// taught.
 //
 // Usage: node check.mjs [script] [schema]
 import { readFileSync } from 'node:fs';
@@ -503,10 +504,14 @@ function jqParse(tokens) {
         const text = tok.parts.length === 0 ? '' : tok.parts.length === 1 && typeof tok.parts[0] === 'string' ? tok.parts[0] : undefined;
         return { t: 'str', parts: asts, text };
       }
-      case 'format':
+      case 'format': {
         p++;
-        if (peek() === 'str') primary();
+        // @text "...", @sh "..." and the like: the reads inside the string
+        // still run, so the string is followed like any other. Its text is
+        // the format's output, not the literal, so it names no key.
+        if (peek() === 'str') return { ...primary(), text: undefined };
         return { t: 'lit' };
+      }
       case '.':
         p++;
         return peek() === '[' ? bracket({ t: 'identity' }) : { t: 'identity' };
@@ -625,7 +630,7 @@ function jqParse(tokens) {
 // --- jq: what each read reads from -----------------------------------------------------------
 const SCALAR_RESULT = new Set([
   'not', 'length', 'utf8bytelength', 'type', 'tostring', 'tonumber', 'tojson', 'keys',
-  'keys_unsorted', 'has', 'join', 'test', 'ltrimstr', 'rtrimstr', 'startswith', 'endswith',
+  'keys_unsorted', 'join', 'test', 'ltrimstr', 'rtrimstr', 'startswith', 'endswith',
   'contains', 'inside', 'any', 'all', 'ascii_downcase', 'ascii_upcase', 'floor', 'sqrt', 'now',
   'todate', 'fromdate', 'fromdateiso8601', 'todateiso8601', 'split', 'explode', 'implode',
   'isinfinite', 'isnan', 'isnormal', 'infinite', 'nan', 'true', 'false', 'null', 'env',
@@ -753,6 +758,18 @@ function makeEval(report) {
         }),
       );
     }
+    if (name === 'has' && args.length === 1) {
+      // has("name") on an object reads that field: it must be one the query
+      // selects. On a list it takes an index, which reads no field.
+      ev(args[0], input, env);
+      const key = args[0].t === 'str' ? args[0].text : undefined;
+      for (const t of members(input)) {
+        if (t.k === 'list' || t.k === 'tuple' || t.k === 'free') continue;
+        if (key !== undefined) read(t, key);
+        else if (!t.reported) report(`script: has() on ${typeKey(t)} takes a name check.mjs can't read, so it can't check it`);
+      }
+      return free;
+    }
     if (SCALAR_RESULT.has(name)) {
       for (const a of args) ev(a, input, env);
       return free;
@@ -765,8 +782,12 @@ function makeEval(report) {
       for (const a of args) ev(a, element(input), env);
       return element(input);
     }
-    for (const a of args) ev(a, unknown(`the input of ${name}`), env);
-    return unknown(`what ${name} outputs, which check.mjs doesn't know`);
+    // A builtin the check doesn't know, such as getpath or to_entries, may read
+    // fields it can't see, and its result may be printed with no read after
+    // it: fail rather than pass it unchecked.
+    report(`script: jq calls ${key}, which check.mjs doesn't know; teach it`);
+    for (const a of args) ev(a, reported, env);
+    return reported;
   }
 
   function ev(ast, input, env) {
@@ -984,6 +1005,9 @@ const mutations = [
   ["doesn't select cursor on the change feed", /\} cursor hasMore/, '} hasMore', 'reads .cursor on changes,'],
   ['reads a field through a jq variable', /\$c\.decisionId\b/, '$c.decisionKey', 'reads .decisionKey on changes.events,'],
   ['stops reading missedEvents', /jq -r \.missedEvents\b/, 'jq -r .hasMore', 'selects changes.missedEvents, which the script never reads'],
+  ['misreads a field inside @text "..."', /\| "event \\\(\.cursor\) \\\(\.event\) \\\(\.occurredAt\)/, '| @text "event \\(.cursor) \\(.event) \\(.occuredAt)', 'reads .occuredAt on changes.events,'],
+  ['reads the cursor with getpath', /jq -r \.cursor\)/g, `jq -r 'getpath(["nextCursor"])')`, 'jq calls getpath/1, which check.mjs doesn\'t know'],
+  ['tests a field with has', /\\\(\.decisionId \/\/ "-"\)/, '\\(if has("decisionKey") then .decisionId else "-" end)', 'reads .decisionKey on changes.events,'],
 ];
 let selfFailed = false;
 for (const [what, pattern, replacement, want] of mutations) {
