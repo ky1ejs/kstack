@@ -2312,6 +2312,17 @@ hook_says "API file write from --input on stdin" "names its branch in the body" 
 {\"message\": \"m\", \"content\": \"eA==\", \"branch\": \"feature/x\"}
 JSON" "$REPO" author)"
 hook 2 "API file write to a pattern that starts like the prefix" "$(bash_in 'gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loo*' "$REPO" author)"
+# Issue 175: an unquoted expansion in a value splits into more words, so
+# bash can pass gh --input <file> while the hook reads one loop branch.
+hook_says "API file write with a variable that splits into --input" "with a \$ or backtick in its words" "$(bash_in "X='x --input body.json'; gh api -X PUT repos/o/r/contents/a.txt -f branch=loop/\$X" "$REPO" author)"
+hook_says "API file write with a substitution that prints --input" "with a \$ or backtick in its words" "$(bash_in "gh api -X PUT repos/o/r/contents/a.txt -f branch=loop/\$(printf 'x --input body.json')" "$REPO" author)"
+hook_says "API file write with a substitution after a loop branch" "with a \$ or backtick in its words" "$(bash_in "gh api -X PUT repos/o/r/contents/a.txt -f branch=loop/x\$(printf ' --input body.json')" "$REPO" author)"
+hook_says "API file write with a backtick that prints --input" "with a \$ or backtick in its words" "$(bash_in 'gh api -X PUT repos/o/r/contents/a.txt -f branch=loop/x`printf " --input body.json"`' "$REPO" author)"
+hook_says "API file write with a variable in double quotes" "with a \$ or backtick in its words" "$(bash_in 'gh api -X PUT repos/o/r/contents/a.txt -F content=@"$TMP/a.b64" -f message=m -f branch=loop/goal/task-1' "$REPO" author)"
+hook 2 "API file write under eval with a variable" "$(bash_in 'eval "gh api -X PUT repos/o/r/contents/a.txt -f branch=loop/\$X"' "$REPO" author)"
+hook 0 "API file write in the documented form" "$(bash_in 'gh api -X PUT repos/o/r/contents/t/a.png -F content=@a.b64 -f message="[skip ci] Add t/a.png" -f branch=loop/goal/task-1' "$REPO" author)"
+hook 0 "API file write with a \$ in a single-quoted message" "$(bash_in "gh api -X PUT repos/{owner}/{repo}/contents/a.txt -F content=@a.b64 -f message='Costs \$5' -f branch=loop/goal/task-1" "$REPO" author)"
+hook 0 "API file read with a variable in the endpoint" "$(bash_in 'gh api repos/o/r/contents/$F --jq .sha' "$REPO" author)"
 hook 2 "API ref delete with {owner}/{repo}" "$(bash_in 'gh api -X DELETE repos/{owner}/{repo}/git/refs/heads/main' "$REPO" author)"
 hook 2 "API protection delete with {owner}/{repo}" "$(bash_in 'gh api -X DELETE repos/{owner}/{repo}/branches/main/protection' "$REPO" author)"
 hook 2 "reviewer approves with {owner}/{repo}" "$(bash_in 'gh api -X POST repos/{owner}/{repo}/pulls/3/reviews -f event=APPROVE' "$REPO" cold-reviewer)"

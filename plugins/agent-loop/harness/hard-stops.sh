@@ -2297,6 +2297,31 @@ api_words_cut() {
     }'
 }
 
+# contents_call_expands <endpoint> <segment>: 0 when a gh api call for that
+# endpoint has a word bash expands: a $ or backtick outside single quotes,
+# read from the call's own words before quotes are dropped (E lines), so a
+# '$' in a single-quoted message doesn't count. When the scan can't find the
+# call (a quote never closed, or gh under eval or bash -c), any $ or backtick
+# in the segment or the command counts.
+# shellcheck disable=SC2016 # awk conditions, not shell
+contents_call_expands() {
+  local cmds c w
+  if scan_text; then
+    cmds=" $(ep_cmds "$1" | tr '\n' ' ') "
+    if [ "$cmds" != "  " ]; then
+      while IFS=$TAB read -r c w; do
+        [ -n "$c" ] || continue
+        case "$cmds" in *" $c "*) ;; *) continue ;; esac
+        case "$(unesc "$w")" in *'$'*|*'`'*) return 0 ;; esac
+      done <<CE_EOF
+$(scan_lines '$1 == "E" { print $2 "\t" $8 }')
+CE_EOF
+      return 1
+    fi
+  fi
+  printf '%s\n%s\n' "$2" "$TEXT" | grep -q '[$`]'
+}
+
 check_gh_api() {
   local seg=$1 ep file r b
   gh_api_parts "$seg"
@@ -2386,6 +2411,13 @@ check_gh_api() {
       # file's, which this check can't see. LOOP.md sends the fields instead.
       if has_word '--input(=.*)?' "$(words "$seg")"; then
         al_add_reason "A file write through the API from --input names its branch in the body, which the hard stops can't read. Send the fields instead: -F content=@<file.b64> -f message=<message> -f branch=<branch>."
+        return
+      fi
+      # An unquoted expansion in a value splits into more words, so
+      # -f branch=loop/$X can pass gh --input <file> while this check reads
+      # one loop branch (issue 175). The fields need none.
+      if contents_call_expands "$ep" "$seg"; then
+        al_add_reason "A file write through the API with a \$ or backtick in its words, which bash may turn into flags the hard stops can't read, such as --input. Write each value out: -F content=@<file.b64> -f message=<message> -f branch=<branch>."
         return
       fi
       if ! printf '%s\n' "$(words "$seg")" | grep -Eq '(^| )branch=[^ ]'; then
