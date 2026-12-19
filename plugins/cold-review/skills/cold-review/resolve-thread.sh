@@ -40,18 +40,20 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
 # A GraphQL call names no repo, and some hosts wrap gh to pick a token per
-# repo: from a --repo value, then a URL or repos/<owner>/<repo> path among the
-# arguments, then GH_REPO, then the origin of the folder gh runs in. Outside a
+# repo, reading GH_REPO before the folder's origin (ACTION.md). Outside a
 # checkout of this repo, such a wrapper can pick another owner's token, which
 # GitHub refuses with "Resource not accessible by personal access token". So
-# GraphQL calls carry GH_REPO naming the PR's repo. Plain gh reads GH_REPO only
-# to pick the repo of a call that names none ({owner}/{repo} placeholders, or
-# gh pr with no --repo), so there it changes nothing.
+# GraphQL calls carry GH_REPO naming the PR's repo, as <owner>/<repo> on
+# github.com and <host>/<owner>/<repo> elsewhere. Plain gh reads GH_REPO only
+# for a call that names no repo ({owner}/{repo} placeholders, or gh pr with no
+# --repo), so there it changes nothing.
+GQL_REPO="$OWNER/$REPO"
+[[ "$(printf '%s' "$HOST" | tr '[:upper:]' '[:lower:]')" == github.com ]] || GQL_REPO="$HOST/$GQL_REPO"
 
 # graphql <out> <args...>: runs one GraphQL call; exits 3 if it is refused.
 graphql() {
   local out="$1"; shift
-  if ! GH_REPO="$HOST/$OWNER/$REPO" gh api --hostname "$HOST" graphql "$@" >"$out" 2>"$TMP/err" \
+  if ! GH_REPO="$GQL_REPO" gh api --hostname "$HOST" graphql "$@" >"$out" 2>"$TMP/err" \
     || jq -e '.errors' "$out" >/dev/null 2>&1; then
     echo "GraphQL call to $HOST was refused or failed; nothing was resolved:" >&2
     cat "$TMP/err" >&2

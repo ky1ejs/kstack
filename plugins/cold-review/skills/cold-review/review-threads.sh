@@ -80,6 +80,9 @@ command -v jq >/dev/null 2>&1 || die "jq is not installed"
 [[ -f "$JQ_LIB/cold-reviews.jq" ]] || die "missing helper: $JQ_LIB/cold-reviews.jq"
 
 api() { gh api --hostname "$HOST" "$@"; }
+# GH_REPO for the GraphQL call below: the host only off github.com.
+GQL_REPO="$OWNER/$REPO"
+[[ "$(printf '%s' "$HOST" | tr '[:upper:]' '[:lower:]')" == github.com ]] || GQL_REPO="$HOST/$GQL_REPO"
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
@@ -133,18 +136,18 @@ QUERY='query($owner: String!, $name: String!, $number: Int!, $after: String) {
   }
 }'
 # A GraphQL call names no repo, and some hosts wrap gh to pick a token per
-# repo: from a --repo value, then a URL or repos/<owner>/<repo> path among the
-# arguments, then GH_REPO, then the origin of the folder gh runs in. Outside a
+# repo, reading GH_REPO before the folder's origin (ACTION.md). Outside a
 # checkout of this repo, such a wrapper can pick another owner's token, which
 # GitHub refuses with "Resource not accessible by personal access token". So
-# this call carries GH_REPO naming the PR's repo. Plain gh reads GH_REPO only
-# to pick the repo of a call that names none ({owner}/{repo} placeholders, or
-# gh pr with no --repo), so there it changes nothing.
+# this call carries GH_REPO naming the PR's repo, as <owner>/<repo> on
+# github.com and <host>/<owner>/<repo> elsewhere. Plain gh reads GH_REPO only
+# for a call that names no repo ({owner}/{repo} placeholders, or gh pr with no
+# --repo), so there it changes nothing.
 after=""
 while :; do
   args=(graphql -f "query=$QUERY" -f "owner=$OWNER" -f "name=$REPO" -F "number=$NUM")
   [[ -n "$after" ]] && args+=(-f "after=$after")
-  if ! GH_REPO="$HOST/$OWNER/$REPO" gh api --hostname "$HOST" "${args[@]}" >"$TMP/threads.json" 2>"$TMP/graphql.err" \
+  if ! GH_REPO="$GQL_REPO" gh api --hostname "$HOST" "${args[@]}" >"$TMP/threads.json" 2>"$TMP/graphql.err" \
     || ! jq -e '.data.repository.pullRequest.reviewThreads' "$TMP/threads.json" >/dev/null 2>&1; then
     resolved_known=false
     echo "Note: GraphQL was refused or failed, so resolved states are unknown:" >&2

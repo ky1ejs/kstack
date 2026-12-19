@@ -349,6 +349,16 @@ expect "review-threads.sh names the PR's repo in GH_REPO for GraphQL" "$(gql_rep
 (cd "$T" && GH_REPO=elsewhere/other GH_GRAPHQL_REPO_LOG="$T/gql-repo.log" GH_RESOLVE_LOG=/dev/null bash "$SKILL/resolve-thread.sh" "$URL" 5001 >/dev/null 2>&1)
 expect "resolve-thread.sh names the PR's repo in GH_REPO for GraphQL" "$(gql_repos)" github.acme-corp.com/acme/relay
 expect "resolve-thread.sh's query and mutation both carry it" "$(grep -c . "$T/gql-repo.log")" 2
+# On github.com it is <owner>/<repo>, with no host: the form a per-repo token
+# picker reads (one that reads the first field as the owner would get the host).
+GHCOM_URL=https://github.com/acme/relay/pull/482
+: >"$T/gql-repo.log"
+(cd "$T" && GH_EXPECT_HOST=github.com GH_REPO=elsewhere/other GH_GRAPHQL_REPO_LOG="$T/gql-repo.log" bash "$THREADS" "$GHCOM_URL" >/dev/null 2>&1)
+expect "review-threads.sh names the repo as owner/repo on github.com" "$(gql_repos)" acme/relay
+: >"$T/gql-repo.log"
+(cd "$T" && GH_EXPECT_HOST=github.com GH_REPO=elsewhere/other GH_GRAPHQL_REPO_LOG="$T/gql-repo.log" GH_RESOLVE_LOG=/dev/null bash "$SKILL/resolve-thread.sh" "$GHCOM_URL" 5001 >/dev/null 2>&1)
+expect "resolve-thread.sh names the repo as owner/repo on github.com" "$(gql_repos)" acme/relay
+expect "resolve-thread.sh's query and mutation both carry it on github.com" "$(grep -c . "$T/gql-repo.log")" 2
 
 # resolve-thread.sh: resolves by the thread's first comment.
 export GH_RESOLVE_LOG="$T/resolved.log"

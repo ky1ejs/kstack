@@ -19,12 +19,14 @@ The scripts named here sit beside this file.
 
    ```
    mkdir -p <scratch dir>
-   gh repo clone <owner>/<repo> <scratch dir>/repo -- --branch <head branch>
+   GIT_TERMINAL_PROMPT=0 git clone --branch <head branch> https://<host>/<owner>/<repo>.git <scratch dir>/repo
    ```
 
-   `<owner>/<repo>` is the PR's `headRepo` from step 1, which is the base repo unless the PR comes from a fork, and `<head branch>` its `headRefName`. On GitHub Enterprise Server, put the host first: `<host>/<owner>/<repo>`. Then check `git -C <scratch dir>/repo rev-parse HEAD` prints `headSha`. If it doesn't, the head has moved: fetch the PR again and review the new commits.
+   `<host>` is the PR's host, `<owner>/<repo>` the PR's `headRepo` from step 1, which is the base repo unless the PR comes from a fork, and `<head branch>` its `headRefName`. Then check `git -C <scratch dir>/repo rev-parse HEAD` prints `headSha`. If it doesn't, the head has moved: fetch the PR again and review the new commits.
 
-   If `headRepo` is null, the fork is gone, but the base repo still holds the PR's head. Clone the base repo with no `--branch`, `gh repo clone <base owner>/<base repo> <scratch dir>/repo`, then `git -C <scratch dir>/repo fetch origin refs/pull/<number>/head`, and check `git -C <scratch dir>/repo rev-parse FETCH_HEAD` prints `headSha`. Name it with a branch and clone that beside it, `git -C <scratch dir>/repo branch -f review-head FETCH_HEAD`, then `git clone --branch review-head <scratch dir>/repo <scratch dir>/head`. Make the merge below in `<scratch dir>/repo`, and wherever this step tests the head, test it in `<scratch dir>/head`.
+   The clone is plain `git`, not `gh repo clone`, because `gh repo clone` first looks the repo up over GraphQL, which some proxies refuse. `GIT_TERMINAL_PROMPT=0` makes git fail rather than wait for a user name when it has no credentials for the host. If it fails that way on a private repo, clone with `gh repo clone <owner>/<repo> <scratch dir>/repo -- --branch <head branch>` instead (`<host>/<owner>/<repo>` on GitHub Enterprise Server), which signs git in with gh's token.
+
+   If `headRepo` is null, the fork is gone, but the base repo still holds the PR's head. Clone the base repo with no `--branch`, `GIT_TERMINAL_PROMPT=0 git clone https://<host>/<base owner>/<base repo>.git <scratch dir>/repo`, then `git -C <scratch dir>/repo fetch origin refs/pull/<number>/head`, and check `git -C <scratch dir>/repo rev-parse FETCH_HEAD` prints `headSha`. Name it with a branch and clone that beside it, `git -C <scratch dir>/repo branch -f review-head FETCH_HEAD`, then `git clone --branch review-head <scratch dir>/repo <scratch dir>/head`. Make the merge below in `<scratch dir>/repo`, and wherever this step tests the head, test it in `<scratch dir>/head`.
 
    Then make the merge, in the clone (or the checkout), without moving its branch or touching its files:
    - Read the base branch's current tip with `git -C <dir> fetch origin <baseRefName>` (for a fork, fetch it from the base repo's URL), then `git -C <dir> rev-parse FETCH_HEAD`.

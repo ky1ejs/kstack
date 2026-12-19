@@ -58,6 +58,18 @@ gh auth status --hostname "$HOST" >/dev/null 2>&1 || die "gh is not authenticate
 
 # --- GraphQL query ---
 
+# A GraphQL call names no repo, and some machines wrap gh to pick a token per
+# repo owner: from --repo, a URL or repos/<owner>/<repo> path among the
+# arguments, then GH_REPO, then the origin of the folder gh runs in. Outside a
+# checkout of this repo, such a wrapper can pick another owner's token, and
+# GitHub answers "Resource not accessible by personal access token". So the
+# query carries GH_REPO naming the PR's repo: <owner>/<repo> on github.com, the
+# form such a wrapper reads, and <host>/<owner>/<repo> elsewhere, gh's own form
+# for another host. Plain gh reads GH_REPO only for a call that names no repo,
+# so there it changes nothing.
+GQL_REPO="$OWNER/$REPO"
+[[ "$(printf '%s' "$HOST" | tr '[:upper:]' '[:lower:]')" == github.com ]] || GQL_REPO="$HOST/$GQL_REPO"
+
 # shellcheck disable=SC2016 # GraphQL variables, not shell ones
 QUERY='
 query($owner: String!, $repo: String!, $number: Int!, $threadCursor: String) {
@@ -163,7 +175,7 @@ while true; do
     cmd+=(-f threadCursor="$cursor")
   fi
 
-  result=$("${cmd[@]}") || die "GraphQL query failed"
+  result=$(GH_REPO="$GQL_REPO" "${cmd[@]}") || die "GraphQL query failed"
 
   # Check for GraphQL errors
   errors=$(echo "$result" | jq -r '.errors[0].message // empty')

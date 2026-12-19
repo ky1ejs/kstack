@@ -1341,14 +1341,19 @@ hook 2 "reviewer merges main into the checkout" "$(bash_in 'git merge --no-commi
 # REVIEW.md step 4: a plain clone in a scratch folder under the run's work/ folder, checked and removed.
 rv_dir="$RUN/work/task-1/review-1"
 hook 0 "reviewer makes its scratch folder under the run's work folder" "$(bash_in "mkdir -p $rv_dir" "$REPO" cold-reviewer)"
-hook 0 "reviewer clones the PR's branch into its scratch folder" "$(bash_in "gh repo clone o/r $rv_dir/repo -- --branch loop/goal/task-1" "$REPO" cold-reviewer)"
+hook 0 "reviewer clones the PR's branch into its scratch folder" "$(bash_in "GIT_TERMINAL_PROMPT=0 git clone --branch loop/goal/task-1 https://github.com/o/r.git $rv_dir/repo" "$REPO" cold-reviewer)"
+hook 0 "reviewer git-clones on GitHub Enterprise Server" "$(bash_in "GIT_TERMINAL_PROMPT=0 git clone --branch loop/goal/task-1 https://ghe.example.com/o/r.git $rv_dir/repo" "$REPO" cold-reviewer)"
+hook_says "reviewer git-clones the PR's branch with no target folder" "a clone with no target folder" "$(bash_in 'GIT_TERMINAL_PROMPT=0 git clone --branch loop/goal/task-1 https://github.com/o/r.git' "$REPO" cold-reviewer)"
+# Where git has no credentials for a private repo, REVIEW.md falls back to gh.
+hook 0 "reviewer clones the PR's branch with gh into its scratch folder" "$(bash_in "gh repo clone o/r $rv_dir/repo -- --branch loop/goal/task-1" "$REPO" cold-reviewer)"
 hook 0 "reviewer clones on GitHub Enterprise Server" "$(bash_in "gh repo clone ghe.example.com/o/r $rv_dir/repo -- --branch loop/goal/task-1" "$REPO" cold-reviewer)"
 hook 0 "reviewer reads its clone's head" "$(bash_in "git -C $rv_dir/repo rev-parse HEAD" "$REPO" cold-reviewer)"
 hook 0 "reviewer removes its scratch folder" "$(bash_in "rm -rf $rv_dir" "$REPO" cold-reviewer)"
 hook 2 "reviewer still can't check out another commit in its clone" "$(bash_in "git -C $rv_dir/repo checkout --detach abc123" "$REPO" cold-reviewer)"
 hook 0 "reviewer names its trial merge with a branch in its own clone" "$(bash_in "git -C $rv_dir/repo branch -f review-merge abc123" "$REPO" cold-reviewer)"
 # When the fork is gone: the base repo, the head from refs/pull/<n>/head, a review-head branch and a clone of it.
-hook 0 "reviewer clones the base repo when the fork is gone" "$(bash_in "gh repo clone o/r $rv_dir/repo" "$REPO" cold-reviewer)"
+hook 0 "reviewer clones the base repo when the fork is gone" "$(bash_in "GIT_TERMINAL_PROMPT=0 git clone https://github.com/o/r.git $rv_dir/repo" "$REPO" cold-reviewer)"
+hook 0 "reviewer clones the base repo with gh when the fork is gone" "$(bash_in "gh repo clone o/r $rv_dir/repo" "$REPO" cold-reviewer)"
 hook 0 "reviewer fetches the PR's head from the base repo" "$(bash_in "git -C $rv_dir/repo fetch origin refs/pull/7/head" "$REPO" cold-reviewer)"
 hook 0 "reviewer names the fetched head with a branch in its own clone" "$(bash_in "git -C $rv_dir/repo branch -f review-head FETCH_HEAD" "$REPO" cold-reviewer)"
 hook 0 "reviewer clones the fetched head beside its clone" "$(bash_in "git clone --branch review-head $rv_dir/repo $rv_dir/head" "$REPO" cold-reviewer)"
@@ -1636,10 +1641,16 @@ gate() {
 
 good_state; gate 0 "all green"
 # Issue 164: the threads query names the PR's repo in GH_REPO, over one the
-# caller set, for a gh wrapper that picks a token per repo.
+# caller set, for a gh wrapper that picks a token per repo: <owner>/<repo> on
+# github.com, the form such a wrapper reads, and <host>/<owner>/<repo> on
+# another host.
 good_state; : > "$WORK/gql-repo.log"
 GH_REPO=elsewhere/other FAKE_GH_REPO_LOG="$WORK/gql-repo.log" PATH="$FAKE/bin:$PATH" "$HARNESS/merge-gate.sh" 7 "$REPO" >/dev/null 2>&1
-if [ "$(sort -u "$WORK/gql-repo.log")" = github.com/o/r ]; then ok; else bad "merge gate: the threads query names the PR's repo in GH_REPO" "$(cat "$WORK/gql-repo.log")"; fi
+if [ "$(sort -u "$WORK/gql-repo.log")" = o/r ]; then ok; else bad "merge gate: the threads query names the PR's repo in GH_REPO" "$(cat "$WORK/gql-repo.log")"; fi
+good_state; : > "$WORK/gql-repo.log"
+sed -i.bak 's#https://github.com/o/r/pull/7#https://ghe.example.com/o/r/pull/7#' "$FAKE/pr.json"
+GH_REPO=elsewhere/other FAKE_GH_REPO_LOG="$WORK/gql-repo.log" PATH="$FAKE/bin:$PATH" "$HARNESS/merge-gate.sh" 7 "$REPO" >/dev/null 2>&1
+if [ "$(sort -u "$WORK/gql-repo.log")" = ghe.example.com/o/r ]; then ok; else bad "merge gate: on another host the threads query names the host in GH_REPO" "$(cat "$WORK/gql-repo.log")"; fi
 good_state; out=$(PATH="$FAKE/bin:$PATH" "$HARNESS/review-verdict.sh" 7 "$REPO" 2>&1)
 if [ "$(printf '%s' "$out" | jq -r '.review_id' 2>/dev/null)" = 102 ]; then ok; else bad "review-verdict: prints the counted review's id" "$out"; fi
 # Issue 73 and docs/decisions/0007: a branch behind main merges when the host

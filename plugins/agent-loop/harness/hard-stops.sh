@@ -3542,7 +3542,7 @@ check_reviewer_places() {
   fi
   [ "$sub" = clone ] || return 0
   if [ -z "$target" ]; then
-    al_add_reason "The cold reviewer only comments: a clone with no target folder lands in the folder you are in. Pass the scratch folder in full, as REVIEW.md step 4 says: gh repo clone <owner>/<repo> <scratch dir>/repo."
+    al_add_reason "The cold reviewer only comments: a clone with no target folder lands in the folder you are in. Pass the scratch folder in full, as REVIEW.md step 4 says: git clone https://<host>/<owner>/<repo>.git <scratch dir>/repo."
     return
   fi
   case "$target" in
