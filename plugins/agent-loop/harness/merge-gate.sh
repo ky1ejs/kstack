@@ -146,9 +146,10 @@ checks=$(printf '%s' "$info" | jq -r '
     then "\(.context)\t\(.state)"
     else "\(.name)\t\(if .status == "COMPLETED" then .conclusion else .status end)"
     end')
-# The loop-review status and the job that sets it (templates/ci/loop-review.yml)
-# only mirror the review, so they don't count as CI having run.
-ci_checks=$(printf '%s' "$checks" | awk -F'\t' 'NF && $1 != "loop-review" && $1 != "loop-review-verdict"')
+# The loop-review status, the job that sets it and the job that hands a left
+# commit back (templates/ci/loop-review.yml) only mirror the review, so they
+# don't count as CI having run.
+ci_checks=$(printf '%s' "$checks" | awk -F'\t' 'NF && $1 != "loop-review" && $1 != "loop-review-verdict" && $1 != "loop-review-handback"')
 if [ -z "$ci_checks" ] && [ "$require_ci" != no ]; then
   fail "No CI checks ran on the PR's head commit."
 fi
@@ -164,6 +165,8 @@ else
       esac
       continue
     fi
+    # The hand-back job writes only to a commit this PR left, never its head.
+    [ "$check_name" != loop-review-handback ] || continue
     case "$check_name:$state" in
       *:SUCCESS|*:NEUTRAL|*:SKIPPED) ;;
       # A failing loop-review status mirrors the review: the verdict check
@@ -250,7 +253,7 @@ main_moved_note() {
   [ -n "$files" ] || return 0
   # When the PR's CI started: its earliest check, the loop-review mirror aside.
   since=$(printf '%s' "$info" | jq -r '[(.statusCheckRollup // [])[]
-    | select((.name // .context // "") as $n | $n != "loop-review" and $n != "loop-review-verdict")
+    | select((.name // .context // "") as $n | $n != "loop-review" and $n != "loop-review-verdict" and $n != "loop-review-handback")
     | .startedAt // empty | select(. != "" and . != "0001-01-01T00:00:00Z")] | min // empty' 2>/dev/null) || return 0
   [ -n "$since" ] || return 0
   pr_files=$(printf '%s' "$files" | jq -c '[.[] | .filename, (.previous_filename // empty)] | unique' 2>/dev/null) || return 0
