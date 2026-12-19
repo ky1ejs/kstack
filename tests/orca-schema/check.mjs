@@ -11,10 +11,12 @@
 // from the shell what feeds it (the answer curl got, the change feed, the
 // events), and follows every path and jq variable through the program to the
 // object it reads from. A read it can't place, such as one on a variable the
-// shell fills from a command the check doesn't follow, fails the check rather
-// than pass unchecked. It knows the jq the script uses, not all of jq: a
-// construct or builtin it doesn't know fails the check too, so that it can be
-// taught.
+// shell fills from a command the check doesn't follow, or an index by a key
+// that isn't written out, fails the check rather than pass unchecked. A string
+// made from part of the answer, by tojson, tostring or "\(...)", is followed
+// through fromjson back to what it was made from. It knows the jq the script
+// uses, not all of jq: a construct or builtin it doesn't know fails the check
+// too, so that it can be taught.
 //
 // Usage: node check.mjs [script] [schema]
 import { readFileSync } from 'node:fs';
@@ -59,6 +61,8 @@ const JSON_FIELDS = {
 // obj: an object of the answer, with the fields the query selects on it
 // list: a list of one type; tuple: jq -s over several inputs
 // scalar: a leaf field; json: a scalar field parsed with fromjson
+// text: a string that holds another type as JSON (tojson, tostring and the
+// like), which fromjson turns back into that type
 // free: not from Orca's answer (literals, the filters, what jq computes)
 // unknown: can't be placed, so reading a field from it fails the check
 // union: any of several types; union([]) is no value at all
@@ -66,12 +70,15 @@ const free = { k: 'free' };
 const unknown = (why) => ({ k: 'unknown', why });
 const reported = { k: 'unknown', reported: true };
 const list = (of) => ({ k: 'list', of });
+const text = (of) => ({ k: 'text', of });
 function typeKey(t) {
   switch (t.k) {
     case 'obj':
       return `obj(${t.node.label})`;
     case 'list':
       return `list(${typeKey(t.of)})`;
+    case 'text':
+      return `text(${typeKey(t.of)})`;
     case 'tuple':
       return `tuple(${t.items.map(typeKey).join(',')})`;
     case 'union':
@@ -503,15 +510,17 @@ function jqParse(tokens) {
         p++;
         const asts = tok.parts.filter((x) => typeof x !== 'string').map((ts) => jqParse(ts));
         const text = tok.parts.length === 0 ? '' : tok.parts.length === 1 && typeof tok.parts[0] === 'string' ? tok.parts[0] : undefined;
-        return { t: 'str', parts: asts, text };
+        // "\(...)" alone, with no text around it: the string is that value's.
+        const bare = tok.parts.length === 1 && typeof tok.parts[0] !== 'string';
+        return { t: 'str', parts: asts, text, bare };
       }
       case 'format': {
         p++;
         // @text "...", @sh "..." and the like: the reads inside the string
         // still run, so the string is followed like any other. Its text is
         // the format's output, not the literal, so it names no key.
-        if (peek() === 'str') return { ...primary(), text: undefined };
-        return { t: 'lit' };
+        if (peek() === 'str') return { ...primary(), text: undefined, format: tok.v };
+        return { t: 'format', v: tok.v };
       }
       case '.':
         p++;
@@ -630,9 +639,8 @@ function jqParse(tokens) {
 
 // --- jq: what each read reads from -----------------------------------------------------------
 const SCALAR_RESULT = new Set([
-  'not', 'length', 'utf8bytelength', 'type', 'tostring', 'tonumber', 'tojson', 'keys',
-  'keys_unsorted', 'join', 'test', 'ltrimstr', 'rtrimstr', 'startswith', 'endswith',
-  'contains', 'inside', 'any', 'all', 'ascii_downcase', 'ascii_upcase', 'floor', 'sqrt', 'now',
+  'not', 'length', 'utf8bytelength', 'type', 'tonumber', 'keys', 'keys_unsorted', 'join',
+  'test', 'startswith', 'endswith', 'contains', 'inside', 'any', 'all', 'floor', 'sqrt', 'now',
   'todate', 'fromdate', 'fromdateiso8601', 'todateiso8601', 'split', 'explode', 'implode',
   'isinfinite', 'isnan', 'isnormal', 'infinite', 'nan', 'true', 'false', 'null', 'env',
 ]);
@@ -641,6 +649,23 @@ const SAME_TYPE = new Set([
   'iterables', 'scalars', 'nulls', 'numbers', 'strings', 'values',
 ]);
 const ELEMENT = new Set(['first', 'last', 'min', 'max', 'min_by', 'max_by']);
+// Builtins that edit a string and keep the rest of it: what fromjson finds in
+// it afterwards is still what the string held.
+const STRING_EDIT = new Set(['ltrimstr', 'rtrimstr', 'ascii_downcase', 'ascii_upcase']);
+
+// The type of a value turned into a string: by tojson (asJson), or by
+// tostring, @text or "\(...)", which leave a string as it is. A leaf of the
+// answer may be a string, so tostring keeps it, and fromjson of it then
+// works as it does on the leaf itself.
+function toText(t, asJson) {
+  return union(
+    members(t).map((m) => {
+      if (m.k === 'free' || m.k === 'unknown') return m;
+      if (!asJson && (m.k === 'scalar' || m.k === 'text')) return m;
+      return text(m);
+    }),
+  );
+}
 
 // Returns eval(ast, input, env): the type of what ast outputs for an input of
 // that type. It reports each read on the way that the query doesn't select, or
@@ -677,6 +702,9 @@ function makeEval(report) {
         return reported;
       case 'tuple':
         report(`script: reads .${name} on jq -s's list of inputs`);
+        return reported;
+      case 'text':
+        report(`script: reads .${name} on a string made from ${typeKey(t.of)}, which needs fromjson first`);
         return reported;
       default:
         if (!t.reported) report(`script: can't tell what .${name} is read from (${t.why}), so check.mjs can't check it`);
@@ -754,10 +782,20 @@ function makeEval(report) {
       return union(
         members(input).map((t) => {
           if (t.k === 'scalar' && JSON_FIELDS[t.key]) return { k: 'json', key: t.key };
+          // A string made with tojson or tostring parses back into what it
+          // was made from, so the reads after it are checked against that.
+          if (t.k === 'text') return t.of;
           if (t.k === 'unknown') return t;
+          // A string jq built from no part of the answer, such as the "" in
+          // (.data // "" | fromjson?), holds nothing of the answer.
           return t.k === 'free' ? free : unknown(`fromjson of ${typeKey(t)}`);
         }),
       );
+    }
+    if ((name === 'tojson' || name === 'tostring') && args.length === 0) return toText(input, name === 'tojson');
+    if (STRING_EDIT.has(name)) {
+      for (const a of args) ev(a, input, env);
+      return union(members(input).map((t) => (t.k === 'text' ? t : free)));
     }
     if (name === 'has' && args.length === 1) {
       // has("name") on an object reads that field: it must be one the query
@@ -799,8 +837,25 @@ function makeEval(report) {
         return unknown('..');
       case 'lit':
         return free;
-      case 'str':
-        for (const part of ast.parts) ev(part, input, env);
+      case 'str': {
+        // Each "\(...)" puts its value in the string as tostring does, or
+        // as tojson does under @json. Under another format the string is that
+        // format's text, which holds no JSON.
+        const asJson = ast.format === '@json';
+        const parts = ast.parts.map((part) => ev(part, input, env));
+        if (ast.format && !asJson && ast.format !== '@text') return free;
+        const held = parts.map((t) => toText(t, asJson));
+        if (ast.bare) return held[0];
+        // Text around a value of the answer: what fromjson would make of it
+        // can't be placed.
+        const from = held.flatMap(members).filter((t) => t.k !== 'free');
+        if (!from.length) return free;
+        return from.every((t) => t.k === 'unknown' && t.reported)
+          ? reported
+          : text(unknown(`a string made from ${from.map(typeKey).join(', ')} and other text`));
+      }
+      case 'format':
+        if (ast.v === '@json' || ast.v === '@text') return toText(input, ast.v === '@json');
         return free;
       case 'var':
         if (ast.name === '__loc__' || ast.name === 'ENV') return free;
@@ -818,9 +873,22 @@ function makeEval(report) {
         ev(ast.idx, input, env);
         if (ast.idx.t === 'lit' && Number.isInteger(ast.idx.v)) return element(of, ast.idx.v);
         if (ast.idx.t === 'str' && ast.idx.text !== undefined) return read(of, ast.idx.text);
-        if (members(of).every((t) => t.k === 'free')) return free;
-        if (members(of).every((t) => t.k === 'list' || t.k === 'free')) return element(of);
-        return union(members(of).map((t) => (t.k === 'free' ? free : unknown(`an index into ${typeKey(t)} the check can't work out`))));
+        // A key that isn't a literal, such as .[$f]: on an object of the
+        // answer it reads a field the check can't name, so it fails here
+        // rather than only when something is read from what it gives.
+        return union(
+          members(of).map((t) => {
+            if (t.k === 'free') return free;
+            if (t.k === 'list') return t.of;
+            if (t.k === 'obj' || t.k === 'json') {
+              const what = t.k === 'obj' ? t.node.label : `the JSON in ${t.key}`;
+              report(`script: indexes ${what} with a key check.mjs can't read, so it can't check it`);
+              return reported;
+            }
+            if (t.k === 'unknown') return t;
+            return unknown(`an index into ${typeKey(t)} the check can't work out`);
+          }),
+        );
       }
       case 'array':
         return list(ast.of ? ev(ast.of, input, env) : union([]));
@@ -1009,6 +1077,22 @@ const mutations = [
   ['misreads a field inside @text "..."', /\| "event \\\(\.cursor\) \\\(\.event\) \\\(\.occurredAt\)/, '| @text "event \\(.cursor) \\(.event) \\(.occuredAt)', 'reads .occuredAt on changes.events,'],
   ['reads the cursor with getpath', /jq -r \.cursor\)/g, `jq -r 'getpath(["nextCursor"])')`, 'jq calls getpath/1, which check.mjs doesn\'t know'],
   ['tests a field with has', /\\\(\.decisionId \/\/ "-"\)/, '\\(if has("decisionKey") then .decisionId else "-" end)', 'reads .decisionKey on changes.events,'],
+  ['reads the cursor by a key in a jq variable', /jq -r \.cursor\)/g, `jq -r --arg f nextCursor '.[$f]')`, "indexes changes with a key check.mjs can't read"],
+  ['reads a JSON field by a key in a jq variable', /\| objects \| \.authorLabel\)/, '| objects | .[$skip])', "indexes the JSON in ChangeEvent.data with a key check.mjs can't read"],
+  ['reads the cursor through tojson and fromjson', /jq -r \.cursor\)/g, `jq -r 'tojson | fromjson | .nextCursor')`, 'reads .nextCursor on changes,'],
+  ['reads the cursor through tostring and fromjson', /jq -r \.cursor\)/g, `jq -r 'tostring | fromjson | .nextCursor')`, 'reads .nextCursor on changes,'],
+  ['reads the cursor through @json and fromjson', /jq -r \.cursor\)/g, `jq -r '@json | fromjson | .nextCursor')`, 'reads .nextCursor on changes,'],
+  ['reads the cursor through "\\(.)" and fromjson', /jq -r \.cursor\)/g, `jq -r '"\\(.)" | fromjson | .nextCursor')`, 'reads .nextCursor on changes,'],
+  ['reads the cursor through an edited tojson', /jq -r \.cursor\)/g, `jq -r 'tojson | ascii_downcase | fromjson | .nextCursor')`, 'reads .nextCursor on changes,'],
+  ['reads the cursor through JSON wrapped in other text', /jq -r \.cursor\)/g, `jq -r '"[\\(tojson)]" | fromjson | .[0].cursor')`, "can't tell what .cursor is read from"],
+];
+// And each edit that reads the same fields another way has to still pass, so
+// that the check doesn't fail a script that is right.
+const sound = [
+  ['reads the cursor through tojson and fromjson', /jq -r \.cursor\)/g, `jq -r 'tojson | fromjson | .cursor')`],
+  ['reads the cursor through "\\(.)" and fromjson', /jq -r \.cursor\)/g, `jq -r '"\\(.)" | fromjson | .cursor')`],
+  ['reads the cursor through tojson twice', /jq -r \.cursor\)/g, `jq -r 'tojson | tojson | fromjson | fromjson | .cursor')`],
+  ['reads the comment JSON through tostring', /\(\.data \/\/ "" \| fromjson\?/, '(.data // "" | tostring | fromjson?'],
 ];
 let selfFailed = false;
 for (const [what, pattern, replacement, want] of mutations) {
@@ -1020,6 +1104,19 @@ for (const [what, pattern, replacement, want] of mutations) {
   const found = analyze(script.replace(pattern, replacement));
   if (!found.some((p) => p.includes(want))) {
     console.error(`check.mjs: a script that ${what} passed the field check${found.length ? `: ${found.join('; ')}` : ''}`);
+    selfFailed = true;
+  }
+}
+
+for (const [what, pattern, replacement] of sound) {
+  if (!pattern.test(script)) {
+    console.error(`check.mjs: the self-test for a script that ${what} finds no ${pattern} to edit; update it`);
+    selfFailed = true;
+    continue;
+  }
+  const found = analyze(script.replace(pattern, replacement));
+  if (found.length) {
+    console.error(`check.mjs: a script that ${what} failed the field check: ${found.join('; ')}`);
     selfFailed = true;
   }
 }
