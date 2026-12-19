@@ -1,5 +1,9 @@
 name: Checks
 
+# A pull request runs only the suites its change affects; a push to main runs
+# them all. See AGENTS.md. .github/scripts/affected.sh holds the map. No paths:
+# or paths-ignore: here: a workflow its path filter skips reports no checks, and
+# a required check from it then waits forever.
 on:
   push:
     branches: [main]
@@ -9,6 +13,38 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      agent_loop: ${{ steps.affected.outputs.agent_loop }}
+      orca_schema: ${{ steps.affected.outputs.orca_schema }}
+      evals: ${{ steps.affected.outputs.evals }}
+      cold_review: ${{ steps.affected.outputs.cold_review }}
+      engineering: ${{ steps.affected.outputs.engineering }}
+      pr_review_handler: ${{ steps.affected.outputs.pr_review_handler }}
+    steps:
+      - name: Checkout with history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Find affected suites
+        id: affected
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # --no-renames lists a moved file's old path as well as its new
+            # one, so moving a file out of a plugin still runs its suite.
+            files=$(git diff --name-only --no-renames "$BASE" HEAD) || { echo "can't diff against the base $BASE"; exit 1; }
+            out=$(printf '%s\n' "$files" | .github/scripts/affected.sh)
+          else
+            out=$(.github/scripts/affected.sh --all)
+          fi
+          echo "$out"
+          echo "$out" >>"$GITHUB_OUTPUT"
+
   versions:
     runs-on: ubuntu-latest
     steps:
@@ -16,6 +52,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Check version bumps
         env:
@@ -30,19 +67,48 @@ jobs:
       - name: validate.sh tests
         run: scripts/tests/run.sh
 
-  harness:
+  lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Shellcheck
         run: git ls-files -z '*.sh' evals/lib/gh | xargs -0 shellcheck -x
+
+      - name: Actions pinned to a commit SHA
+        run: bash plugins/engineering/checks/check-actions-pinned.sh
+
+      - name: Affected-suite map tests
+        run: .github/scripts/affected-test.sh
+
+  # Each suite's job runs when the change affects it. A job its if: skips
+  # counts as passing a required check. If the changes job failed, its outputs
+  # are empty, so every suite runs rather than passing unrun.
+  harness:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.agent_loop != 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Harness tests
         run: |
           git config --global user.name ci
           git config --global user.email ci@example.com
           plugins/agent-loop/harness/tests/run.sh
+
+  orca-schema:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.orca_schema != 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -56,22 +122,74 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           npm run check
 
+  cold-review:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.cold_review != 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Cold-review tests
         run: plugins/cold-review/tests/run.sh
+
+  engineering:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.engineering != 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The review gate's tests in this suite run on the repo's pinned Node.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: tests/orca-schema/.node-version
 
       - name: Engineering checks tests
         run: plugins/engineering/tests/run.sh
 
-      - name: pr-review-handler tests
-        run: plugins/pr-review-handler/tests/run.sh
-
-      - name: Actions pinned to a commit SHA
-        run: bash plugins/engineering/checks/check-actions-pinned.sh
-
-  evals:
+  pr-review-handler:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.pr_review_handler != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: pr-review-handler tests
+        run: plugins/pr-review-handler/tests/run.sh
+
+  evals:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.evals != 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Evals on recorded and documented inputs
         run: evals/run.sh
+
+  # The one check to require: it always runs, and passes only when every job
+  # above passed or was skipped.
+  ci:
+    if: ${{ always() }}
+    needs: [changes, versions, lint, harness, orca-schema, cold-review, engineering, pr-review-handler, evals]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every check passed or was skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in
+              success|skipped) ;;
+              *) echo "a job ended $r"; exit 1 ;;
+            esac
+          done
