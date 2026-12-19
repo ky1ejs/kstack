@@ -72,6 +72,14 @@ Use the provider defaults in `cold-review`. Repo settings may override individua
 - Failure limit per task. **default:** 3
 - Full cold reviews per task before asking (delta checks don't count). From this round, only must-fix findings block and the rest go to follow-up tasks. **default:** 3
 
+### Follow-ups
+
+Where a non-blocking review finding goes when the author doesn't fix it in its PR (LOOP.md step 8, "Where a handed-on finding goes"). Write each as `- <key>: <value>` with its source.
+
+- `sweep`: `yes` or `no`. With `yes`, the goal has one sweep task. Small non-blocking findings that no **Done when** check depends on are added to it, each as one entry, instead of each becoming a task, and the loop works it once near the end, as one PR per area. With `no`, those findings become follow-up tasks, and what the two settings below send to the sweep is left for the human instead. **default:** yes
+- `follow-up-depth`: how deep a chain of follow-ups may go. Tasks from decomposition are depth 0, and a follow-up is one deeper than the task it came from. A finding on a task at this depth doesn't become a new task: it goes to the sweep task, or, with `sweep: no`, is left for the human. `0` makes no follow-up tasks at all. **default:** 1
+- `follow-ups`: `count` or `list`. With `count`, follow-up tasks and the sweep are worked, and the goal isn't done until they are merged. With `list`, a finding no **Done when** check depends on never becomes a task: it goes to the sweep task, or, with `sweep: no`, is left for the human, and the loop doesn't work the sweep. At the done stop the stop comment lists every entry for the human. **default:** count. `list` only when the human gives it.
+
 ### Reaching the human
 
 - How to notify when the loop needs them or stops. **default:** the tracker's own notification on items assigned to them

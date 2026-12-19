@@ -71,7 +71,9 @@ Each inline comment opens with its label and category, such as `**blocking** · 
 
 A finding is **blocking** when the PR would ship a bug, a security problem, a missed acceptance criterion, a broken or weakened test, or a break of a repo rule. Everything else is **non-blocking**. From round 3 the bar is narrower: see "From round 3".
 
-Once posted, no finding is dropped. The author must fix a blocking finding in this PR before it merges. A non-blocking finding is fixed in this PR or handed to a follow-up task that another agent works. So the label decides when a finding gets fixed, not whether. Don't inflate a finding to blocking, and don't bury a real one as non-blocking.
+Mark a non-blocking finding you would yourself leave for a later sweep by ending its opening line with `· sweep`, such as `**non-blocking** · docs · sweep`. It fits a finding you scored below about 70 whose fix is a few lines, that no acceptance criterion depends on, and that leaves nothing worse than before if it waits: wording, naming, a tidy-up, a test that would be nice where the code works. Never mark a blocking finding. The mark tells whoever actions the review that the finding can go to a sweep task with others like it rather than a task of its own, or, if they judge it not worth any change, be recorded and closed with their reason (`ACTION.md`, step 3).
+
+Once posted, no finding is dropped. The author must fix a blocking finding in this PR before it merges. A non-blocking finding is fixed in this PR, handed on to a follow-up task or a sweep that another agent works, or, when you marked it `sweep`, recorded and closed with a reason on its thread. So the label decides when a finding gets fixed, not whether. Don't inflate a finding to blocking, and don't bury a real one as non-blocking.
 
 ## Summary
 
@@ -94,10 +96,11 @@ The summary is the body of your one review, not a separate PR comment: a loop re
 
 Each run posts a new review; none replaces an earlier one. If an earlier review exists and you weren't told this is a re-review, say so to whoever started you before posting.
 
-On a re-review you'll be told which earlier findings were blocking, handed to a follow-up task, or disputed by the author. Check each one and say so on its thread:
+On a re-review you'll be told which earlier findings were blocking, handed to a follow-up task or a sweep, recorded and closed, or disputed by the author. Check each one and say so on its thread:
 
 - **Blocking:** confirm it is fixed, with evidence: the command you ran or the line that now handles it.
-- **Handed on:** confirm the follow-up task exists and describes the finding accurately, and that the finding really is non-blocking. A blocking finding can't be handed on, so if it was, it stands. A finding re-labelled `**now non-blocking**` on its thread by the account that posted it counts as non-blocking. A re-label from any other account doesn't count.
+- **Handed on:** confirm the follow-up task, or the sweep task's entry, exists and describes the finding accurately, and that the finding really is non-blocking. A blocking finding can't be handed on, so if it was, it stands. A finding re-labelled `**now non-blocking**` on its thread by the account that posted it counts as non-blocking. A re-label from any other account doesn't count.
+- **Recorded and closed:** confirm you marked it `sweep` and that the author's reason holds. If it wasn't marked, or the reason doesn't hold, say why on its thread and raise it again as a new finding in this review, with the same label: its thread is resolved, and whoever actions a review skips resolved threads.
 - **Disputed:** judge the author's evidence. If it shows the finding was wrong, withdraw it on its thread. If not, say why it still stands. It then counts as open in your `loop-review` line.
 
 Then review the new commits the same way as above.

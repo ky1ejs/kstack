@@ -26,7 +26,7 @@ A parent issue labelled `goal` and the goal's slug, in the team that owns the re
 
 ## Task items
 
-`issueCreate` with `teamId`, `title`, `description`, `parentId` (the goal issue), `labelIds` (the goal's slug and the size) and `stateId` (the team's ready state). Follow-ups also get `follow-up` and a `blocks` relation from their origin task.
+`issueCreate` with `teamId`, `title`, `description`, `parentId` (the goal issue), `labelIds` (the goal's slug and the size) and `stateId` (the team's ready state). Follow-ups also get `follow-up` and a `blocks` relation from their origin task. The sweep task (`LOOP.md` step 8) is an issue like any other under the goal issue, with the `sweep` label and the team's ready state plus the `blocked` label; each entry is a `commentCreate` on it. Its area tasks also get `sweep` and a `related` relation to it.
 
 ## Comments
 

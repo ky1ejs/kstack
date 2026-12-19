@@ -24,7 +24,7 @@ Sub-issue and dependency endpoints take the issue's numeric `id`, not its `numbe
 
 ## Setup at intake
 
-Create the labels if they don't exist (`gh label create <name> -R <owner>/<repo>`): `goal`, the goal's slug, `needs-human`, `loop-read`, `follow-up`, `main-fix`, `loop-owned`, `loop:ready`, `loop:blocked`, `loop:in-progress`, `loop:in-review`, and `size:small` and `size:large`. With a Projects board, skip the `loop:` and `size:` labels: the board's fields hold them (`github-projects.md`). Creating a label in the loop's own tracker repo is part of creating this goal's items; in another team's repo, ask first.
+Create the labels if they don't exist (`gh label create <name> -R <owner>/<repo>`): `goal`, the goal's slug, `needs-human`, `loop-read`, `follow-up`, `sweep`, `main-fix`, `loop-owned`, `loop:ready`, `loop:blocked`, `loop:in-progress`, `loop:in-review`, and `size:small` and `size:large`. With a Projects board, skip the `loop:` and `size:` labels: the board's fields hold them (`github-projects.md`). Creating a label in the loop's own tracker repo is part of creating this goal's items; in another team's repo, ask first.
 
 ## The goal
 
@@ -34,6 +34,7 @@ An issue labelled `goal` and the goal's slug, titled `Goal: <the goal>`. Its des
 
 - An issue labelled with the goal's slug and its size (with a board, its Size field instead), then added as a sub-issue of the goal issue: `gh api repos/<owner>/<repo>/issues/<goal-number>/sub_issues -F sub_issue_id=<task-id>`.
 - **Follow-ups:** also labelled `follow-up` and linked as blocked by the origin task. Their description names the origin task and the review thread. The goal issue is the parent's alone, so an author that creates a follow-up doesn't add it there: the parent adds it as a sub-issue of the goal issue (not of its origin task) when it checks the author's work or at its next reconcile.
+- **The sweep task** (`LOOP.md` step 8): an issue titled `Sweep`, labelled with the goal's slug, `sweep` and `loop:blocked`, and a sub-issue of the goal issue. Each entry is an issue comment on it (`gh issue comment <n> -R <owner>/<repo> --body-file <file>`), which an author may post. Its area tasks are issues labelled `sweep`, sub-issues of the goal issue, whose description names the sweep issue. Closing it as not planned is its cancelled state under `follow-ups: list`.
 
 ## Comments
 

@@ -1,6 +1,6 @@
 # ACTION.md
 
-How to work through a cold review once it is posted. Every finding gets an outcome, a reply on its own thread, and a resolved thread once it is fixed or handed on.
+How to work through a cold review once it is posted. Every finding gets an outcome, a reply on its own thread, and a resolved thread once it is fixed, handed on, or recorded and closed.
 
 Two callers use this file:
 
@@ -20,8 +20,8 @@ Each thread's `label` is the newest `**now non-blocking**` or `**now blocking**`
 Go by the thread's newest reply. Tell the reviewer's replies from the author's by what they say, not by their account: both often post as the same one.
 
 - **Resolved thread:** skip it.
-- **An outcome (fixed, handed on, disputed), with nothing newer:** skip it; the next review judges it.
-- **The reviewer confirms a fix or accepts a follow-up:** resolve the thread (step 6), or list it as still to resolve if that fails. Don't work it again.
+- **An outcome (fixed, handed on, disputed, recorded and closed), with nothing newer:** skip it; the next review judges it.
+- **The reviewer confirms a fix, or accepts a follow-up or a close:** resolve the thread (step 6), or list it as still to resolve if that fails. Don't work it again.
 - **The reviewer withdraws the finding:** resolve the thread (step 6).
 - **The reviewer says the finding still stands:** the finding is open again. Pick a new outcome, and fix it if it is blocking.
 - **No reply yet:** work through it.
@@ -44,10 +44,11 @@ If any of these fails, change nothing and reply on no thread. Tell whoever start
 Each finding gets exactly one:
 
 - **Fix it** in this PR.
-- **Hand it to a follow-up.** Only for a non-blocking finding whose fix is out of the PR's scope or would change more than a few lines, or, from round 3, any non-blocking finding. Create the follow-up with the finding, its evidence, the file and lines, and links to the PR and the finding's thread. In an agent loop it is a tracker task, as `LOOP.md` step 8 says. Outside one, it is an issue in the tracker the repo's agent guidance names, or in the PR's own repo if the guidance names none, with the `follow-up` label where the repo has one. On the repo host, write the body to a file and post it as its own command: `gh api --hostname <host> -X POST repos/<owner>/<repo>/issues -f title=<title> -F body=@<file>`.
+- **Hand it to a follow-up.** Only for a non-blocking finding whose fix is out of the PR's scope or would change more than a few lines, or, from round 3, any non-blocking finding. Create the follow-up with the finding, its evidence, the file and lines, and links to the PR and the finding's thread. In an agent loop, `LOOP.md` step 8 says where it goes: a tracker task, an entry on the goal's sweep task, or a list left for the human. Outside one, it is an issue in the tracker the repo's agent guidance names, or in the PR's own repo if the guidance names none, with the `follow-up` label where the repo has one. On the repo host, write the body to a file and post it as its own command: `gh api --hostname <host> -X POST repos/<owner>/<repo>/issues -f title=<title> -F body=@<file>`.
 - **Dispute it** with evidence: a test, a command and its output, or the line that shows the finding is wrong.
+- **Record and close it.** Only for a non-blocking finding the reviewer marked `sweep` (`REVIEW.md`, "How to write a finding"), which it scored low, when you judge it isn't worth any change: a wording preference, a tidy-up the code doesn't need, a case nothing reaches. Your reason goes on the thread, with where it is recorded. In an agent loop that is your task's log, as `LOOP.md` step 8 says. Outside one, the reply and your report (step 8) are the record. This closes the finding without a change, a follow-up or another review. If you think the finding is wrong, rather than not worth fixing, dispute it instead.
 
-A blocking finding is always fixed in this PR, never handed on.
+A blocking finding is always fixed in this PR, or disputed, never handed on or closed.
 
 Check a finding's claims against the code before you act on it. A fix for a finding that is wrong is a regression, and a dispute is the right outcome for it.
 
@@ -55,7 +56,7 @@ Check a finding's claims against the code before you act on it. A fix for a find
 
 Outside an agent loop, from the third full cold review on the PR (`rounds.full` of 3 or more), the PR stops taking non-blocking fixes, so it can merge instead of starting another round. In an agent loop, this applies only when the loop says the narrower bar does, whatever `rounds.full` is. Then:
 
-- **Hand every non-blocking finding to a follow-up**, however small its fix. Don't fix it here and don't dispute it. If you think it is wrong, put your evidence in the follow-up, where whoever works it can close it.
+- **Hand every non-blocking finding to a follow-up**, however small its fix, or record and close one the reviewer marked `sweep` that isn't worth a change. Don't fix it here and don't dispute it. If you think it is wrong, put your evidence in the follow-up, where whoever works it can close it.
 - **Fix every blocking finding** in this PR, as always, or dispute it with evidence. From round 3 the reviewer calls a finding blocking only when merging without the fix would ship a bug, a security hole, lost data, an unmet acceptance criterion or a weaker test (`REVIEW.md`, "From round 3").
 - **Group the follow-ups.** Findings one change would fix share one follow-up. Unrelated findings get one each, so each follow-up's PR stays small.
 
@@ -78,14 +79,15 @@ gh api --hostname <host> -X POST repos/<owner>/<repo>/pulls/<n>/comments/<commen
 - **Fixed:** what changed, and the commit.
 - **Handed on:** the follow-up's link or ID, and why it isn't fixed here.
 - **Disputed:** the evidence.
+- **Recorded and closed:** why it isn't worth a change, and where it is recorded.
 
 Answer summary points that have no thread in one PR comment (`repos/<owner>/<repo>/issues/<n>/comments`), quoting each point with its outcome.
 
 Never write a `loop-review` line, never open a reply with `**now non-blocking**` or `**now blocking**` (only the reviewer changes a label), and never edit, dismiss or approve a review.
 
-## 6. Resolve fixed and handed-on threads
+## 6. Resolve fixed, handed-on and closed threads
 
-For each thread you fixed or handed on, and each one where the reviewer confirmed the outcome or withdrew the finding, run `bash resolve-thread.sh <pr-url> <comment-id>`.
+For each thread you fixed, handed on or recorded and closed, and each one where the reviewer confirmed the outcome or withdrew the finding, run `bash resolve-thread.sh <pr-url> <comment-id>`.
 
 Leave disputed threads open. The next cold review judges each dispute. If it withdraws the finding on its thread, whoever actions that review resolves the thread. If not, the finding stands and must be fixed or handed on.
 
@@ -106,7 +108,7 @@ Outside a loop, work each follow-up you created as its own PR once this PR's thr
 Report:
 
 - the round the review was;
-- how many findings you fixed, handed on and disputed;
+- how many findings you fixed, handed on, disputed, and recorded and closed, with the reason for each one closed;
 - the fix commits and each follow-up's link, with its PR and, for a stacked PR, that it merges only after this PR, once rebased and retargeted;
 - each thread still open, and why;
 - that a fresh cold review is due before merging when any finding was blocking or disputed, since it checks the fixes and judges the disputes. From round 3, say which blocking findings that review has to confirm, so the person can choose whether to run it.
