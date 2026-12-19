@@ -2,6 +2,8 @@
 
 Date: 2026-12-19
 
+Narrowed in part by [0051](0051-agent-loop-loop-review-reads-the-commit-again-after-a-pass.md): the hand-back also lists the commit's PRs again after its pass and fails the commit if one is the loop's, and the claim that it can't pass over a loop PR's verdict holds for loop PRs GitHub's list shows by that read. The rest of 0048 stands.
+
 Supersedes the part of [0042](0042-agent-loop-review-check-gates-only-loop-branches.md) that leaves a PR held by a loop PR's old status until someone re-runs its job or pushes to it. The rest of 0042 stands, including that a PR sharing its head commit with an open loop PR sets no status of its own.
 
 ## Context

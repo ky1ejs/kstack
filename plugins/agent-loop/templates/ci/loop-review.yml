@@ -32,20 +32,25 @@
 # The status sits on the head commit, which every PR with that head shares,
 # so a PR passes at once only when no other open PR with the same head commit
 # is the loop's. When one is, this PR's run sets no status and leaves the loop
-# PR's own: both PRs then show the loop PR's verdict, and nothing this PR does
-# can fail a loop PR the review cleared. When the loop PR leaves the commit,
-# by closing or by a push, its run's loop-review-handback job hands the commit
-# back: once no open PR on it is the loop's, it sets the passing status the
-# other PRs' runs left to the loop PR. It reads the loop PR live first and
-# hands nothing back while that PR is open on the commit again (reopened, or
-# pushed back to it), and fails the commit again if the PR comes back while it
-# runs. That job sits in no concurrency group, so neither a later push nor
+# PR's own: both PRs then show the loop PR's verdict, and nothing this PR's
+# reviews say can fail a loop PR the review cleared. A PR that passes at once
+# reads the commit's PRs again after the write, and if a loop PR showed up
+# there meanwhile (or the list won't read), it fails the commit and its job:
+# re-run loop-review-verdict on that loop PR to set its verdict again.
+# When the loop PR leaves the commit, by closing or by a push, its run's
+# loop-review-handback job hands the commit back: once no open PR on it is
+# the loop's, it sets the passing status the other PRs' runs left to the loop
+# PR. It reads the loop PR live first and hands nothing back while that PR is
+# open on the commit again (reopened, or pushed back to it). After the pass
+# it reads the PR and the commit's PRs again, and fails the commit and the
+# job if the PR came back, another loop PR showed up there, or either read
+# fails. That job sits in no concurrency group, so neither a later push nor
 # the review events that follow a push (each thread reply is a review) cancel
-# it. A closed PR's run never sets a status of its own. When the PRs on the commit can't be read, the verdict job sets
-# no status and fails, so a new commit waits for a re-run; when the hand-back
-# can't read them or set the status, its job fails and names the commit. Then
-# re-run the failed job, or re-run loop-review-verdict on the waiting PR (or
-# push to it), to pass it.
+# it. A closed PR's run never sets a status of its own. When the PRs on the
+# commit can't be read, the verdict job sets no status and fails, so a new
+# commit waits for a re-run; when the hand-back can't read them or set the
+# status, its job fails and names the commit. Then re-run the failed job, or
+# re-run loop-review-verdict on the waiting PR (or push to it), to pass it.
 # Scoping leans on two other guards for the loop's own PRs: the hard-stops
 # hook lets the loop push, or write files through the API, only to branches
 # with the prefix and to the media branch, and the merge gate reads the review
@@ -137,6 +142,38 @@ jobs:
             fi
             desc="Not a loop branch (no $PREFIX prefix): no cold review needed"
             gh api "repos/$REPO/statuses/$sha" -f state=success -f context=loop-review -f description="${desc:0:140}"
+            # Read the PRs on the commit again: a loop PR that opened on it
+            # after the list read, or that the list hadn't caught up with,
+            # shares this status, and the pass may sit over its own verdict.
+            # Fail the commit then, or when the list won't read, so the loop
+            # PR's own verdict run has to set it again.
+            unread="" loop_now=""
+            if ! shared=$(open_prs_on "$sha"); then unread=1; shared=""; fi
+            while read -r num other; do
+              [ -n "${other:-}" ] || continue
+              if loop_branch "$other"; then loop_now="$loop_now #$num"; fi
+            done <<<"$shared"
+            if [ -n "$loop_now$unread" ]; then
+              # If the failure write fails too, the pass may still stand, so
+              # the error says that instead.
+              if [ -n "$loop_now" ]; then
+                why="Loop PR$loop_now may be on this commit: re-run loop-review-verdict on it"
+                failed="Loop PR$loop_now may be on head commit ${sha:0:7} now, so the pass just set there was failed again."
+                kept="Loop PR$loop_now may be on head commit ${sha:0:7} now, and the failure couldn't be set over the pass just set there, so the pass may still stand."
+                rerun="Re-run loop-review-verdict on each of those PRs that is on that commit; if none is, re-run this job."
+              else
+                why="The PRs on this commit won't read after the pass: re-run loop-review-verdict"
+                failed="Can't read the open PRs on head commit ${sha:0:7} again after the pass, so it was failed again."
+                kept="Can't read the open PRs on head commit ${sha:0:7} again after the pass, and the failure couldn't be set over it, so the pass may still stand."
+                rerun="Re-run this job; if it names a loop PR on that commit, re-run loop-review-verdict on that PR."
+              fi
+              if gh api "repos/$REPO/statuses/$sha" -f state=failure -f context=loop-review -f description="${why:0:140}"; then
+                echo "::error::$failed $rerun"
+              else
+                echo "::error::$kept $rerun"
+              fi
+              exit 1
+            fi
             echo "success: $desc"
             exit 0
           fi
@@ -262,13 +299,39 @@ jobs:
               echo "::error::Can't set the loop-review status on commit ${old:0:7}, which loop PR #$PR $how. Re-run this job, or loop-review-verdict on PR$held."
               exit 1
             fi
-            # If the PR came back to $old while this ran, the pass just set
-            # may sit on its unreviewed head. Fail the commit instead, so its
-            # own verdict run has to set it again.
-            if ! live=$(gh api "repos/$REPO/pulls/$PR") || back_on_old "$live"; then
-              why="Loop PR #$PR may be back on this commit: re-run loop-review-verdict on it"
-              gh api "repos/$REPO/statuses/$old" -f state=failure -f context=loop-review -f description="${why:0:140}" || true
-              echo "::error::Loop PR #$PR may be back on commit ${old:0:7}, which it $how, so the pass just set there was failed again. If PR #$PR is on that commit, re-run loop-review-verdict on it; if not, re-run this job."
+            # Read again after the write. If the PR came back to $old while
+            # this ran, the pass just set may sit on its unreviewed head; if
+            # another loop PR opened on $old after the list read, or the list
+            # hadn't caught up with it, the pass may sit over that PR's own
+            # verdict. Either way, or when either read fails, fail the commit
+            # instead, so the loop PR's own verdict run has to set it again.
+            back="" after_unread=""
+            if ! live=$(gh api "repos/$REPO/pulls/$PR") || back_on_old "$live"; then back=" #$PR"; fi
+            if ! after=$(open_prs_on "$old"); then after_unread=1; after=""; fi
+            loop_now=""
+            while read -r num other; do
+              [ -n "${other:-}" ] || continue
+              if loop_branch "$other"; then loop_now="$loop_now #$num"; fi
+            done <<<"$after"
+            if [ -n "$back$loop_now$after_unread" ]; then
+              # If the failure write fails too, the pass may still stand, so
+              # the error says that instead.
+              if [ -n "$back$loop_now" ]; then
+                why="Loop PR$back$loop_now may be on this commit: re-run loop-review-verdict on it"
+                failed="Loop PR$back$loop_now may be on commit ${old:0:7} now, so the pass just set there for PR$held was failed again."
+                kept="Loop PR$back$loop_now may be on commit ${old:0:7} now, and the failure couldn't be set over the pass just set there for PR$held, so the pass may still stand."
+                rerun="Re-run loop-review-verdict on each of those PRs that is on that commit; if none is, re-run this job."
+              else
+                why="The PRs on this commit won't read after the hand-back: re-run loop-review-handback"
+                failed="Can't read the open PRs on commit ${old:0:7} again after the pass set there for PR$held, so it was failed again."
+                kept="Can't read the open PRs on commit ${old:0:7} again after the pass set there for PR$held, and the failure couldn't be set over it, so the pass may still stand."
+                rerun="Re-run this job; if it names a loop PR still on that commit, re-run loop-review-verdict on that PR."
+              fi
+              if gh api "repos/$REPO/statuses/$old" -f state=failure -f context=loop-review -f description="${why:0:140}"; then
+                echo "::error::$failed $rerun"
+              else
+                echo "::error::$kept $rerun"
+              fi
               exit 1
             fi
             echo "success on commit ${old:0:7}, which this PR $how, for PR$held: $why"
