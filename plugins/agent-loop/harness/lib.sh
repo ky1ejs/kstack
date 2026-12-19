@@ -434,8 +434,8 @@ al_version() {
 #
 # A run's id and its event log live in the run folder, which is never
 # committed. Both are written only by the harness: the hard stops refuse an
-# agent's write to either and to an earlier run's moved-aside copies
-# (run-id*, events*.jsonl). Nothing here may change what a script decides,
+# agent's write to either, to an earlier run's moved-aside copies
+# (run-id*, events*.jsonl) and to the run id's lock (.run-id.lock). Nothing here may change what a script decides,
 # so every failure is ignored.
 
 # al_run_id: prints this run's id, writing it to <run-dir>/run-id on first use:
@@ -453,8 +453,14 @@ al_run_id() {
     return 0
   fi
   # Only the script holding the lock moves the old run aside; the others wait
-  # for it, then read the new id.
-  [ ! -s "$f" ] || al_locked "$f.lock" sh -c "$AL_ROTATE_SH" sh "$f" "$AL_RUN_DIR" "${AL_MARKER:-}"
+  # for it, then read the new id. The lock is .run-id.lock, a name an export's
+  # run-id.* glob for earlier runs' ids doesn't match. Earlier
+  # versions used run-id.lock (a folder, then a file) and, without perl or
+  # flock, a run-id.lock.d folder; one left is empty.
+  [ ! -d "$f.lock" ] || rmdir "$f.lock" 2>/dev/null
+  [ ! -d "$f.lock.d" ] || rmdir "$f.lock.d" 2>/dev/null
+  [ ! -f "$f.lock" ] || [ -s "$f.lock" ] || rm -f "$f.lock" 2>/dev/null
+  [ ! -s "$f" ] || al_locked "$AL_RUN_DIR/.run-id.lock" sh -c "$AL_ROTATE_SH" sh "$f" "$AL_RUN_DIR" "${AL_MARKER:-}"
   if [ -s "$f" ] && al_run_id_current "$f"; then
     head -n 1 "$f"
     return 0
@@ -505,8 +511,6 @@ aside "$f" "$d/run-id.$old"'
 al_locked() {
   local lock=$1 n=0
   shift
-  # 0.15.35 used a lock folder at this path; one left behind is empty.
-  [ ! -d "$lock" ] || rmdir "$lock" 2>/dev/null
   if command -v perl >/dev/null 2>&1; then
     # $^F keeps the lock's file open through exec, so the command holds it.
     perl -MFcntl=:flock -e 'BEGIN { $^F = 255 } my $l = shift; open(my $fh, ">>", $l) or exit 75;

@@ -7,7 +7,9 @@
 #   - read or write credential files
 #   - write a gate workflow (loop-review.yml and GOAL.md's "- gate-workflow:"
 #     files), another CI system's config, agent hook settings, or the run's
-#     GOAL.md and active marker, or remove a folder that holds them
+#     GOAL.md, active marker, run id, its lock or event log, or remove a
+#     folder that holds them (check_run_state reads these with quotes and cd)
+#   - set AGENT_LOOP_RUN_EXPORT, the command run-export.sh runs
 #   - write or push workflow content that could pass the loop's own gate
 #     (lib.sh: al_workflow_risks), or push a branch that changes a gate file
 #   - match a "- deny: <regex>" line in the run's GOAL.md
@@ -208,7 +210,7 @@ is_protected_path() {
     is_new_goal_file "$1" || return 0
   fi
   a=$(abs_path "$1")
-  case "$a" in "$AL_RUN_DIR/GOAL.md"|"$AL_RUN_DIR"/run-id*|"$AL_RUN_DIR"/events*.jsonl|"$COMMON/loop/active") return 0 ;; esac
+  case "$a" in "$AL_RUN_DIR/GOAL.md"|"$AL_RUN_DIR"/run-id*|"$AL_RUN_DIR"/.run-id*|"$AL_RUN_DIR"/events*.jsonl|"$COMMON/loop/active") return 0 ;; esac
   return 1
 }
 
@@ -521,6 +523,122 @@ gh_api_parts() {
   fi
 }
 
+# MATCH_AWK: closer(s, n, j), the index in s of the ) or } that closes the
+# ( or { at j, read the way the shell reads a $( ) or ${ }: a quote (with
+# $'...' and its backslash escapes), a backslash, a backtick pair, a comment,
+# a heredoc's body or a nested $( ) or ${ } hides the parentheses and braces
+# in it, and in a $( ) a case pattern's ) doesn't close it. 0 when it is never
+# closed. tick(s, n, j): the index of the backtick (or ') that closes the one
+# at j, past backslash escapes, 0 when none does.
+# shellcheck disable=SC2016 # awk program, not shell
+MATCH_AWK='
+function tick(s, n, j,   q) {
+  q = substr(s, j, 1); j++
+  while (j <= n && substr(s, j, 1) != q) { if (substr(s, j, 1) == "\\") j++; j++ }
+  return j > n ? 0 : j
+}
+# kw: the word at j is w, standing alone.
+function kw(s, n, j, w,   e) {
+  if (substr(s, j, length(w)) != w) return 0
+  if (j > 1 && substr(s, j - 1, 1) !~ /[ \t\n;&|()]/) return 0
+  e = j + length(w)
+  return e > n || substr(s, e, 1) ~ /[ \t\n;&|()]/
+}
+# cmdpos: the word at j starts a command (b is the opening parenthesis);
+# after the ) of a case pattern too, when cs is set.
+function cmdpos(s, j, b, cs,   k, e, c) {
+  k = j - 1
+  while (k > b && substr(s, k, 1) ~ /[ \t]/) k--
+  if (k <= b) return 1
+  c = substr(s, k, 1)
+  if (c ~ /[;&|(\n]/ || (c == ")" && cs)) return 1
+  e = k
+  while (k > b && substr(s, k, 1) !~ /[ \t\n;&|()]/) k--
+  return substr(s, k + 1, e - k) ~ /^(then|do|else|elif|[{]|!|time)$/
+}
+function closer(s, n, j,   op, cl, depth, dq, ch, k, b, ar, nh, hl, hd, cs, cm, cd, ps, w, e, line) {
+  op = substr(s, j, 1); cl = (op == "(") ? ")" : "}"; depth = 0; dq = 0; b = j
+  # $(( )) is arithmetic: a << there is a shift, and there is no case.
+  ar = (op == "(" && substr(s, j + 1, 1) == "(")
+  nh = 0; cs = 0; ps = 0
+  while (j <= n) {
+    ch = substr(s, j, 1)
+    if (ch == "\\") { j += 2; continue }
+    if (ch == "`") { j = tick(s, n, j); if (!j) return 0; j++; continue }
+    if (ch == "$" && (substr(s, j + 1, 1) == "(" || substr(s, j + 1, 1) == "{")) {
+      j = closer(s, n, j + 1); if (!j) return 0; j++; continue
+    }
+    if (dq) { if (ch == "\"") dq = 0; j++; continue }
+    if (ch == "\"") { dq = 1; j++; continue }
+    if (ch == "$" && substr(s, j + 1, 1) == "\047") { j = tick(s, n, j + 1); if (!j) return 0; j++; continue }
+    if (ch == "\047") {
+      k = index(substr(s, j + 1), "\047"); if (!k) return 0
+      j += k + 1; continue
+    }
+    if (ch == "#" && op == "(" && j > b + 1 && substr(s, j - 1, 1) ~ /[ \t\n;&|(]/) {
+      k = index(substr(s, j), "\n"); if (!k) return 0
+      j += k - 1; continue
+    }
+    if (op == "(" && !ar) {
+      # A heredoc: note its delimiter, and at the end of the line skip its
+      # body, up to the delimiter alone on a line.
+      if (ch == "<" && substr(s, j + 1, 1) == "<") {
+        if (substr(s, j + 2, 1) == "<") { j += 3; continue }
+        j += 2; nh++; hd[nh] = 0
+        if (substr(s, j, 1) == "-") { hd[nh] = 1; j++ }
+        while (substr(s, j, 1) == " " || substr(s, j, 1) == "\t") j++
+        w = ""
+        while (j <= n) {
+          ch = substr(s, j, 1)
+          if (ch ~ /[ \t\n;&|<>()]/) break
+          if (ch == "\\") { w = w substr(s, j + 1, 1); j += 2; continue }
+          if (ch == "\047" || ch == "\"") {
+            k = index(substr(s, j + 1), ch); if (!k) return 0
+            w = w substr(s, j + 1, k - 1); j += k + 1; continue
+          }
+          w = w ch; j++
+        }
+        hl[nh] = w; continue
+      }
+      if (ch == "\n" && nh) {
+        j++
+        for (k = 1; k <= nh; k++) {
+          do {
+            if (j > n) return 0
+            e = index(substr(s, j), "\n")
+            line = e ? substr(s, j, e - 1) : substr(s, j)
+            j = e ? j + e : n + 1
+            if (hd[k]) sub(/^\t+/, "", line)
+          } while (line != hl[k])
+        }
+        nh = 0; continue
+      }
+      # case: from in, each pattern up to its ) (after an optional (), then
+      # its commands up to ;; ;& or ;;&, until esac.
+      if (cs && cm[cs] == "p" && ps) {
+        if (ch == " " || ch == "\t" || ch == "\n") { j++; continue }
+        if (kw(s, n, j, "esac")) { cs--; j += 4; continue }
+        ps = 0
+        if (ch == "(") { j++; continue }
+      }
+      if (cs && cm[cs] == "p" && ch == ")" && depth == cd[cs]) { cm[cs] = "b"; j++; continue }
+      if (cs && cm[cs] == "b") {
+        if (ch == ";" && (substr(s, j + 1, 1) == ";" || substr(s, j + 1, 1) == "&")) {
+          j += 2; if (substr(s, j, 1) == "&") j++
+          cm[cs] = "p"; ps = 1; continue
+        }
+        if (kw(s, n, j, "esac") && cmdpos(s, j, b, cs)) { cs--; j += 4; continue }
+      }
+      if (cs && cm[cs] == "w" && kw(s, n, j, "in")) { cm[cs] = "p"; ps = 1; j += 2; continue }
+      if (kw(s, n, j, "case") && cmdpos(s, j, b, cs)) { cs++; cm[cs] = "w"; cd[cs] = depth; j += 4; continue }
+    }
+    if (ch == op) depth++
+    else if (ch == cl) { depth--; if (depth == 0) return j }
+    j++
+  }
+  return 0
+}'
+
 # --- reading a command as the shell splits it ---------------------------------
 #
 # segments() drops quotes, so it can't tell where a quoted body ends. The reply
@@ -540,6 +658,9 @@ gh_api_parts() {
 #   S <cmd> <flags> :<word>       a here-string's word
 #   B <cmd> <start> <end>         a heredoc's body (its lines before the
 #                                 delimiter) or a here-string's word
+#   Y <cmd> :<body>               a heredoc's body, after that command's
+#                                 B line (after a later command's words when
+#                                 the command pipes into it)
 #   Q <cmd> <start> <end>         a word with quotes in it (W lines only)
 #   P <cmd>                       the command pipes into the next one
 #   U <cmd>                       a word holds a brace expansion ({a,b},
@@ -574,7 +695,7 @@ gh_api_parts() {
 # After gh api, the word after a flag that takes a value (-t, -H, --jq...) is
 # that value, even one that reads as a flag: in -t -f x, -f is the template.
 # shellcheck disable=SC2016 # awk program, not shell
-SCAN_AWK='
+SCAN_AWK=$MATCH_AWK'
 function esc(v,   o, k, ch) {
   o = ""
   for (k = 1; k <= length(v); k++) {
@@ -603,23 +724,17 @@ function changes(   u) {
 }
 function newcmd() { idx++; prev = ""; expect = ""; gst = 0; vflag = 0; vm = 0; npos = 0 }
 # subst: copy a $..., $(...), ${...} or `...` at i into the word.
-function subst(   ch, depth, j) {
+function subst(   ch, j) {
   ch = substr(s, i, 1)
   if (ch == "`") {
-    j = i + 1
-    while (j <= n && substr(s, j, 1) != "`") { if (substr(s, j, 1) == "\\") j++; j++ }
-    if (j > n) return 0
+    j = tick(s, n, i)
+    if (!j) return 0
     W_val = W_val substr(s, i, j - i + 1); i = j + 1; return 1
   }
   ch = substr(s, i + 1, 1)
   if (ch == "(" || ch == "{") {
-    depth = 0; j = i + 1
-    while (j <= n) {
-      if (substr(s, j, 1) == ch) depth++
-      else if (substr(s, j, 1) == (ch == "(" ? ")" : "}")) { depth--; if (depth == 0) break }
-      j++
-    }
-    if (j > n) return 0
+    j = closer(s, n, i + 1)
+    if (!j) return 0
     W_val = W_val substr(s, i, j - i + 1); i = j + 1; return 1
   }
   W_val = W_val "$"; i++; return 1
@@ -638,6 +753,17 @@ function readword(   ch, nx, q, m) {
       }
       if (ch == "\047") { q = 1; W_quoted = 1; i++; continue }
       if (ch == "\"") { q = 2; W_quoted = 1; i++; continue }
+      # $'...': a quote with backslash escapes, each kept as the character
+      # after its backslash.
+      if (ch == "$" && substr(s, i + 1, 1) == "\047") {
+        W_quoted = 1; i += 2
+        while (i <= n && substr(s, i, 1) != "\047") {
+          if (substr(s, i, 1) == "\\") i++
+          W_val = W_val substr(s, i, 1); W_uq = W_uq "q"; i++
+        }
+        if (i > n) return 0
+        i++; continue
+      }
       if (ch == "$" || ch == "`") { W_exp = 1; m = length(W_val); if (!subst()) return 0; W_uq = W_uq substr(W_val, m + 1); continue }
       if (ch == "*" || ch == "?" || ch == "[" || ch == "{") W_exp = 1
       W_val = W_val ch; W_uq = W_uq ch; i++; continue
@@ -671,7 +797,7 @@ function skip_heredocs(   k, j, line, b, e) {
       if (!hq[k] && !hx[k] && line ~ /[$`\\]/) { print "X\t" hidx[k]; hx[k] = 1 }
       if (line ~ BRACE) print "U\t" hidx[k]
     }
-    if (e >= b) print "B\t" hidx[k] "\t" b "\t" e
+    if (e >= b) { print "B\t" hidx[k] "\t" b "\t" e; print "Y\t" hidx[k] "\t:" esc(substr(s, b, e - b + 1)) }
   }
   nh = 0
 }
@@ -2282,6 +2408,603 @@ api_reply() {
   esac
 }
 
+# --- run state, read the way the shell splits words (issue 142) ---------------
+#
+# The segment pass drops quotes and reads each path from the hook's folder, so
+# a path with a space in it, a relative path after cd, a glob or a path built
+# from a variable got past it. check_run_state reads the command again with
+# SCAN_AWK, one command at a time, and refuses a write to the run's state
+# (GOAL.md, the marker, run-id and its lock, events.jsonl, an earlier run's
+# moved-aside copies) when a word may name it:
+#   - a path read from the hook's folder and from each folder a cd or pushd
+#     earlier in the command moves to, quotes and spaces kept
+#   - a glob, matched one folder at a time as the shell would (a * doesn't
+#     reach a dot file); braces count as *
+#   - a word with a variable, a substitution or a cd the hook can't read
+#     before it: by its last part alone, so $RUN/run-id or ${D}/events*.jsonl
+#     counts, and $D or $D/* (anything) doesn't; and by the literal path
+#     before its first expansion, with the rest read as *, so
+#     <run>/run-id$X or <run>/$F counts
+#   - the value after key= (dd's of=, --output=, an assignment), and each
+#     quoted or bracketed part of a word (an interpreter's open("<path>"))
+#   - the commands inside a $( ), a backtick pair, a shell's -c string or
+#     an eval string, from the folder they start in; a cd there moves only
+#     them, but for eval's, which moves the commands after it too. They are
+#     followed RS_MAX_DEPTH levels deep; text nested deeper, or text the pass
+#     can't read (a quote or $( ) it can't close), is refused when it may
+#     reach the state (rs_relevant)
+#   - each plain part of a heredoc's body or a here-string (an
+#     interpreter's code on stdin), split at spaces, quotes and brackets
+# A word that may name the state counts as the segment pass's protected
+# mention, so with anything in the command that can write it is refused, and
+# so does the state's own path written out anywhere in the text, a heredoc's
+# body included. A redirect to it, and mkdir or touch on it, are refused on
+# their own. A word that may name a folder holding the state is refused in a
+# command that removes or moves (rm, rmdir, unlink, mv, shred, find -delete
+# or -exec). Copying into the run folder itself is refused when a source is
+# named like the state, is a glob, ends in / or /., or the copy is of folders
+# (cp -r or -a, rsync -r or -a, ditto).
+# Setting AGENT_LOOP_RUN_EXPORT in a command is refused: run-export.sh runs
+# that command with sh -c, out of the hook's sight (rs_export). Through env,
+# that holds behind any wrapper (timeout, nice, stdbuf).
+# The pass checks the time at every word, so a long command is refused at the
+# limit like the segment pass, and resolves a word against every folder in
+# one awk call.
+# Still out of reach: a variable set in an earlier command or the
+# environment ($F alone), a path an interpreter builds (os.path.join), a cd
+# inside an interpreter's code or a sourced file, a path in a heredoc's body
+# built from a variable, a link to the run folder made under another name,
+# and folder flags such as git -C or tar -C.
+# AGENTS.md: "Reviewing a harness change".
+
+# The names in the run folder that are the harness's, with a stand-in for an
+# earlier run's id, so a glob or a variable's last part can be matched
+# against them.
+RS_NAMES="GOAL.md
+run-id
+run-id.x
+.run-id.lock
+.run-id.lock.d
+events.jsonl
+events.x.jsonl"
+# A command is read again only when it holds one of these, a cd or a removal,
+# the run folder's name or the export variable. rs_tail_kind's own list is
+# the same: a glob or a variable's last part counts only with one in it.
+RS_STEMS='GOAL|run|-id|event|json|\.md|lock'
+RS_FILES=$(printf '%s\n' "$RS_NAMES" | sed "s#^#$(printf '%s' "$AL_RUN_DIR" | sed 's/[#&\\]/\\&/g')/#"; printf '%s\n' "$COMMON/loop/active")
+# RS_BASES: every folder a command so far may run in, each once. RS_CUR: the
+# one the next command runs in.
+RS_BASES=""
+RS_CUR=""
+RS_CD_UNKNOWN=0
+RS_DEPTH=0
+RS_MAX_DEPTH=3
+RS_RUN_NAME_RE=$(basename "$AL_RUN_DIR" | sed 's/[][\.*^$+?(){}|/]/\\&/g')
+RS_EXPORT_REASON="The run's export command (AGENT_LOOP_RUN_EXPORT) is the human's: run-export.sh runs it out of the hard stops' sight. Run harness/run-export.sh with the environment the session started with."
+
+# abs_from <folder> <path>: abs_path read from another folder.
+abs_from() {
+  local CWD=$1
+  abs_path "$2"
+}
+
+# rs_add_base <folder>: the folder the next commands run in.
+rs_add_base() {
+  RS_CUR=$1
+  case "$NL$RS_BASES$NL" in
+    *"$NL$1$NL"*) ;;
+    *) RS_BASES="$RS_BASES$NL$1" ;;
+  esac
+}
+
+# rs_glob <word>: the word with each {...} made a *.
+rs_glob() { printf '%s' "$1" | sed -E 's/[{][^}]*[}]/*/g'; }
+
+# rs_tail_kind <text>: RS_TK is file when the text's last part, a name or a
+# pattern, may be one of the run's state files, and empty otherwise.
+rs_tail_kind() {
+  local last n
+  RS_TK=""
+  case "$1" in */loop/active|loop/active) RS_TK="file"; return ;; esac
+  last=${1##*/}
+  [ -n "$last" ] || return 0
+  case "$last" in
+    *'*'*|*'?'*|*'['*|*'{'*)
+      case "$last" in *GOAL*|*run*|*-id*|*event*|*json*|*.md*|*lock*) ;; *) return 0 ;; esac ;;
+  esac
+  case "$last" in *'{'*) last=$(rs_glob "$last") ;; esac
+  while IFS= read -r n; do
+    # shellcheck disable=SC2254 # $last is a pattern on purpose
+    case "$n" in $last) RS_TK="file"; return ;; esac
+  done <<RS_EOF
+$RS_NAMES
+RS_EOF
+}
+
+# RS_AWK: one call for all of a command's words. Reads queries on stdin,
+# "<id> TAB <glob: 0|1> TAB <word>", and prints "<id> TAB <kind> TAB <here>"
+# for each: kind is file when the word may name a run-state file or another
+# protected file (PROTECTED_RE, a new run's GOAL.md aside), dir when it may
+# name a folder above the run's state, - otherwise; here is 1 when the word,
+# read from the folder the command runs in (RS_CUR), is the run folder. A
+# word is read from each folder in RS_BASES (once, for a path from / or ~),
+# with . and .. folded. A glob, braces as *, is matched one folder at a time
+# as the shell would (a * doesn't reach a dot file) against the run's files
+# (RS_FILES), or a folder above one.
+# shellcheck disable=SC2016 # awk program, not shell
+RS_AWK='
+function fold(p,   a, n, m, i, out, part) {
+  n = split(p, a, "/"); m = 0
+  for (i = 1; i <= n; i++) {
+    if (a[i] == "" || a[i] == ".") continue
+    if (a[i] == "..") { if (m > 0) m--; continue }
+    part[++m] = a[i]
+  }
+  out = ""
+  for (i = 1; i <= m; i++) out = out "/" part[i]
+  return out == "" ? "/" : out
+}
+function comp_re(c,   r, i, j, n, ch, cls) {
+  r = ""; n = length(c); i = 1
+  while (i <= n) {
+    ch = substr(c, i, 1)
+    if (ch == "*") r = r "[^/]*"
+    else if (ch == "?") r = r "[^/]"
+    else if (ch == "[") {
+      j = index(substr(c, i + 2), "]")
+      if (j == 0) r = r "\\["
+      else {
+        cls = substr(c, i + 1, j)
+        if (substr(cls, 1, 1) == "!") cls = "^" substr(cls, 2)
+        gsub(/\\/, "\\\\", cls)
+        r = r "[" cls "]"; i = i + j + 1
+      }
+    }
+    else if (index("]\\.^$+(){}|", ch)) r = r "\\" ch
+    else r = r ch
+    i++
+  }
+  return "^" r "$"
+}
+function gmatch(pat, path, file,   pc, sc, np, ns, i) {
+  np = split(pat, pc, "/"); ns = split(path, sc, "/")
+  if (file && np != ns) return 0
+  if (!file && np > ns) return 0
+  for (i = 1; i <= np; i++) {
+    if (substr(sc[i], 1, 1) == "." && substr(pc[i], 1, 1) != ".") return 0
+    if (sc[i] !~ comp_re(pc[i])) return 0
+  }
+  return 1
+}
+function exists(p,   r, line) { r = (getline line < p); close(p); return r >= 0 }
+function home(w) {
+  if (w == "~") return h
+  if (substr(w, 1, 2) == "~/") return h "/" substr(w, 3)
+  return w
+}
+function kind_of(w, g,   abs, b, a, i, k, seen) {
+  w = home(w)
+  if (g) gsub(/[{][^}]*[}]/, "*", w)
+  abs = (substr(w, 1, 1) == "/")
+  k = "-"
+  for (b = 1; b <= nb; b++) {
+    if (bases[b] == "") continue
+    a = fold(abs ? w : bases[b] "/" w)
+    if (a in seen) continue
+    seen[a] = 1
+    if (g) {
+      for (i = 1; i <= nf; i++) {
+        if (files[i] == "") continue
+        if (gmatch(a, files[i], 1)) return "file"
+        if (gmatch(a, files[i], 0)) k = "dir"
+      }
+    } else {
+      if (a == run "/GOAL.md" || index(a, run "/run-id") == 1 || index(a, run "/.run-id") == 1 || a == marker) return "file"
+      if (index(a, run "/events") == 1 && a ~ /\.jsonl$/) return "file"
+      if (a ~ prot && !(a ~ /\/GOAL\.md$/ && a != run "/GOAL.md" && !exists(a))) return "file"
+      for (i = 1; i <= ns; i++) if (states[i] != "" && (states[i] == a || index(states[i], a "/") == 1)) k = "dir"
+    }
+    if (abs) break
+  }
+  return k
+}
+BEGIN {
+  FS = "\t"
+  h = ENVIRON["HOME"]; run = ENVIRON["AL_RUN_DIR"]; marker = ENVIRON["RS_MARKER"]
+  prot = ENVIRON["PROTECTED_RE"]; cur = ENVIRON["RS_CUR"]
+  nb = split(ENVIRON["RS_BASES"], bases, "\n")
+  nf = split(ENVIRON["RS_FILES"], files, "\n")
+  ns = split(ENVIRON["STATE_PATHS"], states, "\n")
+}
+{
+  w = substr($0, length($1) + length($2) + 3)
+  here = 0
+  if (!$2) {
+    v = home(w)
+    here = (fold(substr(v, 1, 1) == "/" ? v : cur "/" v) == run)
+  }
+  print $1 "\t" kind_of(w, $2) "\t" here
+}'
+
+# rs_query <part>: what the shell can tell of a part without reading folders
+# (RS_BK: file or empty), and the query for RS_AWK, if any (RS_QG: 0 or 1,
+# RS_QW: the word).
+#   - a word with a variable, a substitution or a cd the hook can't read
+#     before it: by its last part alone, and by the literal path before its
+#     first expansion with the rest read as *
+#   - after a cd the hook can't read, a relative path also by its name
+rs_query() {
+  local w=$1 t
+  RS_BK=""
+  RS_QG=""
+  RS_QW=""
+  case "$w" in ''|-*) return 0 ;; esac
+  case "$w" in
+    *'$'*|*'`'*)
+      t=${w##*[\$\`]}
+      case "$t" in
+        '{'*) t=${t#*\}} ;;
+        '('*) t=${t##*\)} ;;
+        [A-Za-z_]*)
+          while :; do case "$t" in [A-Za-z0-9_]*) t=${t#?} ;; *) break ;; esac; done ;;
+        [0-9@*#?!\$-]*) t=${t#?} ;;
+      esac
+      rs_tail_kind "$t"
+      RS_BK=$RS_TK
+      t=${w%%[\$\`]*}
+      case "$t" in ''|'~') ;; *) RS_QG=1; RS_QW="$t*" ;; esac
+      return 0 ;;
+    *'*'*|*'?'*|*'['*|*'{'*) RS_QG=1; RS_QW=$w ;;
+    *) RS_QG=0; RS_QW=$w ;;
+  esac
+  if [ "$RS_CD_UNKNOWN" = 1 ]; then
+    case "$w" in /*|"~"*) ;; *) rs_tail_kind "/$w"; RS_BK=$RS_TK ;; esac
+  fi
+}
+
+RS_SPLIT='["'"'"'(),;=]'
+# RS_BODY_SPLIT: the same, and spaces, for a heredoc's body or a here-string.
+RS_BODY_SPLIT='[[:space:]"'"'"'(),;=]'
+# rs_parts <word>: RS_PARTS holds the word, its value after key=, and its
+# parts between quotes, brackets, commas, semicolons and = (an interpreter's
+# code), one per line.
+rs_parts() {
+  RS_PARTS="$1$NL"
+  case "$1" in *=*) RS_PARTS="$RS_PARTS${1#*=}$NL" ;; esac
+  case "$1" in
+    *$RS_SPLIT*) RS_PARTS="$RS_PARTS${1//$RS_SPLIT/$NL}$NL" ;;
+  esac
+}
+
+# rs_subst <word>: the text inside each $( ) and backtick pair in the word,
+# one per line (newlines inside kept as \n, read back with unesc). A $( )
+# ends where the shell ends it (MATCH_AWK), so a ) in a quote, a heredoc or a
+# case pattern inside doesn't.
+rs_subst() {
+  # shellcheck disable=SC2016 # awk program, not shell
+  RS_W=$1 LC_ALL=C awk "$MATCH_AWK"'BEGIN {
+    s = ENVIRON["RS_W"]; n = length(s); i = 1
+    while (i <= n) {
+      c = substr(s, i, 1)
+      if (c == "$" && substr(s, i + 1, 1) == "(") {
+        j = closer(s, n, i + 1)
+        if (!j) { out(substr(s, i + 2)); break }
+        out(substr(s, i + 2, j - i - 2)); i = j + 1; continue
+      }
+      if (c == "`") {
+        j = index(substr(s, i + 1), "`")
+        if (j == 0) { out(substr(s, i + 1)); break }
+        out(substr(s, i + 1, j - 1)); i = i + j + 1; continue
+      }
+      i++
+    }
+  }
+  function out(t) { gsub(/\\/, "\\\\", t); gsub(/\n/, "\\n", t); if (t != "") print ":" t }'
+}
+
+# rs_relevant <text>: the text holds something the run-state pass reads (a
+# stem of the state's names, a cd or a removal, the run folder's name or the
+# export variable). Anything else can't reach the state.
+rs_relevant() {
+  printf '%s\n' "$1" | grep -Eq -- "$RS_STEMS|active|loop|AGENT_LOOP_RUN_EXPORT|$RS_RUN_NAME_RE|(^|[^[:alnum:]_-])(cd|pushd|rm|rmdir|unlink|mv|shred|find)([[:space:]]|\$)"
+}
+
+# rs_unread <text>: the pass can't read the text (a quote or $( ) it can't
+# close, or commands nested deeper than it follows). Refused when the text
+# may reach the state, since the hook can't tell what it does.
+rs_unread() {
+  rs_relevant "$1" || return 0
+  al_add_reason "The hard stops couldn't read this command (an unclosed quote or \$( ), or commands nested more than $RS_MAX_DEPTH deep) and it may write the loop run's state. Write it more plainly, or as a script file."
+}
+
+# rs_nested <text> [eval]: the commands in a $( ), backtick pair or -c
+# string, read from the folder the command around them runs in. Their cd
+# moves only them, but for eval's, which runs in the same shell.
+rs_nested() {
+  local saved_bases=$RS_BASES saved_cur=$RS_CUR saved_unknown=$RS_CD_UNKNOWN scan
+  if [ "$RS_DEPTH" -ge "$RS_MAX_DEPTH" ]; then rs_unread "$1"; return 0; fi
+  scan=$(printf '%s\n' "$1" | LC_ALL=C awk "$SCAN_AWK")
+  case "$NL$scan$NL" in *"${NL}ERR$NL"*) rs_unread "$1"; return 0 ;; esac
+  RS_DEPTH=$((RS_DEPTH + 1))
+  [ "${2:-}" = eval ] || RS_BASES=$RS_CUR
+  rs_scan "$scan"
+  RS_DEPTH=$((RS_DEPTH - 1))
+  [ "${2:-}" != eval ] || return 0
+  RS_BASES=$saved_bases
+  RS_CUR=$saved_cur
+  RS_CD_UNKNOWN=$saved_unknown
+}
+
+# rs_export <command name> <word> <word before>: the word sets
+# AGENT_LOOP_RUN_EXPORT, as an assignment where it is one (rs_cmd), through a
+# builtin that assigns to a bare name, a nameref, or code that eval or env -S
+# runs. Unsetting it (unset, env -u) passes: that runs nothing.
+rs_export() {
+  case "$2" in *AGENT_LOOP_RUN_EXPORT*) ;; *) return 1 ;; esac
+  case "$1" in
+    eval|export|declare|typeset|local|readonly) return 0 ;;
+    env) case "$2" in *AGENT_LOOP_RUN_EXPORT=*|*AGENT_LOOP_RUN_EXPORT+=*) return 0 ;; esac ;;
+    read|mapfile|readarray|getopts)
+      case "$2" in AGENT_LOOP_RUN_EXPORT|-*AGENT_LOOP_RUN_EXPORT) return 0 ;; esac ;;
+    printf)
+      case "$2:$3" in AGENT_LOOP_RUN_EXPORT:-v|-vAGENT_LOOP_RUN_EXPORT:*) return 0 ;; esac ;;
+  esac
+  return 1
+}
+
+# rs_cmd <words>: one command's words from SCAN_AWK ("<kind> TAB <flags> TAB
+# :<escaped word>" per line), checked with the folders known so far.
+rs_cmd() {
+  local line k w name="" nidx=-1 cdt="" cdset=0 cdexp=0 remover=0 maker=0 copier=0 folders=0 shell=0 assign=1 kind p into=0 named=0 i=0 n=0 j=0 last prev="" q="" wide="" out id rk here env=0 evals=""
+  local -a ks fls ws qkind qpart qshell qread qhere
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    ks[n]=${line%%"$TAB"*}
+    line=${line#*"$TAB"}
+    fls[n]=${line%%"$TAB"*}
+    w=${line#*"$TAB"}
+    case "$w" in *\\*) w=$(unesc "$w") ;; *) w=${w#:} ;; esac
+    ws[n]=$w
+    n=$((n + 1))
+  done <<RS_EOF
+$1
+RS_EOF
+  while [ "$i" -lt "$n" ]; do
+    k=${ks[$i]}
+    w=${ws[$i]}
+    i=$((i + 1))
+    [ "$k" = W ] || continue
+    # Any word, not only the first, for a command behind sudo, xargs or env.
+    case "${w##*/}" in
+      rm|rmdir|unlink|mv|shred|-delete|-exec|-execdir|-ok) remover=1 ;;
+      mkdir|touch|mkfifo) maker=1 ;;
+      cp|install|ln|rsync) copier=1 ;;
+      ditto) copier=1; folders=1 ;;
+      sh|bash|zsh|dash|ksh) shell=1 ;;
+    esac
+    case "$w" in
+      AGENT_LOOP_RUN_EXPORT=*|AGENT_LOOP_RUN_EXPORT+=*)
+        case "$assign:$name" in
+          1:*|*:export|*:env|*:declare|*:typeset|*:local|*:readonly) al_add_reason "$RS_EXPORT_REASON" ;;
+        esac ;;
+    esac
+    # env behind any wrapper (timeout, nice, stdbuf...): a later word that
+    # sets the variable, alone or in an -S string.
+    if [ "$env" = 1 ]; then
+      case "$w" in *AGENT_LOOP_RUN_EXPORT=*|*AGENT_LOOP_RUN_EXPORT+=*) al_add_reason "$RS_EXPORT_REASON" ;; esac
+    fi
+    [ "${w##*/}" != env ] || env=1
+    # eval's words, joined with spaces, are commands run in this shell.
+    [ "$name" != eval ] || evals="${evals:+$evals }$w"
+    if [ -n "$name" ] && rs_export "$name" "$w" "$prev"; then al_add_reason "$RS_EXPORT_REASON"; fi
+    prev=$w
+    if [ -z "$name" ]; then
+      case "$w" in
+        *=*) case "${w%%=*}" in ''|*[!A-Za-z0-9_+]*) ;; *) continue ;; esac ;;
+        sudo|command|builtin|nohup|time|exec|xargs) continue ;;
+      esac
+      assign=0
+      name=${w##*/}
+      nidx=$((i - 1))
+      continue
+    fi
+    case "$name:$w" in
+      cp:-[!-]*[rRa]*|rsync:-[!-]*[ra]*|cp:--recursive|cp:--archive|rsync:--recursive|rsync:--archive) folders=1 ;;
+    esac
+    case "$name:$cdset" in
+      cd:0|pushd:0)
+        case "$w" in
+          -) cdset=1; cdexp=1 ;;
+          -*) ;;
+          *) cdset=1; cdt=$w; case "${fls[$((i - 1))]}" in 1?) cdexp=1 ;; esac ;;
+        esac ;;
+    esac
+  done
+  [ -z "$evals" ] || rs_nested "$evals" eval
+  last=$RS_CUR
+  i=0
+  prev=""
+  # Each part that may matter, with what the shell can tell of it; the
+  # folders are read for all of them in one awk call below.
+  while [ "$i" -lt "$n" ]; do
+    check_time
+    k=${ks[$i]}
+    w=${ws[$i]}
+    i=$((i + 1))
+    # A heredoc's body or a here-string (an interpreter's code on stdin):
+    # each plain part, split at spaces too, read as a path from the folders
+    # known so far, so open('run-id', 'w') after a cd counts.
+    if [ "$k" = Y ]; then
+      while IFS= read -r p; do
+        case "$p" in ''|-*|*'$'*|*'`'*|*'*'*|*'?'*|*'['*|*'{'*) continue ;; esac
+        case "$p" in *GOAL*|*run*|*-id*|*event*|*json*|*.md*|*lock*|*active*) ;; *) continue ;; esac
+        qkind[j]=Y; qpart[j]=$p; qshell[j]=""
+        q="$q$j${TAB}0$TAB$p$NL"
+        j=$((j + 1))
+      done <<RS_EOF
+${w//$RS_BODY_SPLIT/$NL}
+RS_EOF
+      continue
+    fi
+    # The commands in a substitution, or in a shell's -c string.
+    # shellcheck disable=SC2016 # a literal $( on purpose
+    case "$w" in
+      *'$('*|*'`'*)
+        while IFS= read -r p; do
+          [ -n "$p" ] && rs_nested "$(unesc "$p")"
+        done <<RS_EOF
+$(rs_subst "$w")
+RS_EOF
+        ;;
+    esac
+    if [ "$shell" = 1 ] && [ "$k" = W ]; then
+      case "$prev" in -c|-[!-]*c) rs_nested "$w" ;; esac
+    fi
+    prev=$w
+    case "$k:$w" in W:-*) continue ;; esac
+    # A source of a copy into the run folder that may bring the state with
+    # it: a glob, a folder's contents, or any source of a folder copy. The
+    # run folder itself, the destination, is dropped below.
+    if [ "$copier" = 1 ] && [ "$k" = W ] && [ "$((i - 1))" != "$nidx" ]; then
+      case "${w##*/}" in
+        *'*'*|*'?'*|*'['*|'.'|'') p=1 ;;
+        *) p=$folders ;;
+      esac
+      case "$w" in *"$NL"*) p=0 ;; esac
+      if [ "$p" = 1 ]; then
+        qkind[j]=S; qpart[j]=$w; qshell[j]=""
+        q="$q$j${TAB}0$TAB$w$NL"
+        j=$((j + 1))
+      fi
+    fi
+    # Only a word that may matter is resolved, so a long command stays fast.
+    if [ "$remover$copier" = 00 ] && [ "$k" = W ]; then
+      case "$w" in
+        *GOAL*|*run*|*-id*|*event*|*json*|*.md*|*lock*|*active*|*'*'*|*'?'*|*'['*|*'{'*|*'$'*|*'`'*) ;;
+        *) continue ;;
+      esac
+    fi
+    rs_parts "$w"
+    while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      # A file copied into the run folder keeps its own name.
+      if [ "$k" = W ] && [ "$copier" = 1 ]; then
+        rs_tail_kind "/${p##*/}"
+        [ -z "$RS_TK" ] || named=1
+      fi
+      rs_query "$p"
+      [ -n "$RS_BK$RS_QG" ] || continue
+      qkind[j]=$k; qpart[j]=$p; qshell[j]=$RS_BK
+      [ -z "$RS_QG" ] || q="$q$j$TAB$RS_QG$TAB$RS_QW$NL"
+      j=$((j + 1))
+    done <<RS_EOF
+$RS_PARTS
+RS_EOF
+  done
+  if [ -n "$q" ]; then
+    out=$(printf '%s' "$q" | RS_BASES=$RS_BASES RS_CUR=$last RS_MARKER="$COMMON/loop/active" RS_FILES=$RS_FILES STATE_PATHS=$STATE_PATHS AL_RUN_DIR=$AL_RUN_DIR PROTECTED_RE=$PROTECTED_RE LC_ALL=C awk "$RS_AWK")
+    while IFS= read -r line; do
+      [ -n "$line" ] || continue
+      id=${line%%"$TAB"*}
+      line=${line#*"$TAB"}
+      qread[id]=${line%%"$TAB"*}
+      qhere[id]=${line#*"$TAB"}
+    done <<RS_EOF
+$out
+RS_EOF
+  fi
+  check_time
+  i=0
+  while [ "$i" -lt "$j" ]; do
+    k=${qkind[$i]}
+    p=${qpart[$i]}
+    rk=${qread[$i]:--}
+    here=${qhere[$i]:-0}
+    i=$((i + 1))
+    if [ "$k" = S ]; then
+      [ "$here" = 1 ] || wide="$wide$p$NL"
+      continue
+    fi
+    if [ "$k" = Y ]; then
+      [ "$rk" != file ] || PROTECTED_MENTION=1
+      continue
+    fi
+    kind=$rk
+    [ "${qshell[$((i - 1))]}" = file ] && kind="file"
+    case "$kind" in
+      file)
+        if [ "$k" != W ]; then
+          al_add_reason "A redirect that writes the loop run's state ($p)."
+        elif [ "$maker" = 1 ]; then
+          al_add_reason "Making or touching the loop run's state ($p)."
+        else
+          PROTECTED_MENTION=1
+        fi ;;
+      dir)
+        [ "$remover" = 1 ] && al_add_reason "Removing or moving the loop run's state ($p)."
+        if [ "$k" = W ] && [ "$copier" = 1 ] && [ "$here" = 1 ]; then into=1; fi ;;
+    esac
+  done
+  if [ "$into" = 1 ] && [ "$named" = 1 ]; then
+    al_add_reason "Copying or moving a file named like the run's state into the run folder."
+  elif [ "$into" = 1 ] && [ -n "${wide:-}" ]; then
+    al_add_reason "Copying a folder's contents or a glob into the run folder, which may overwrite the run's state (${wide%%"$NL"*}). Copy into a folder under it."
+  fi
+  # The folder the next commands run in.
+  case "$name" in
+    cd|pushd)
+      if [ "$cdexp" = 1 ]; then
+        RS_CD_UNKNOWN=1
+      else
+        [ "$cdset" = 1 ] || cdt=$HOME
+        rs_add_base "$(abs_from "$last" "$cdt")"
+      fi ;;
+  esac
+}
+
+# rs_scan <SCAN_AWK output>: each command in it, in order, through rs_cmd.
+# A heredoc's body (Y) and a here-string (S) go in as Y words; a body that
+# comes after a later command's words, in a pipe, goes in on its own.
+rs_scan() {
+  local line k idx rest prev="" buf=""
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    k=${line%%"$TAB"*}
+    case "$k" in W|R|A|S|Y) ;; *) continue ;; esac
+    line=${line#*"$TAB"}
+    idx=${line%%"$TAB"*}
+    rest=${line#*"$TAB"}
+    case "$k" in
+      S) k=Y ;;
+      Y) rest="00$TAB$rest" ;;
+    esac
+    if [ -n "$prev" ] && [ "$idx" != "$prev" ]; then
+      rs_cmd "$buf"
+      buf=""
+    fi
+    prev=$idx
+    buf="$buf$k$TAB$rest$NL"
+  done <<RS_EOF
+$1
+RS_EOF
+  [ -z "$buf" ] || rs_cmd "$buf"
+}
+
+# check_run_state: every command in the text, in order, through rs_cmd.
+check_run_state() {
+  # The state's own path written out anywhere, a heredoc's body or a quoted
+  # string included, counts like the segment pass's protected mention.
+  case "$TEXT" in
+    *"$AL_RUN_DIR/GOAL.md"*|*"$AL_RUN_DIR/run-id"*|*"$AL_RUN_DIR/.run-id"*|*"$AL_RUN_DIR/events"*|*"$COMMON/loop/active"*) PROTECTED_MENTION=1 ;;
+  esac
+  rs_relevant "$TEXT" || return 0
+  if ! scan_text; then rs_unread "$TEXT"; return 0; fi
+  RS_BASES=$CWD
+  RS_CUR=$CWD
+  RS_CD_UNKNOWN=0
+  rs_scan "$SCAN"
+}
+
 # Words that can write a file. With a protected path in the same command, the
 # command is refused.
 WRITE_WORDS_RE='rm|rmdir|mv|cp|tee|truncate|ln|chmod|chown|install|dd|unlink|rsync|patch|sed|awk|perl|ruby|node|python[0-9.]*|find|checkout|restore|apply'
@@ -2413,7 +3136,10 @@ $(credential_words "$ws")
 CRED_EOF
   # Only a word that names a protected file, or ends like the run's GOAL.md,
   # marker, run id or event log, can be one once resolved.
-  for w in $(printf '%s\n' "$ws" | grep -E -- "$PROTECTED_RE|GOAL\.md\$|active\$|run-id[^/]*\$|events[^/]*\.jsonl\$"); do
+  # A word is also cut at , and =, so dd's of=<path> and an interpreter's
+  # open("<path>","w") name the path itself.
+  # shellcheck disable=SC2020 # one character for one, on purpose
+  for w in $(printf '%s\n' "$ws" | tr ',=' '\n\n' | grep -E -- "$PROTECTED_RE|GOAL\.md\$|active\$|run-id[^/]*\$|events[^/]*\.jsonl\$"); do
     is_protected_path "$w" && protected=1
   done
   # Words such as open(".github/workflows/x.yml","w") hold a path among
@@ -2485,6 +3211,8 @@ $(segments "$TEXT")
 SEG_EOF
   # A second read of each gh api call, with quotes (check_scanned_api).
   if [ "$CHECKED_API" != "$NL" ] && scan_text; then check_scanned_api; fi
+  # A second read for the run's state, with quotes and cd (check_run_state).
+  check_run_state
 
   # A protected path anywhere in the command, with anything that can write
   # anywhere in it. Reading one with cat, grep or git passes.
