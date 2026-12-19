@@ -4355,6 +4355,94 @@ oc_reset; feed 1 10 '[]'; feed 2 12 "[$LOOPC]" false true
 out=$(orcaw "$WORK" ws1 --decision d1 --ignore-author-label '[loop]'); code=$?
 ocheck "$code" 1 "$out" '^orca ws1 missed events at 12$' "missed events still exit 1 with only skipped comments"
 
+# --ignore-write skips the changed event the caller's own write recorded, found
+# by its item and the updatedAt the write's reply gave (issue 187).
+# udev <cursor> <EVENT> <decision> <seconds> <updatedAt>: a decision changed at
+# 01:00:<seconds>, its data carrying its updatedAt.
+udev() {
+  jq -cn --arg c "$1" --arg e "$2" --arg d "$3" --arg s "$4" --arg u "$5" \
+    '{cursor: $c, event: $e, occurredAt: "2026-12-19T01:00:\($s).000Z", taskId: null, projectId: null, decisionId: $d,
+      data: ({id: $d, status: "OPEN", updatedAt: $u} | tojson)}'
+}
+# tev <cursor> <EVENT> <task> <seconds> [updatedAt] [author label]: an event
+# about a task in project p1; a TASK_CHANGED's data carries the task's
+# updatedAt, a comment's its author label.
+tev() {
+  jq -cn --arg c "$1" --arg e "$2" --arg t "$3" --arg s "$4" --arg u "${5:-}" --arg l "${6:-}" \
+    '{cursor: $c, event: $e, occurredAt: "2026-12-19T01:00:\($s).000Z", taskId: $t,
+      projectId: (if $e == "TASK_CHANGED" then "p1" else null end), decisionId: null,
+      data: (if $e == "COMMENT_ADDED" then {id: "x\($c)", taskId: $t, authorLabel: (if $l == "" then null else $l end)}
+        else {id: $t, projectId: "p1", status: "TODO", updatedAt: $u} end | tojson)}'
+}
+T1=2026-12-19T01:00:06.123Z
+T2=2026-12-19T01:00:20.456Z
+DREC=(--decision d1 --event DECISION_CHANGED --event COMMENT_ADDED --ignore-author-label '[loop]')
+# 1. The reopen after an Asked back: note: the note is skipped by its label,
+# the reopen by its updatedAt, and the decider's answer after it ends the wait.
+seed 10 ws1 "${DREC[@]}"
+feed 1 13 "[$(dev 11 DECISION_CHANGED d1 05),$(dev 12 COMMENT_ADDED d1 05 '[loop]'),$(udev 13 DECISION_CHANGED d1 06 "$T1")]"
+feed 2 14 "[$(udev 14 DECISION_CHANGED d1 20 "$T2")]"
+out=$(orcaw "$WORK" ws1 "${DREC[@]}" --ignore-write "d1@$T1"); code=$?
+ocheck "$code" 0 "$out" '^orca ws1 changed 1 at 14$' "the loop's reopen doesn't end the wait; the answer after it does"
+if printf '%s\n' "$out" | grep -q '^event 14 DECISION_CHANGED' && ! printf '%s\n' "$out" | grep -qE '^event 1[123] ' \
+  && jq -e '.variables.after == "13"' "$OC/req.2.json" >/dev/null; then ok
+else bad "orca-wait-changes: the reopen is skipped and the next read is after it" "$out"; fi
+# Without --ignore-write the reopen still ends the wait, as before.
+seed 10 ws1 "${DREC[@]}"; feed 1 13 "[$(udev 13 DECISION_CHANGED d1 06 "$T1")]"
+out=$(orcaw "$WORK" ws1 "${DREC[@]}"); code=$?
+ocheck "$code" 0 "$out" '^orca ws1 changed 1 at 13$' "without --ignore-write, the loop's reopen ends the wait"
+# 2. An edit of the background (update_decision): skipped; a later comment by
+# the decider records a DECISION_CHANGED that moves nothing, so it carries the
+# loop's updatedAt and is skipped, and the comment itself ends the wait.
+seed 10 ws1 "${DREC[@]}"
+feed 1 11 "[$(udev 11 DECISION_CHANGED d1 06 "$T1")]"
+feed 2 13 "[$(udev 12 DECISION_CHANGED d1 20 "$T1"),$(dev 13 COMMENT_ADDED d1 20 '[human]')]"
+out=$(orcaw "$WORK" ws1 "${DREC[@]}" --ignore-write "d1@$T1"); code=$?
+ocheck "$code" 0 "$out" '^orca ws1 changed 1 at 13$' "the loop's edit doesn't end the wait; the decider's comment does"
+ocheck "$code" 0 "$out" '^event 13 COMMENT_ADDED ' "it prints the comment"
+# The same updatedAt on another decision, or on a task, is someone else's write.
+seed 10 ws1 --decision d1 --decision d2; feed 1 11 "[$(udev 11 DECISION_CHANGED d2 06 "$T1")]"
+out=$(orcaw "$WORK" ws1 --decision d1 --decision d2 --ignore-write "d1@$T1"); code=$?
+ocheck "$code" 0 "$out" '^event 11 DECISION_CHANGED .* decision d2$' "--ignore-write skips only its own item's change"
+seed 10 ws1 --task t1; feed 1 12 "[$(tev 11 TASK_CHANGED t2 06 "$T1"),$(tev 12 COMMENT_ADDED t1 06 | jq -c --arg u "$T1" '.data |= (fromjson | .updatedAt = $u | tojson)')]"
+out=$(orcaw "$WORK" ws1 --task t1 --ignore-write "t1@$T1"); code=$?
+ocheck "$code" 0 "$out" '^orca ws1 changed 2 at 12$' "another task's change, and a comment, are never skipped by --ignore-write"
+# Only skipped writes: the time runs out, and the cursor is saved past them.
+seed 10 ws1 "${DREC[@]}"; feed 1 11 "[$(udev 11 DECISION_CHANGED d1 06 "$T1")]"
+out=$(OW_TIMEOUT=0 orcaw "$WORK" ws1 "${DREC[@]}" --ignore-write "d1@$T1" --ignore-write "d1@$T2"); code=$?
+ocheck "$code" 3 "$out" '^orca ws1 no change after 0m at 11$' "only the loop's own writes: the time runs out"
+if [ "$(saved_cursor)" = 11 ]; then ok; else bad "orca-wait-changes: the skipped writes' cursor is saved" "$(cat "$WORK/orca.cursor")"; fi
+# 3. A follow-up on a decision task: the [loop] comment, with the TASK_CHANGED
+# it records, is skipped by its label now that the wait watches COMMENT_ADDED,
+# and setting the task back to TODO by its updatedAt. The decider's next
+# change ends the wait.
+DTASK=(--task t1 --event TASK_CHANGED --event COMMENT_ADDED --ignore-author-label '[loop]')
+seed 10 ws1 "${DTASK[@]}"
+feed 1 13 "[$(tev 11 TASK_CHANGED t1 05 2026-12-19T00:59:00.000Z),$(tev 12 COMMENT_ADDED t1 05 '' '[loop]'),$(tev 13 TASK_CHANGED t1 06 "$T1")]"
+feed 2 14 "[$(tev 14 TASK_CHANGED t1 20 "$T2")]"
+out=$(orcaw "$WORK" ws1 "${DTASK[@]}" --ignore-write "t1@$T1"); code=$?
+ocheck "$code" 0 "$out" '^orca ws1 changed 1 at 14$' "the loop's follow-up on a decision task doesn't end the wait; the decider's change does"
+if printf '%s\n' "$out" | grep -q '^event 14 TASK_CHANGED' && ! printf '%s\n' "$out" | grep -qE '^event 1[123] '; then ok
+else bad "orca-wait-changes: the follow-up's comment and status change aren't printed" "$out"; fi
+# Watching TASK_CHANGED alone, the guide's old command, the loop's comment
+# still ended the wait: its TASK_CHANGED came without the comment to pair it.
+seed 10 ws1 --task t1 --event TASK_CHANGED; feed 1 11 "[$(tev 11 TASK_CHANGED t1 05 2026-12-19T00:59:00.000Z)]"
+out=$(orcaw "$WORK" ws1 --task t1 --event TASK_CHANGED --ignore-author-label '[loop]'); code=$?
+ocheck "$code" 0 "$out" '^orca ws1 changed 1 at 11$' "with TASK_CHANGED alone, the comment's change can't be paired"
+# A data that isn't JSON, or has no updatedAt, is printed.
+for data in 'not json' '{"id":"d1"}'; do
+  seed 10 ws1 --decision d1; feed 1 11 "[$(udev 11 DECISION_CHANGED d1 06 "$T1" | jq -c --arg d "$data" '.data = $d')]"
+  out=$(orcaw "$WORK" ws1 --decision d1 --ignore-write "d1@$T1"); code=$?
+  ocheck "$code" 0 "$out" '^event 11 DECISION_CHANGED ' "a change with data '$data' is printed"
+done
+
+# A wait that ends between two reads saves no cursor past events it read and
+# didn't print, so a stopped wait loses nothing.
+seed 5 ws1 --decision d1; feed 1 8 "[$(ev 6 DECISION_CHANGED d1)]" true; touch "$OC/fail.2" "$OC/fail.3" "$OC/fail.4"
+out=$(orcaw "$WORK" ws1 --decision d1); code=$?
+if [ "$code" = 2 ] && [ "$(saved_cursor)" = 5 ]; then ok
+else bad "orca-wait-changes: the cursor stays before events read and not printed (exit $code)" "$out; $(cat "$WORK/orca.cursor")"; fi
+
 # Missed events: the items need reading again.
 seed 5 ws1 --decision d1; feed 1 40 "[$(ev 39 DECISION_CHANGED d1)]" false true
 out=$(orcaw "$WORK" ws1 --decision d1); code=$?
@@ -4393,7 +4481,9 @@ else bad "orca-wait-changes: the run folder holds the cursor and the event log t
 hook 0 "running the Orca wait in a run" "$(bash_in "$OW ws1 --decision d1 --event DECISION_CHANGED --event COMMENT_ADDED --ignore-author-label '[loop]'")"
 
 # Usage errors.
-for args in "" "--decision d1" "ws1" "ws1 --decision" "ws1 --decision d1 --event decision_changed" "ws1 --bogus x"; do
+for args in "" "--decision d1" "ws1" "ws1 --decision" "ws1 --decision d1 --event decision_changed" "ws1 --bogus x" \
+  "ws1 --decision d1 --ignore-write d1" "ws1 --decision d1 --ignore-write @2026-12-19T01:00:06.123Z" \
+  "ws1 --decision d1 --ignore-write d1@" "ws1 --decision d1 --ignore-write d1@a@b" "ws1 --decision d1 --ignore-write d1@yesterday"; do
   # shellcheck disable=SC2086 # split on purpose
   out=$(orcaw "$WORK" $args); code=$?
   if [ "$code" = 64 ]; then ok; else bad "orca-wait-changes: '$args' is a usage error (exit $code)" "$out"; fi

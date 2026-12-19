@@ -1,5 +1,7 @@
 # 0046: In Orca, the agent loop waits for answers with a script on Orca's change feed
 
+Superseded in part by [0052](0052-orca-wait-skips-the-loops-own-writes-by-updated-at.md): the loop's other writes on a watched item, such as a reopen, no longer cost a wake, apart from a write whose reply gives no `updatedAt`, such as `link_tasks` on a decision task. The wait skips each by the `updatedAt` the write's reply gave, and decision tasks are watched for `COMMENT_ADDED` too. The rest of 0046 stands.
+
 Date: 2026-12-19
 
 ## Context
