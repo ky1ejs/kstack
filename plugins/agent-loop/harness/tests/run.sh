@@ -1772,6 +1772,66 @@ out=$(AGENT_LOOP_CHECKS_INTERVAL=1m "$HARNESS/wait-checks.sh" 7 "$REPO" 2>&1); c
 if [ "$code" = 64 ]; then ok; else bad "wait-checks: a non-numeric interval is refused (exit $code)" "$out"; fi
 good_state
 
+# --- wait-answers.sh: polls the check for answers, exits on a change --------------------------
+
+# A read command that prints the next line of $WORK/answers/reads each time it
+# runs, and fails on a line that says fail.
+mkdir -p "$WORK/answers"
+cat > "$WORK/answers/read" <<'READ_EOF'
+#!/usr/bin/env bash
+n=$(cat "$ANSWERS_DIR/n" 2>/dev/null || echo 0)
+n=$((n + 1))
+echo "$n" > "$ANSWERS_DIR/n"
+line=$(sed -n "${n}p" "$ANSWERS_DIR/reads")
+[ -n "$line" ] || line=$(tail -n 1 "$ANSWERS_DIR/reads")
+if [ "$line" = fail ]; then echo "HTTP 502" >&2; exit 1; fi
+printf '%s\n' "$line"
+READ_EOF
+chmod +x "$WORK/answers/read"
+# waita <reads, one per line> <timeout> <args before -->...: runs wait-answers.sh
+# from the repo, so its events go to the run's log; sets out, code and reads.
+waita() {
+  local lines=$1 timeout=$2
+  shift 2
+  printf '%s\n' "$lines" > "$WORK/answers/reads"
+  rm -f "$WORK/answers/n"
+  out=$(cd "$REPO" && ANSWERS_DIR="$WORK/answers" AGENT_LOOP_ANSWERS_INTERVAL=0 AGENT_LOOP_ANSWERS_TIMEOUT="$timeout" "$HARNESS/wait-answers.sh" "$@" -- "$WORK/answers/read" 2>&1)
+  code=$?
+  reads=$(cat "$WORK/answers/n" 2>/dev/null || echo 0)
+}
+waita '[]
+[]
+[{"number":12,"stateReason":"COMPLETED"}]' 60 --seen '[]'
+if [ "$code" = 0 ] && [ "$out" = 'answers changed after 0m
+[{"number":12,"stateReason":"COMPLETED"}]' ] && [ "$reads" = 3 ]; then ok; else bad "wait-answers: keeps reading while nothing changes, then prints the new result (exit $code, $reads reads)" "$out"; fi
+waita '[]' 0 --seen '[]'
+if [ "$code" = 3 ] && [ "$out" = "answers unchanged after 0m" ] && [ "$reads" = 1 ]; then ok; else bad "wait-answers: the time runs out with nothing new (exit $code, $reads reads)" "$out"; fi
+# A decision the parent is still applying stays listed: only a different list wakes it.
+waita '12
+12
+12 14' 60 --seen '12
+'
+if [ "$code" = 0 ] && [ "$out" = 'answers changed after 0m
+12 14' ] && [ "$reads" = 3 ]; then ok; else bad "wait-answers: an answer already seen isn't new, and trailing newlines don't count (exit $code)" "$out"; fi
+waita '[{"number":12}]' 60 --seen '[]'
+if [ "$code" = 0 ] && [ "$reads" = 1 ]; then ok; else bad "wait-answers: an answer already there at the first read wakes the parent at once (exit $code, $reads reads)" "$out"; fi
+waita 'fail
+[]
+fail
+[1]' 60 --seen '[]'
+if [ "$code" = 0 ] && [ "$reads" = 4 ]; then ok; else bad "wait-answers: a failed read is tried again (exit $code, $reads reads)" "$out"; fi
+waita 'fail' 60 --seen '[]'
+if [ "$code" = 2 ] && printf '%s' "$out" | grep -q 'failed three times in a row: HTTP 502' && [ "$reads" = 3 ]; then ok; else bad "wait-answers: a read that fails three times in a row exits 2 (exit $code, $reads reads)" "$out"; fi
+for args in "" "--seen" "--seen x"; do
+  # shellcheck disable=SC2086 # each case is a word list on purpose
+  out=$("$HARNESS/wait-answers.sh" $args 2>&1); code=$?
+  if [ "$code" = 64 ]; then ok; else bad "wait-answers: '$args' with no read command is a usage error (exit $code)" "$out"; fi
+done
+out=$("$HARNESS/wait-answers.sh" -- true 2>&1); code=$?
+if [ "$code" = 64 ]; then ok; else bad "wait-answers: --seen is required (exit $code)" "$out"; fi
+out=$(AGENT_LOOP_ANSWERS_INTERVAL=1m "$HARNESS/wait-answers.sh" --seen '' -- true 2>&1); code=$?
+if [ "$code" = 64 ]; then ok; else bad "wait-answers: a non-numeric interval is refused (exit $code)" "$out"; fi
+
 # A verdict in a plain comment doesn't count: the gate reads reviews only.
 good_state; echo '[]' > "$FAKE/reviews.json"; jq '. + {comments:[{body:"<!-- loop-review: {\"verdict\": \"ok to merge\", \"blocking\": 0, \"nonblocking\": 0} -->"}]}' "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"; gate 1 "verdict only in a comment"
 # A review on an older commit counts only if the PR's changes are the same.
@@ -2246,7 +2306,7 @@ RID=$(head -n 1 "$RUN/run-id" 2>/dev/null)
 case "$RID" in goal-[0-9]*T[0-9]*Z-*) ok ;; *) bad "run-id holds the run folder's name, a UTC time and a suffix" "$RID" ;; esac
 if jq -e -s 'length > 0 and all(.[]; (.ts | test("Z$")) and .run_id != "" and .harness != "" and .script != "" and .event != "")' "$EV" >/dev/null 2>&1; then ok; else bad "every event line is JSON with ts, run_id, harness, script and event" "$(head -n 3 "$EV")"; fi
 if jq -e -s --arg r "$RID" 'all(.[]; .run_id == $r)' "$EV" >/dev/null 2>&1; then ok; else bad "every event carries the one run id"; fi
-for e in refused:hard-stops.sh merge_gate:merge-gate.sh ci_wait:wait-checks.sh; do
+for e in refused:hard-stops.sh merge_gate:merge-gate.sh ci_wait:wait-checks.sh answer_wait:wait-answers.sh; do
   if jq -e -s --arg e "${e%%:*}" --arg s "${e#*:}" 'any(.[]; .event == $e and .script == $s)' "$EV" >/dev/null 2>&1; then ok; else bad "the event log has a ${e%%:*} event from ${e#*:}"; fi
 done
 if jq -e -s 'any(.[]; .event == "merge_gate" and .result == "refused" and .pr == "7" and (.reasons | length) > 0)' "$EV" >/dev/null 2>&1; then ok; else bad "a refused merge gate records the PR and its reasons"; fi

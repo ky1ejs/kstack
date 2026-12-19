@@ -6,6 +6,8 @@ Supersedes the 10-minute cadence in [0005](0005-agent-loop-checks-for-answers-on
 
 Its unchanged 20-minute waiting check is superseded by [0012](0012-agent-loop-waits-for-answers-checking-every-10-minutes.md): the default is now every 10 minutes for 8 hours.
 
+[NNNN](NNNN-agent-loop-answer-check-backs-off.md) adds a backoff on top of its 5-minute check: after an hour of checks that find nothing while other work runs, the check slows to every 30 and then every 50 minutes. The 5-minute default stands.
+
 ## Context
 
 0005 had the parent check for answered decisions every 10 minutes while any of the goal's decisions is open. An answer could then sit unread for up to 10 minutes, and the human said they didn't want the loop to wait that long.
