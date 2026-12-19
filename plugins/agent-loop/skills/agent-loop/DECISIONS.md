@@ -42,7 +42,7 @@ Write it as Markdown in every tracker, so it reads the same rendered or raw. Eac
 ### The four kinds
 
 - **choose:** pick one of two to four options the goal doesn't settle. "How should the app's Keychain item behave, given the app is ad hoc signed? A: accept it for v1 and document it. B: sign with a stable identity. C: store the token outside the Keychain."
-- **approve:** a yes or no on one step the loop may not take alone: a step from "When to ask", a merge that deploys, the intake draft ("Confirm goal setup"). Option A is yes and says what the loop then does; option B is no and says what it does instead.
+- **approve:** a yes or no on one step the loop may not take alone: a step from "When to ask", a merge that deploys, a merge that needs a person's yes such as a major dependency update (it names the head commit the yes covers and is raised only once CI on that commit has passed, `LOOP.md` step 5, "Blocked"), the intake draft ("Confirm goal setup"). Option A is yes and says what the loop then does; option B is no and says what it does instead.
 - **do:** the human acts where the loop can't or mustn't: create an environment, set secrets, grant access, change a locked setting. "What to do" gives the steps. Options are A: done, and B: it didn't work, say what. Afterwards the loop checks what it can see for itself (that the environment exists, that a secret's name is set) and says what it couldn't check.
 - **check:** the human verifies something only they can, such as the app on a real device or a real account. "What to do" lists what to look at. Options are A: it works, and B: something is wrong, describe it. Recommend is usually none.
 
@@ -60,7 +60,7 @@ Write it as Markdown in every tracker, so it reads the same rendered or raw. Eac
 
 - **Intake** (`LOOP.md` step 1): outside an interactive session, the setup draft goes out as one approve decision, "Confirm goal setup".
 - **The early scan** (step 3): one decision per thing a task will need from the human, all raised in the same round.
-- **An author is stuck** (step 6, item 4), on something it can't do or a step from "When to ask".
+- **An author is stuck** (step 6, item 4), on something it can't do or a step from "When to ask", including a check that failed for a reason outside the change when the token can't re-run it (step 6): the decision names the job and its run.
 - **Reconcile** (step 5) and "Watching main": a PR closed without merging, a task at a limit, the merge gate refusing for a reason no author or reviewer can fix, a `main-fix` PR held by main, main still red after a fix, a report-only check failing on main.
 - **Before done:** a **Done when** check only the human can run becomes a check decision blocking that check.
 

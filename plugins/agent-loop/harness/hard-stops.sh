@@ -406,11 +406,55 @@ check_push() {
       continue
     fi
     [ "$delete" = 1 ] || [ -z "$src" ] || check_pushed_ci "$src" "$moved"
+    if [ "$branch" != "$MEDIA_BRANCH" ] && [ "$delete" = 0 ] && [ -n "$src" ]; then
+      check_pushed_empty "$src" "$moved" "$branch"
+    fi
   done
   # --force, -f or a + refspec overrides a lease given beside it.
   if [ "$force" = 1 ]; then
     al_add_reason "Force-push without a lease. Use --force-with-lease alone."
   fi
+}
+
+# EMPTY_COMMIT_HINT: what to do instead of an empty commit (LOOP.md step 6).
+EMPTY_COMMIT_HINT="An empty commit only starts CI again. Re-run the failed job instead (gh api -X POST repos/<owner>/<repo>/actions/runs/<run_id>/rerun-failed-jobs), or, if the token can't, block the task so the parent raises a decision naming the job (LOOP.md step 6)."
+
+# check_empty_commit <words>: git commit --allow-empty on a loop branch, or
+# where the hook can't tell the branch (the command changes folder).
+check_empty_commit() {
+  local b
+  if [ "$MOVES" = 1 ] || has_word '-C|--git-dir|--git-dir=.*|--work-tree|--work-tree=.*' "$1"; then
+    al_add_reason "An empty commit (git commit --allow-empty) in a folder the hard stops can't read. $EMPTY_COMMIT_HINT"
+    return
+  fi
+  b=$(current_branch)
+  if [ "$b" = HEAD ] || in_prefix "$b"; then
+    al_add_reason "An empty commit (git commit --allow-empty) on ${b:-a loop branch}. $EMPTY_COMMIT_HINT"
+  fi
+}
+
+# check_pushed_empty <ref> <moved> <branch>: none of the commits the push
+# adds to a loop branch is empty (a commit whose tree is its parent's), since
+# an empty commit only starts CI again. Commits already on any remote branch
+# and merges are left out; a root commit has no parent to compare with.
+check_pushed_empty() {
+  local ref=$1 moved=$2 branch=$3 top sha c t p rest pt
+  top=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null) || top=$CWD
+  # check_pushed_ci already refuses HEAD from another folder.
+  if [ "$moved" = 1 ]; then
+    case "$ref" in HEAD*|@|@[~^]*|*@\{*|*_HEAD*) return ;; esac
+  fi
+  sha=$(git -C "$top" rev-parse --verify --quiet "$ref^{commit}" 2>/dev/null) || return 0
+  while read -r c t p rest; do
+    [ -n "$p" ] && [ -z "$rest" ] || continue
+    pt=$(git -C "$top" rev-parse --verify --quiet "$p^{tree}" 2>/dev/null) || continue
+    if [ "$t" = "$pt" ]; then
+      al_add_reason "The push carries an empty commit (${c%"${c#???????}"}) to $branch. $EMPTY_COMMIT_HINT Drop the commit before you push."
+      return
+    fi
+  done <<EMPTY_EOF
+$(git -C "$top" log --no-merges --max-count=500 --format='%H %T %P' "$sha" --not --remotes 2>/dev/null)
+EMPTY_EOF
 }
 
 # check_pushed_ci <ref> <moved>: the commit about to be pushed changes no
@@ -2745,6 +2789,7 @@ CRED_EOF
       case "$w" in -C|-c|--git-dir|--work-tree) skip=1 ;; -*) ;; *) sub=$w; break ;; esac
     done
     has_word push "$ws" && check_push "$seg"
+    [ "$sub" = commit ] && has_word --allow-empty "$ws" && check_empty_commit "$ws"
     case " $seg " in
       *" worktree remove "*)
         w=$(printf '%s\n' "$seg" | sed -E 's/.* worktree remove //' | tr ' ' '\n' | grep -v '^-' | head -n 1)

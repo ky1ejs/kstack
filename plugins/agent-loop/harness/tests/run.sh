@@ -105,7 +105,41 @@ hook 2 "push HEAD from main" "$(bash_in 'git push origin HEAD')"
 hook 0 "cd into a worktree and push a named loop branch" "$(bash_in "cd $WORK/loop-goal-task-2 && git push -u origin loop/goal/task-2")"
 hook 2 "cd into a folder and push HEAD" "$(bash_in "cd $WORK/loop-goal-task-2 && git push -u origin HEAD")"
 hook 2 "-C into a folder and push without a branch" "$(bash_in "git -C $WORK/plain push")"
+hook 0 "commit --allow-empty on a branch outside the prefix" "$(bash_in 'git commit --allow-empty -m note')"
 git -C "$REPO" checkout -q loop/goal/task-1
+
+# Empty commits: a flaky check is re-run, never started again with an empty
+# commit (LOOP.md step 6).
+hook 0 "pinned lease on a loop branch" "$(bash_in 'git push --force-with-lease=loop/goal/task-1:1234abcd origin loop/goal/task-1')"
+hook 2 "commit --allow-empty on a loop branch" "$(bash_in 'git commit --allow-empty -m "ci: retry"')"
+hook 2 "commit --allow-empty, then push" "$(bash_in 'git commit -q --allow-empty -m retry && git push origin loop/goal/task-1')"
+hook 2 "commit --allow-empty after git -c" "$(bash_in 'git -c user.name=x commit --allow-empty -m retry')"
+hook 2 "commit --allow-empty in another folder" "$(bash_in "git -C $WORK/loop-goal-task-2 commit --allow-empty -m retry")"
+hook 2 "commit --allow-empty after cd" "$(bash_in "cd $WORK/loop-goal-task-2 && git commit --allow-empty -m retry")"
+hook 0 "commit --allow-empty-message on a loop branch" "$(bash_in 'git commit --allow-empty-message -m ""')"
+# The hook reads words with quotes dropped, so a message that names the flag
+# counts too: it refuses when it can't tell.
+hook 2 "a commit that names --allow-empty only in its message" "$(bash_in 'git commit -m "docs: never use --allow-empty"')"
+hook 0 "re-run a failed job" "$(bash_in 'gh api -X POST repos/o/r/actions/runs/123/rerun-failed-jobs' "$REPO" author)"
+gitc() { git -C "$REPO" -c user.name=t -c user.email=t@example.com "$@"; }
+gitc commit -q --allow-empty -m "retry CI"
+hook 2 "push a branch that carries an empty commit" "$(bash_in 'git push origin loop/goal/task-1')"
+hook 2 "the same push with no refspec" "$(bash_in 'git push')"
+hook 2 "the same push by HEAD:branch" "$(bash_in 'git push --force-with-lease origin HEAD:loop/goal/task-1')"
+case "$(bash_in 'git push origin loop/goal/task-1' | "$HARNESS/hard-stops.sh" 2>&1)" in
+  *"empty commit"*rerun-failed-jobs*) ok ;;
+  *) bad "an empty commit push says to re-run the job" ;;
+esac
+hook 0 "delete a loop branch whose local copy carries an empty commit" "$(bash_in 'git push origin --delete loop/goal/task-1')"
+# One already on the remote, such as a branch's empty first commit, is not
+# the push's: only the commits the push adds count.
+git -C "$REPO" push -q origin HEAD:refs/heads/loop/goal/task-9 2>/dev/null
+git -C "$REPO" fetch -q origin
+printf 'x\n' > "$REPO/x.txt"; gitc add x.txt; gitc commit -q -m "add x"
+hook 0 "push a branch whose empty commit is already on the remote" "$(bash_in 'git push origin loop/goal/task-1')"
+git -C "$REPO" push -q origin --delete loop/goal/task-9 2>/dev/null
+git -C "$REPO" fetch -q --prune origin
+git -C "$REPO" reset -q --hard origin/main
 
 # A push carries its workflows: the hook reads what the pushed commits change.
 wf_commit() {
