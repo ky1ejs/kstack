@@ -1300,7 +1300,7 @@ case "$*" in
   # main-since.json: the compare of the PR's head with main (main's commits
   # since the branch point); main-commit-<sha>.json one of those commits.
   # Missing means the read fails. The caller's --jq applies, as gh does.
-  *"compare/abc...main"*|*"/commits/m"[0-9]*)
+  *"compare/abc...main"*)
     expr=""; prev=""
     for a in "$@"; do [ "$prev" != --jq ] || expr=$a; prev=$a; done
     case "$*" in *compare*) f=main-since.json ;; *) all="$*"; sha=${all#*/commits/}; sha=${sha%% *}; f=main-commit-$sha.json ;; esac
@@ -1337,6 +1337,14 @@ case "$*" in
   # main-commit.json: main's latest commit; missing means sha "mainsha".
   *"/commits/main "*|*"/commits/main") f="$FAKE_GH/main-commit.json"; [ -f "$f" ] || { f="$FAKE_GH/main-commit-default.json"; echo '{"sha":"mainsha"}' > "$f"; }
     jq_out "$f" || exit 1 ;;
+  # A bare read of one of main's commits (the compare's newer commits);
+  # after the /pulls, /check-runs and /status cases, which read deeper paths.
+  *"/commits/m"[0-9]*)
+    expr=""; prev=""
+    for a in "$@"; do [ "$prev" != --jq ] || expr=$a; prev=$a; done
+    all="$*"; sha=${all#*/commits/}; sha=${sha%% *}; f=main-commit-$sha.json
+    [ -f "$FAKE_GH/$f" ] || exit 1
+    jq -r "${expr:-.}" "$FAKE_GH/$f" ;;
   *"/branches/"*"/protection"*) [ -f "$FAKE_GH/main-prot.json" ] || { echo '{"message":"Branch not protected"}'; exit 1; }; cat "$FAKE_GH/main-prot.json" ;;
   *graphql*) cat "$FAKE_GH/threads" ;;
   *"/files"*) cat "$FAKE_GH/files.json" ;;
