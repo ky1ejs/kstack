@@ -16,7 +16,7 @@ Issue 118: in a run on ky1ejs/pillar (2026-12-13 to 14) the human was asleep for
 - **No new default and no new setting value to track.** `GOAL.template.md` keeps "every 5 minutes", so `validate.sh` and the past-defaults list are unchanged. A decision check written as `every N minutes, no backoff` keeps its interval for the whole run.
 - **The backoff stops at the waiting check.** Once the run waits only on the human, 0024's every 10 minutes for 1 hour holds from the moment the wait began. Step 5's 10-minute timer round is unchanged.
 - **An empty check writes nothing,** to the tracker as before and now to the session too: no status line and no copy of the result. The startup check keeps its one line saying nothing new was answered.
-- **`harness/wait-answers.sh`.** Where a tracker guide names a command-line or HTTP read for the check, the parent runs `wait-answers.sh --seen '<last result>' -- <read>` in the background. It reads every minute and exits only when the result changes or after 30 minutes, so an empty read costs no turn and needs no backoff. It logs an `answer_wait` event. The GitHub Issues guide says to use it. Orca's reads go only through its MCP server (its public API has no decision read, and its GraphQL API needs a person's sign-in token), so Orca relies on the backoff.
+- **`harness/wait-answers.sh`.** Where a tracker guide names a command-line or HTTP read for the check, the parent runs `wait-answers.sh --seen '<last result>' -- <read>` in the background. It reads every minute and exits only when the result holds an entry the last one lacks (compared as JSON values where it can) or after 30 minutes, so an empty read costs no turn and needs no backoff. It logs an `answer_wait` event. The GitHub Issues guide says to use it. Orca's reads go only through its MCP server (its public API has no decision read, and its GraphQL API needs a person's sign-in token), so Orca relies on the backoff.
 - **Orca's cheapest read** is one `get_decisions` call with the goal's unread display IDs, falling back to `get_decision` per ID on an Orca without it. `list_decisions` stays out of the check: its `answeredSince` filter lists only answered decisions, so a cancel would go unread. The parent keeps the result out of its context unless it changed.
 
 ## Reason
@@ -30,7 +30,8 @@ Issue 118: in a run on ky1ejs/pillar (2026-12-13 to 14) the human was asleep for
 
 - An answer given in the third hour of a long stretch of work may wait up to 50 minutes, against 5 before, where no round comes sooner. In practice step 5's timer round, subagent reports and CI waits wake the parent more often while work runs, and their reconcile reads the answer.
 - The parent tracks the backoff step in its own context. A compaction or restart loses it and starts on the first step, which checks more often, not less.
-- `wait-answers.sh` compares the read's whole output, so a read whose output changes for reasons other than answers wakes the parent each time. The guides' reads print only decision IDs and states.
+- `wait-answers.sh` wakes the parent for any entry it hasn't seen, so a read whose entries change for reasons other than answers wakes the parent each time. The guides' reads print only decision IDs and states. An entry dropping out doesn't wake it, so the parent can keep one wait running across a round.
+- A read that keeps failing ends `wait-answers.sh` with exit 2 after about 2 minutes. The parent doesn't start it again in that session and falls back to the sleep with the backoff, so a lasting error, such as an expired sign-in, can't wake it every 2 minutes.
 - The README's turn cost per hour with a decision open now holds for the first hour only; later hours cost about 4 turns, then about 2.
 
 ## What would reopen it
