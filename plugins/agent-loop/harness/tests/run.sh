@@ -2577,14 +2577,81 @@ hook 2 "API file write under eval with a variable" "$(bash_in 'eval "gh api -X P
 # path doesn't hide one under eval, bash -c or sh -c, and a write gh doesn't
 # run straight from its command's first word (xargs adds its input) counts.
 pw='gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/goal/task-1'
+inword="also has gh api inside a word or a heredoc"
+own_why="isn't its own command starting with gh"
 hook_says "API file write under eval after a plain write to the same path" "isn't its own command starting with gh" "$(bash_in "X='x --input b.json'; $pw; eval \"gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\\\$X\"" "$REPO" author)"
 hook_says "API file write under bash -c after a plain write to the same path" "isn't its own command starting with gh" "$(bash_in "X='x --input b.json'; $pw; bash -c 'gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\$1' _ \"\$X\"" "$REPO" author)"
-hook_says "API file write after a cd in bash -c, beside a plain write" "isn't its own command starting with gh" "$(bash_in "X='x --input b.json'; $pw; bash -c 'cd .; gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\$1' _ \"\$X\"" "$REPO" author)"
+hook_says "API file write after a cd in bash -c, beside a plain write" "$inword" "$(bash_in "X='x --input b.json'; $pw; bash -c 'cd .; gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\$1' _ \"\$X\"" "$REPO" author)"
 hook 2 "API file write under sh -c after a plain write to the same path" "$(bash_in "X='x --input b.json'; $pw && sh -c \"gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\$X\"" "$REPO" author)"
 hook 2 "API file write under an unquoted eval" "$(bash_in "eval gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\\\$X" "$REPO" author)"
 hook 2 "API file write in a heredoc fed to bash, beside a plain write" "$(bash_in "$pw; bash <<'EOF'
 gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\$X
 EOF" "$REPO" author)"
+# Issue 188: the segment pass drops quotes, so a plain write with a quoted
+# -H or -q value holding a space reads there as a call to another endpoint.
+# A hidden write is found as text, not matched to a plain call, so such a
+# decoy doesn't cover it, and a gh function or alias can't add words to a
+# plain one.
+for dec in "-H 'Accept: x'" "-q '.a .b'"; do
+  dw="gh api -X PUT $dec repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/goal/task-1"
+  hook_says "API file write in bash -c after a plain write with a $dec decoy" "$inword" "$(bash_in "X='x --input b.json'; $dw; bash -c 'cd .; gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\$1' _ \"\$X\"" "$REPO" author)"
+  hook_says "API file write in a heredoc fed to bash after a plain write with a $dec decoy" "$inword" "$(bash_in "$dw; X='x --input b.json' bash <<'EOF'
+gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\$X
+EOF" "$REPO" author)"
+  hook 0 "plain API file write with a $dec value" "$(bash_in "$dw" "$REPO" author)"
+  hook 0 "plain API file write with a $dec value beside a plain write" "$(bash_in "$dw && $pw" "$REPO" author)"
+done
+hook_says "API file write in bash -c after a gh pr command with api in its words" "$inword" "$(bash_in "X='x --input b.json'; gh pr view 3 api repos/o/r/contents/a.txt; bash -c 'cd .; gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\$1' _ \"\$X\"" "$REPO" author)"
+# PR 195 review: a hidden call is found as text, not by counting calls, so a
+# decoy the two passes once read differently (an X=/gh assignment) doesn't
+# cover one; gh run after command, env or time beside a write is no longer
+# taken for a hidden call; and gh after an assignment ending in /gh is read.
+hook_says "API file write in bash -c after an X=/gh decoy" "$inword" "$(bash_in "X=/gh gh api user; Y='x --input b.json'; $pw; bash -c 'cd .; gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\$1' _ \"\$Y\"" "$REPO" author)"
+hook_says "API file write in a heredoc fed to bash after an X=/gh decoy" "$inword" "$(bash_in "X=/gh gh api user; $pw; X='x --input b.json' bash <<'EOF'
+gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\$X
+EOF" "$REPO" author)"
+hook_says "API file write in bash -c with a redirect between gh and api" "$inword" "$(bash_in "$pw; bash -c 'cd .; gh >/dev/null api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\$1' _ \"\$Y\"" "$REPO" author)"
+hook_says "API file write in bash -c spelled with an ANSI-C escape" "$inword" "$(bash_in "$pw; bash -c \$'\\x67h api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\$1' _ \"\$Y\"" "$REPO" author)"
+hook_says "API file write with a gh api call in its own field's substitution" "$inword" "$(bash_in "gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=\"\$(gh api user --jq .login)\" -f branch=loop/goal/task-1" "$REPO" author)"
+hook_says "API file write beside gh api in a substitution" "$inword" "$(bash_in "$pw && echo \$(gh api user -q .login)" "$REPO" author)"
+hook_says "API file write beside a --format string that names gh api" "$inword" "$(bash_in "$pw && git log -1 --format='%s (gh api)'" "$REPO" author)"
+hook_says "API file write run by command" "$own_why" "$(bash_in "command $pw" "$REPO" author)"
+hook 0 "API file write beside command gh api" "$(bash_in "$pw && command gh api user" "$REPO" author)"
+hook 0 "API file write beside env ... gh api" "$(bash_in "$pw && env GH_DEBUG=1 gh api user" "$REPO" author)"
+hook 0 "API file write beside time gh api" "$(bash_in "$pw && time gh api user" "$REPO" author)"
+hook 0 "API file write whose message names gh api" "$(bash_in "gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message='Add gh api docs' -f branch=loop/goal/task-1" "$REPO" author)"
+hook 0 "API file write beside a gh call with gh api in its jq" "$(bash_in "$pw; gh api user -q '\"gh api\"'" "$REPO" author)"
+hook 0 "API file write after an X=/gh assignment" "$(bash_in "X=/gh $pw" "$REPO" author)"
+hook 2 "API file write to main after an X=/gh assignment" "$(bash_in "X=/gh gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=main" "$REPO" author)"
+hook 2 "auto-merge after an X=/gh assignment" "$(bash_in "X=/gh gh pr merge 3 --auto" "$REPO" author)"
+hook_says "reviewer clones into the loop's checkout after an X=/gh assignment" "a clone into the repo's working tree" "$(bash_in "X=/gh gh repo clone o/r $REPO/sub" "$REPO" cold-reviewer)"
+hook_says "API file write after a gh function that adds --input" "defines a gh function or alias" "$(bash_in "gh() { command gh \"\$@\" --input b.json; }; $pw" "$REPO" author)"
+hook_says "API file write after a gh function with the function keyword" "defines a gh function or alias" "$(bash_in "function gh { command gh \"\$@\" --input b.json; }
+$pw" "$REPO" author)"
+hook_says "API file write after a gh function defined under eval" "defines a gh function or alias" "$(bash_in "eval 'gh () { command gh \"\$@\" --input b.json; }'; $pw" "$REPO" author)"
+hook_says "API file write after a gh alias that adds --input" "defines a gh function or alias" "$(bash_in "shopt -s expand_aliases; alias gh='gh --input b.json'
+$pw" "$REPO" author)"
+hook_says "API file write after a quoted gh alias" "defines a gh function or alias" "$(bash_in "shopt -s expand_aliases; alias 'gh=gh --input b.json'
+$pw" "$REPO" author)"
+hook 0 "API file write after a function that runs gh, not named gh" "$(bash_in "my-gh() { :; }; $pw" "$REPO" author)"
+# PR 195 review, round 2: what a gh command only sends defines nothing, so a
+# message or body that names gh() or alias gh= passes; another command's
+# quoted word that names one is refused, with a reason that says so. A word
+# ending in a backslash doesn't join the next word, so it doesn't hide a
+# heredoc or here-string write from the in-word test.
+hook 0 "API file write whose message names gh()" "$(bash_in "$pw -f message='fix gh() parsing'" "$REPO" author)"
+hook 0 "API file write whose message names alias gh=" "$(bash_in "$pw -f message='drop alias gh=x'" "$REPO" author)"
+hook 0 "API file write after a gh comment whose heredoc body names gh()" "$(bash_in "gh pr comment 3 --body-file - <<'EOF'
+gh() { :; }
+EOF
+$pw" "$REPO" author)"
+hook_says "API file write beside a commit message that names gh()" "or whose other quoted words name one" "$(bash_in "git commit -m 'fix gh() parsing' && $pw" "$REPO" author)"
+hook_says "API file write in a heredoc fed to bash after a word ending in a backslash" "$inword" "$(bash_in "$pw; X='x --input b.json' bash -s 'x\\' <<'EOF'
+gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\$X
+EOF" "$REPO" author)"
+hook_says "API file write in a here-string fed to bash after a word ending in a backslash" "$inword" "$(bash_in "$pw; X='x --input b.json' bash -s 'x\\' <<<'gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\$X'" "$REPO" author)"
+hook_says "API file write in bash -c with a backslash-newline between gh and api" "$inword" "$(bash_in "$pw; bash -c 'gh \\
+api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\$1' _ \"\$Y\"" "$REPO" author)"
 hook_says "API file write run by xargs" "isn't its own command starting with gh" "$(bash_in "echo --input body.json | xargs $pw" "$REPO" author)"
 hook 0 "two plain API file writes to the same path" "$(bash_in "$pw && $pw" "$REPO" author)"
 hook 0 "API file write with an environment assignment before gh" "$(bash_in "GH_DEBUG=1 $pw" "$REPO" author)"

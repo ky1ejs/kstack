@@ -524,11 +524,22 @@ $(git -C "$top" diff --name-status -M "$base" "$sha" -- .github .gitlab-ci.yml .
 DIFF_EOF
 }
 
+# gh_word <word>: 0 when the word is gh or a path to it, and not a NAME=value
+# assignment such as X=/gh, which the shell doesn't run (PR 195 review).
+gh_word() {
+  local n
+  case "$1" in gh|*/gh) ;; *) return 1 ;; esac
+  case "$1" in [A-Za-z_]*=*) ;; *) return 0 ;; esac
+  n=${1%%=*}; n=${n%+}
+  case "$n" in *[!A-Za-z0-9_]*) return 0 ;; esac
+  return 1
+}
+
 # gh_sub <segment>: prints gh's command group and subcommand, such as "pr merge".
 gh_sub() {
   local w seen=0 skip=0 out=""
   for w in $(words "$1"); do
-    if [ "$seen" = 0 ]; then case "$w" in gh|*/gh) seen=1 ;; esac; continue; fi
+    if [ "$seen" = 0 ]; then gh_word "$w" && seen=1; continue; fi
     if [ "$skip" = 1 ]; then skip=0; continue; fi
     case "$w" in
       -R|--repo|--hostname) skip=1 ;;
@@ -2490,44 +2501,99 @@ RG_EOF
   return 1
 }
 
-# CONTENTS_SEG_EPS: the endpoint of each gh api call the segment pass reads
-# (segments, gh_api_parts), one a line, filled on the first contents write.
-CONTENTS_SEG_EPS=""
-CONTENTS_SEG_READ=0
-# contents_call_hidden <endpoint> <segment>: 0 when this gh api call may not
-# run with the words the hook reads, decided for each call (PR 176 review):
-#   - its segment doesn't start with gh (eval, bash -c, sh -c, xargs...), or
-#   - the segment pass finds more calls for this endpoint than the scan finds
-#     run straight from a command's first word: one sits in a quoted word
-#     (bash -c 'cd x; gh api ...') or a heredoc fed to a shell, where the
-#     scan can't see it even when a plain call to the same endpoint sits
-#     beside it.
+# CONTENTS_IN_WORD: 1 when gh api sits inside a word, a here-string or a
+# heredoc body, 0 when not, -1 until the first contents write asks.
+CONTENTS_IN_WORD=-1
+# HIDDEN_WHY: which test contents_call_hidden failed, own or word.
+HIDDEN_WHY=""
+# contents_call_hidden <segment>: 0 when a gh api call in this command may
+# not run with the words the hook reads (PR 176 review), with HIDDEN_WHY
+# set to:
+#   own:  this call's segment doesn't start with gh (eval, bash -c, sh -c,
+#         xargs, command, env...), or
+#   word: gh, or a path to it, with api after it sits inside one word SCAN_AWK
+#         reads (a quoted word as in bash -c 'cd x; gh api ...', a $( ) or
+#         backticks, a redirect's target), a here-string or a heredoc body,
+#         read with quotes out and cut at ; & | ( ) and backticks. A call
+#         there isn't one the scan reads as a command, so every contents
+#         write in the command is refused. The words of a command that runs
+#         gh straight from its first word (as runs_gh reads it) don't count,
+#         since gh runs none of them (-f message='Add gh api docs'), but any
+#         expansion in them does (its E line). This looks for any
+#         such text, not a count of calls: counting the calls two passes read
+#         (the scan, and segments with quotes out) let a call the passes read
+#         differently stand in for a hidden one, as -H 'Accept: x' did
+#         (issue 188) and X=/gh gh api user did (PR 195 review).
 # When the scan fails, only the first test runs; contents_call_expands then
 # counts any $ or backtick.
-# shellcheck disable=SC2016 # awk conditions, not shell
+# shellcheck disable=SC2016 # awk programs, not shell
 contents_call_hidden() {
-  local s c n_seg=0 n_scan=0 e
-  runs_gh "$(words "$2")" || return 0
+  if ! runs_gh "$(words "$1")"; then HIDDEN_WHY=own; return 0; fi
   scan_text || return 1
-  if [ "$CONTENTS_SEG_READ" = 0 ]; then
-    CONTENTS_SEG_READ=1
-    while IFS= read -r s; do
-      [ -n "$s" ] || continue
-      case "$(gh_sub "$s")" in api|"api "*) ;; *) continue ;; esac
-      CONTENTS_SEG_EPS="$CONTENTS_SEG_EPS$(gh_api_parts "$s"; printf '%s' "$API_ENDPOINT")$NL"
-    done <<CS_EOF
-$(segments "$TEXT")
-CS_EOF
+  if [ "$CONTENTS_IN_WORD" = -1 ]; then
+    CONTENTS_IN_WORD=0
+    segments "$(printf '%b\n' "$(scan_lines '
+        $1 == "W" && !($2 in gh) {
+          v = substr($4, 2)
+          if (!(v == "" || v ~ /^(!|[{]|if|then|else|elif|do|while|until)$/ || v ~ /^[A-Za-z_][A-Za-z0-9_]*[+]?=/)) gh[$2] = (v == "gh" || v ~ /\/gh$/)
+        }
+        { n++; r[n] = $0 }
+        END {
+          for (j = 1; j <= n; j++) {
+            m = split(r[j], f, "\t")
+            if (f[1] ~ /^[WFNM]$/ && gh[f[2]]) continue
+            for (i = 2; i <= m; i++) if (substr(f[i], 1, 1) == ":") print substr(f[i], 2) "\\n"
+          }
+        }')")" \
+      | tr '<>' '  ' | awk '{ g = 0; for (i = 1; i <= NF; i++) { if ($i == "gh" || $i ~ /\/gh$/) g = 1; else if (g && $i == "api") f = 1 } }
+          END { exit !f }' && CONTENTS_IN_WORD=1
   fi
-  while IFS= read -r e; do
-    [ "$e" = "$1" ] && n_seg=$((n_seg + 1))
-  done <<CE_EOF
-$CONTENTS_SEG_EPS
-CE_EOF
-  for c in $(ep_cmds "$1"); do
-    runs_gh "$(scan_lines "\$1 == \"W\" && \$2 == \"$c\" { print \$4 }" | while IFS= read -r s; do unesc "$s"; printf '\n'; done)" && n_scan=$((n_scan + 1))
-  done
-  [ "$n_seg" -gt "$n_scan" ]
+  [ "$CONTENTS_IN_WORD" = 1 ] && HIDDEN_WHY=word
+}
+
+# gh_args_cut: TEXT with the fields, quoted words and heredoc or
+# here-string bodies of each command that runs gh straight (gh, or a path to
+# it, after NAME=value words and the shell's own words, as runs_gh reads it)
+# cut to a space: gh only sends them, so they define nothing (PR 195 review:
+# -f message='fix gh() parsing'). TEXT whole when the scan fails.
+# shellcheck disable=SC2016 # awk programs, not shell
+gh_args_cut() {
+  local spans
+  scan_text || { printf '%s\n' "$TEXT"; return; }
+  spans=$(scan_lines '
+      $1 == "W" && !($2 in gh) {
+        v = substr($4, 2)
+        if (!(v == "" || v ~ /^(!|[{]|if|then|else|elif|do|while|until)$/ || v ~ /^[A-Za-z_][A-Za-z0-9_]*[+]?=/)) gh[$2] = (v == "gh" || v ~ /\/gh$/)
+      }
+      { n++; r[n] = $0 }
+      END {
+        for (j = 1; j <= n; j++) {
+          split(r[j], f, "\t")
+          if (!gh[f[2]]) continue
+          if (f[1] == "F") print f[4], f[5]
+          else if (f[1] == "Q") print f[3], f[4]
+          else if (f[1] == "B") print f[3], f[4] - 1
+        }
+      }' | sort -n -k1,1)
+  cut_spans "$spans"
+}
+
+# defines_gh: the command defines a shell function or an alias named gh (or
+# a path to it), which can change the words gh gets, such as adding --input,
+# with no $ in the call itself (issue 188). Read with quotes and backslashes
+# out, so eval 'gh() { ...; }' and alias 'gh=...' count too, but not in what
+# a gh command only sends (gh_args_cut), such as its message.
+defines_gh() {
+  local s t
+  t=$(gh_args_cut)
+  # shellcheck disable=SC2016 # a regex, not shell
+  printf '%s\n' "$t" | tr -d "\"'\\\\" | grep -Eq '(^|[^A-Za-z0-9_.-])([^[:space:];&|()<>`]*/)?gh[[:space:]]*[(][[:space:]]*[)]|(^|[^A-Za-z0-9_])function[[:space:]]+([^[:space:];&|()<>`]*/)?gh([^A-Za-z0-9_.-]|$)' && return 0
+  while IFS= read -r s; do
+    has_word alias "$(words "$s")" && has_word '([^ ]*/)?gh=.*' "$(words "$s")" && return 0
+  done <<DG_EOF
+$(segments "$t")
+DG_EOF
+  return 1
 }
 
 check_gh_api() {
@@ -2621,12 +2687,22 @@ check_gh_api() {
         al_add_reason "A file write through the API from --input names its branch in the body, which the hard stops can't read. Send the fields instead: -F content=@<file.b64> -f message=<message> -f branch=<branch>."
         return
       fi
+      # A gh function or alias defined in the command can add --input to
+      # a call that reads as plain (issue 188).
+      if defines_gh; then
+        al_add_reason "A file write through the API in a command that defines a gh function or alias, which can change the words gh gets, such as --input, or whose other quoted words name one (eval or bash -c may run them, so a commit message that names gh() counts too). Run the write in a command of its own: gh api -X PUT <path> -F content=@<file.b64> -f message=<message> -f branch=<branch>."
+        return
+      fi
       # eval, bash -c and sh -c read gh's words again, and xargs adds its
       # input to them, so a call run that way, or one hidden in a quoted
-      # word beside a plain call to the same path, can pass --input <file>
-      # with no $ the next check reads (PR 176 review).
-      if contents_call_hidden "$ep" "$seg"; then
-        al_add_reason "A file write through the API that isn't its own command starting with gh (it runs under eval, bash -c, sh -c, xargs or the like, or sits in a quoted word), so the words gh gets, such as --input, aren't the ones the hard stops read. Run it on its own: gh api -X PUT <path> -F content=@<file.b64> -f message=<message> -f branch=<branch>."
+      # word or a heredoc beside a plain call, can pass --input <file> with
+      # no $ the next check reads (PR 176 review, issue 188).
+      if contents_call_hidden "$seg"; then
+        if [ "$HIDDEN_WHY" = own ]; then
+          al_add_reason "A file write through the API that isn't its own command starting with gh (it runs under eval, bash -c, sh -c, xargs, command, env or the like), so the words gh gets, such as --input, aren't the ones the hard stops read. Run it on its own: gh api -X PUT <path> -F content=@<file.b64> -f message=<message> -f branch=<branch>."
+        else
+          al_add_reason "A file write through the API in a command that also has gh api inside a word or a heredoc (a quoted word such as bash -c '...', a --format string or a message that names gh api, a \$( ) or backticks, or a heredoc fed to a shell). The hard stops can't read the words gh gets there, such as --input, so no file write in the command passes. Run the write in a command of its own: gh api -X PUT <path> -F content=@<file.b64> -f message=<message> -f branch=<branch>."
+        fi
         return
       fi
       # An unquoted expansion in a value splits into more words, so
@@ -3548,7 +3624,7 @@ check_reviewer_places() {
     after=""; n=0; target=""
     for w in $rws; do
       case "$after" in
-        '') case "$w" in gh|*/gh) after=gh ;; esac ;;
+        '') gh_word "$w" && after=gh ;;
         gh) case "$w" in repo) after=repo ;; -*) ;; *) after=other ;; esac ;;
         repo) case "$w" in clone) sub=clone; after=clone ;; -*) ;; *) after=other ;; esac ;;
         clone)
