@@ -63,7 +63,7 @@ List in the pull request description every feature you considered: adopted, logg
 - Regenerate lockfiles with the package manager. Never edit one by hand.
 - Run the dead code check, where the repo has one. A new version can leave a workaround or wrapper with no callers.
 - Where the bump touches the build or release tooling, run the release build and its artifact verification too.
-- Watch CI until every required check passes. Fix a failure at its cause. Never skip, disable or loosen a test, or mark a check optional, to make it pass. A check that fails for a reason outside the change, such as a flaky test, is rerun once and named in the pull request.
+- Watch CI until every required check passes. Fix a failure at its cause. Never skip, disable or loosen a test, or mark a check optional, to make it pass. A check that fails for a reason outside the change, such as a flaky test, is rerun once and named in the pull request: rerun its failed jobs (on GitHub, `gh api -X POST repos/<owner>/<repo>/actions/runs/<run_id>/rerun-failed-jobs`, which needs Actions write), and never push an empty commit, or close and reopen the pull request, to start CI again. If your token can't rerun jobs, ask a person to rerun it, naming the run and the job.
 
 If it can't go green, don't merge it. Keep the old version with an ignore entry in the bot's config, its reason beside it (what blocks the upgrade and what would unblock it), and log a task for the blocker.
 

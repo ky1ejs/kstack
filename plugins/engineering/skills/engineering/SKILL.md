@@ -24,13 +24,14 @@ Four rules hold in every repo, whether or not the repo adopts them, and each is 
 - **Dead code:** CI fails on dead code in every app, service and package (Dead code).
 - **APIs:** every API you own that goes over the network is declared in a schema, and both the server's and the clients' code are generated from it (APIs).
 - **CI:** a pull request builds and tests only the targets its change affects, and a schema change tests the server and every client (CI).
-- **Forced updates:** every client installed on devices you don't control checks at launch whether its version is still supported and shows a blocking update screen when it isn't, built in from the client's first pull request (Forced updates).
+- **Forced updates:** every client installed on devices you don't control checks at launch whether its version is still supported and shows a blocking update screen when it isn't, and every SDK that runs inside someone else's app and calls your API sends its own version and hands the server's refusal to its host app as a documented error, each built in from its first pull request (Forced updates).
 
 Their reasons cost more to rediscover than the rules cost to follow, so they don't bend case by case:
 
 - **An agent doesn't depart from a required rule on its own judgment,** even where its reason seems not to hold. It asks the person who owns the repo. Only that person decides to depart, and the choice goes in the repo's decision records, or its agent guidance, naming the rule and the reason. That written departure is the only way a repo departs, so "the repo's own guidance wins" (below) applies to a required rule only where the guidance names it.
 - **A repo that doesn't meet one yet isn't blocked by it.** Bring the part your task touches up to the rule when that fits in your change, such as the dead code check for the package you are adding. Otherwise name the gap in the pull request as a follow-up.
-- **New work meets them from its first pull request.** A new app, service, package or API arrives with its dead code check, its schema and generated code, and its place in CI's map of targets, and a new client arrives with its version check and update screen.
+- **New work meets them from its first pull request.** A new app, service, package or API arrives with its dead code check, its schema and generated code, and its place in CI's map of targets, a new client arrives with its version check and update screen, and a new SDK with its version and its documented refusal error.
+- **The dead code, API and CI rules need CI workflows:** the dead code check, the schema's breaking-change check, and target selection that tests the server and every client when the schema changes. Where the repo's agent guidance has agents ask before changing CI, ask for that yes when you take on the work, with the rest of what the work needs from a person (How to apply them), not when you reach the workflow.
 
 ## How to apply them
 
@@ -38,7 +39,7 @@ Their reasons cost more to rediscover than the rules cost to follow, so they don
 - **The repo's own guidance wins.** Where the repo's agent guidance or a decision record in it settles a point differently, follow the repo and don't raise it again.
 - **Fix it when you are already there.** If your task touches something a rule covers and the repo breaks the rule, fix it in your change when the fix is small and inside your task's scope. Otherwise name it in the pull request as a follow-up, so it isn't lost.
 - **Some rules can be checked in CI.** The plugin's `checks/` folder has optional scripts for the rules a script can see, such as release artifact verification, a committed Xcode project and parts of the repo with no dead code check. A repo opts in by copying them; its README says how. When you set up CI or a release for a repo, offer them.
-- **Some rules need a person first.** Signing identities, certificates, app registrations, storage buckets and protected CI environments are set up by a person with the right access. List what the work needs from a person before you start, not when you stall on it.
+- **Some rules need a person first.** Signing identities, certificates, app registrations, storage buckets and protected CI environments are set up by a person with the right access, and a repo whose guidance has agents ask before changing CI needs the owner's recorded yes for each workflow change. List what the work needs from a person before you start, not when you stall on it.
 
 ## Reviewing against them
 
