@@ -17,7 +17,7 @@ Pillar's agent guidance said "Do not edit workflows under `.github/workflows`", 
 ## Reason
 
 - **An ask, not a ban:** a ban turns false the first time a required rule needs a workflow, and the agent then has to break the guidance or leave the rule unmet. A recorded yes keeps the owner in control and leaves the guidance true afterwards.
-- **The gate stays absolute:** a change to the files that decide a merge could pass itself, so no yes in a pull request should cover it.
+- **The gate stays absolute:** the gate runs its default branch's copy, so a pull request can't change the check on itself, but once merged a loosened gate waves through every later pull request. The pull request that loosens it may merge without review too, because the gate passes one whose pushes were all made by admins, an agent pushing with the owner's token included. So a person makes the change, and no recorded yes covers an agent making it.
 - **Point, don't copy:** two copies of a rule drift, as Pillar's header did.
 - **Ask up front:** a yes found missing mid-run stalls the work on the person; asked at intake, it comes with the rest of what the work needs from them.
 
@@ -25,6 +25,7 @@ Pillar's agent guidance said "Do not edit workflows under `.github/workflows`", 
 
 - A repo that does want agents kept out of CI entirely can no longer meet the required rules through an agent; the owner makes those workflow changes, or departs from the rule in writing (0015).
 - The example wording names GitHub's files; another host's gate files need naming in that repo's guidance.
+- Once the guidance carries the ban, an agent can't set up or refresh the gate's files. It copies and edits them only during the repo's setup (`github-setup.md`, step 4), before the ban is in place; after that the owner makes every change, including refreshing a copy `check-copies.sh` shows has fallen behind the template.
 
 ## What would reopen it
 

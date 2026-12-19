@@ -18,12 +18,15 @@
 # scan for Swift. A dead-code target run another way (make, just,
 # scripts/dead-code, or nx or turbo, with a version pin such as nx@20 or not)
 # counts for every stack. Otherwise the setup never runs. Running this script,
-# or a job, step, output or local action named dead-code, doesn't count.
+# a job, step, output or local action named dead-code, or reading or setting
+# such an output (needs.<job>.outputs.dead-code, dead-code=...), doesn't count.
 #
 # Limits: it reads text, not YAML. An action from another repo, or a local
 # action that isn't committed, isn't read. A # starts a comment at a line's
 # start or after a space outside quotes, which fits YAML and shell but not
-# every line; a multi-line description: isn't dropped.
+# every line: a quote opens only at the start of a word, and a quote left open
+# at the line's end counts as none, so a quoted string over several lines can
+# lose a # and what follows it. A multi-line description: isn't dropped.
 #
 # Other stacks (Cargo.toml, pyproject.toml, Gradle, Maven) are listed as notes
 # and don't fail: the script doesn't know their checkers, so review covers them.
@@ -149,32 +152,49 @@ EOF_NEXT
   # outside quotes, starts one in YAML and in a shell, so "step #1" stays.
   # Then this script's name, key-only lines, keys that name rather than run
   # (name:, description:, needs:, id:, if:, outputs:), the items of a needs:
-  # list, everything under an outputs: key, needs.<job> and steps.<id>
-  # expressions, and calls to a workflow or action in this repo (read in their
-  # own right) are dropped, because a job, step, output or action called
-  # dead-code isn't a checker.
+  # list, everything under an outputs: key (but not a job whose id is
+  # outputs), needs.<job>, steps.<id> and jobs.<job> expressions with any
+  # .outputs.<name> they read, and calls to a workflow or action in this repo
+  # (read in their own right) are dropped, because a job, step, output or
+  # action called dead-code isn't a checker.
   WF=$(printf '%s\n' "$READ" | while IFS= read -r w; do
     [ -n "$w" ] && tr -d '\r' <"$w"
   done | awk '
-    {
-      line = $0; out = ""; q = ""; n = length(line)
+    # strip <line> <quotes>: the line up to its comment. With quotes set, a
+    # quote opens only at the start of a word (after a space, :, =, a bracket
+    # and the like), so the apostrophe in "the team'"'"'s run" opens none.
+    function strip(line, quotes,   out, q, n, i, c, p) {
+      out = ""; q = ""; n = length(line)
       for (i = 1; i <= n; i++) {
-        c = substr(line, i, 1)
+        c = substr(line, i, 1); p = (i == 1) ? " " : substr(line, i - 1, 1)
         if (q == "") {
-          if (c == "#" && (i == 1 || substr(line, i - 1, 1) ~ /[ \t]/)) break
-          if (c == "\"" || c == "\047") q = c
+          if (c == "#" && p ~ /[ \t]/) break
+          if (quotes && (c == "\"" || c == "\047") && p ~ /[ \t:=(\[{,$;|&<>]/) q = c
         } else if (q == "\"" && c == "\\") { out = out c; i++; c = substr(line, i, 1) }
         else if (c == q) q = ""
         out = out c
       }
+      unclosed = (q != "")
+      return out
+    }
+    {
+      out = strip($0, 1)
+      # A quote still open at the line end was no quote: strip from the
+      # first # after a space, as if there were none.
+      if (unclosed) out = strip($0, 0)
       sub(/[ \t]+$/, "", out)
       print out
     }' \
     | awk 'function indent(s) { match(s, /^[ \t]*/); return RLENGTH }
+           # The ids of the jobs under jobs:, so a job whose id is outputs
+           # isn'"'"'t read as an outputs: block.
+           /^jobs:[ \t]*$/ { injobs = 1; jobind = -1 }
+           injobs && /^[^ \t]/ && !/^jobs:/ { injobs = 0 }
+           injobs && jobind < 0 && /^[ \t]+[^ \t]/ { jobind = indent($0) }
            inout && /^[ \t]*$/ { next }
            inout && indent($0) > outind { next }
            { inout = 0 }
-           /^[ \t]*outputs:[ \t]*$/ { inout = 1; outind = indent($0); next }
+           /^[ \t]*outputs:[ \t]*$/ && !(injobs && indent($0) == jobind) { inout = 1; outind = indent($0); next }
            /^[ \t]*needs:[ \t]*$/ { inneeds = 1; next }
            inneeds && /^[ \t]*$/ { next }
            inneeds && /^[ \t]*-[ \t]*["\047]?[A-Za-z0-9_-]+["\047]?[ \t]*$/ { next }
@@ -182,14 +202,15 @@ EOF_NEXT
     | grep -Ev '^[[:space:]]*-?[[:space:]]*uses:[[:space:]]*["'"'"']?\./' \
     | grep -Ev '^[[:space:]]*-?[[:space:]]*[A-Za-z0-9_.-]+:[[:space:]]*$' \
     | grep -Ev '^[[:space:]]*-?[[:space:]]*(name|description|needs|id|if|group|environment|outputs):' \
-    | sed -E 's/check-dead-code//g; s/(needs|steps)\.[A-Za-z0-9_-]+//g')
+    | sed -E 's/check-dead-code//g; s/(needs|steps|jobs)\.[A-Za-z0-9_-]+//g; s/\.outputs\.[A-Za-z0-9_-]+//g')
   # A dead-code target or script, as a whole word. A package manager running
   # package.json's script (npm run dead-code, pnpm -r run dead-code, yarn
   # workspaces foreach run dead-code) counts for TypeScript and JavaScript
   # only. Any other way (make, just, scripts/dead-code, or a build graph such
   # as nx or turbo, even started through pnpm exec or npx) counts for every
   # stack, because it can run all of them.
-  WORD='(^|[^A-Za-z0-9_-])dead-code([^A-Za-z0-9_-]|$)'
+  # dead-code= sets an output or a variable of that name, so it isn't one.
+  WORD='(^|[^A-Za-z0-9_-])dead-code([^A-Za-z0-9_=-]|$)'
   PM='(^|[^A-Za-z0-9_-])(npm|pnpm|yarn|bun|npx)[[:space:]]'
   # A version pin on the graph tool (npx nx@20, turbo@2) is the same tool.
   GRAPH='(^|[^A-Za-z0-9_-])(nx|turbo)(@[^[:space:]]*)?[[:space:]]'
