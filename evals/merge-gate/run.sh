@@ -317,14 +317,16 @@ for job in QUEUED IN_PROGRESS; do
   add_pr_status FAILURE loop-review
   add_pr_check "$job" "" loop-review-verdict
   v=$(verdict)
-  expect "PR: a failing loop-review status, its job $job 10 minutes after the review" "$(says "$v" "its job, queued or running, hasn't finished on the latest review, which clears its current changes, in 10 minutes.") $(printf '%s' "$v" | grep -c 'Run the gate again in a minute')" "refused: its job, queued or running, hasn't finished on the latest review, which clears its current changes, in 10 minutes. 0"
+  # The stuck-job reason shares no words with the wait's, so a parent reading
+  # LOOP.md step 5 can't take it for "Mergeability not known yet".
+  expect "PR: a failing loop-review status, its job $job 10 minutes after the review" "$(says "$v" "its job has been queued or running for more than 10 minutes since the latest review, which clears its current changes.") $(printf '%s' "$v" | grep -c -e 'Run the gate again in a minute' -e "hasn't finished on the latest review")" "refused: its job has been queued or running for more than 10 minutes since the latest review, which clears its current changes. 0"
 done
 
 fresh
 add_pr_status FAILURE loop-review
 edit pr-view.json '(.statusCheckRollup[] | select(.context == "loop-review") | .startedAt) = "2026-12-13T09:30:00Z"'
 add_pr_check QUEUED "" loop-review-verdict
-expect "PR: a failing loop-review status set after the review, its job queued 10 minutes after it" "$(says "$(verdict)" "its job, queued or running, hasn't finished on the latest review")" "refused: its job, queued or running, hasn't finished on the latest review"
+expect "PR: a failing loop-review status set after the review, its job queued 10 minutes after it" "$(says "$(verdict)" "its job has been queued or running for more than 10 minutes since the latest review")" "refused: its job has been queued or running for more than 10 minutes since the latest review"
 
 fresh
 edit pr-view.json '.statusCheckRollup = [{__typename: "StatusContext", context: "loop-review", state: "SUCCESS", startedAt: null, targetUrl: null}]'

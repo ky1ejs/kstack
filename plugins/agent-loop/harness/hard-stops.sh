@@ -419,6 +419,11 @@ check_push() {
 # EMPTY_COMMIT_HINT: what to do instead of an empty commit (LOOP.md step 6).
 EMPTY_COMMIT_HINT="An empty commit only starts CI again. Re-run the failed job instead (gh api -X POST repos/<owner>/<repo>/actions/runs/<run_id>/rerun-failed-jobs), or, if the token can't, block the task so the parent raises a decision naming the job (LOOP.md step 6)."
 
+# ACTIONS_WRITE_HINT: the loop's token may hold Actions write, but only to
+# re-run a failed check (LOOP.md step 6); dispatching, enabling, disabling,
+# cancelling or deleting runs and workflows is the human's.
+ACTIONS_WRITE_HINT="The loop uses Actions write only to re-run a failed check's jobs (gh api -X POST repos/<owner>/<repo>/actions/runs/<run_id>/rerun-failed-jobs, or gh run rerun <run_id> --failed). Starting, enabling, disabling, cancelling or deleting workflows and runs is the human's: ask them."
+
 # check_empty_commit <words>: git commit --allow-empty on a loop branch, or
 # where the hook can't tell the branch (the command changes folder).
 check_empty_commit() {
@@ -1978,6 +1983,12 @@ check_gh() {
     "repo edit"|"repo rename"|"repo archive"|"repo delete"|"repo sync"|"secret set"|"secret delete"|"variable set"|"variable delete"|"ruleset create"|"ruleset delete")
       al_add_reason "Repo settings, rules and secrets are the human's (gh $sub)."
       ;;
+    "workflow run"|"workflow enable"|"workflow disable"|"run cancel"|"run delete"|"cache delete")
+      al_add_reason "$ACTIONS_WRITE_HINT (gh $sub)"
+      ;;
+    "run rerun")
+      has_word --failed "$(words "$seg")" || al_add_reason "$ACTIONS_WRITE_HINT (gh run rerun without --failed)"
+      ;;
     api|"api "*) check_api_call "$seg" ;;
   esac
 }
@@ -2225,6 +2236,15 @@ check_gh_api() {
     al_add_reason "Repo settings, rules, keys and collaborators are the human's ($API_METHOD $ep)."
     return
   fi
+  # Actions write is granted only to re-run failed jobs (LOOP.md step 6).
+  case "$ep" in
+    */actions/*|actions/*)
+      if ! printf '%s\n' "$ep" | grep -Eq '(^|/)actions/runs/[^/?]+/rerun-failed-jobs/?$'; then
+        al_add_reason "$ACTIONS_WRITE_HINT ($API_METHOD $ep)"
+        return
+      fi
+      ;;
+  esac
   case "$ep" in
     */git/refs|*/git/refs/*|*/branches/*/rename)
       al_add_reason "Branch changes through the API are the human's ($API_METHOD $ep). Push the branch with git."; return ;;
@@ -2342,20 +2362,32 @@ api_reply() {
 #     reach a dot file); braces count as *
 #   - a word with a variable, a substitution or a cd the hook can't read
 #     before it: by its last part alone, so $RUN/run-id or ${D}/events*.jsonl
-#     counts, and $D or $D/* (anything) doesn't
+#     counts, and $D or $D/* (anything) doesn't; and by the literal path
+#     before its first expansion, with the rest read as *, so
+#     <run>/run-id$X or <run>/$F counts
 #   - the value after key= (dd's of=, --output=, an assignment), and each
 #     quoted or bracketed part of a word (an interpreter's open("<path>"))
+#   - the commands inside a $( ), a backtick pair or a shell's -c string, from
+#     the folder they start in; a cd there moves only them
 # A word that may name the state counts as the segment pass's protected
-# mention, so with anything in the command that can write it is refused. A
-# redirect to it, and mkdir or touch on it, are refused on their own. A word
-# that may name a folder holding the state is refused in a command that
-# removes or moves (rm, rmdir, unlink, mv, shred, find -delete or -exec).
+# mention, so with anything in the command that can write it is refused, and
+# so does the state's own path written out anywhere in the text, a heredoc's
+# body included. A redirect to it, and mkdir or touch on it, are refused on
+# their own. A word that may name a folder holding the state is refused in a
+# command that removes or moves (rm, rmdir, unlink, mv, shred, find -delete
+# or -exec). Copying into the run folder itself is refused when a source is
+# named like the state, is a glob, ends in / or /., or the copy is of folders
+# (cp -r or -a, rsync -r or -a, ditto).
 # Setting AGENT_LOOP_RUN_EXPORT in a command is refused: run-export.sh runs
-# that command with sh -c, out of the hook's sight.
+# that command with sh -c, out of the hook's sight (rs_export).
+# The pass checks the time at every word, so a long command is refused at the
+# limit like the segment pass, and resolves a word against every folder in
+# one awk call.
 # Still out of reach: a variable set in an earlier command or the
-# environment ($F alone), a path an interpreter builds (os.path.join), a
-# command inside a quoted sh -c string with a space in its path, and folder
-# flags such as git -C or tar -C. AGENTS.md: "Reviewing a harness change".
+# environment ($F alone), a path an interpreter builds (os.path.join), a cd
+# inside an interpreter's code or a sourced file, a link to the run folder
+# made under another name, and folder flags such as git -C or tar -C.
+# AGENTS.md: "Reviewing a harness change".
 
 # The names in the run folder that are the harness's, with a stand-in for an
 # earlier run's id, so a glob or a variable's last part can be matched
@@ -2372,8 +2404,13 @@ events.x.jsonl"
 # the same: a glob or a variable's last part counts only with one in it.
 RS_STEMS='GOAL|run|-id|event|json|\.md|lock'
 RS_FILES=$(printf '%s\n' "$RS_NAMES" | sed "s#^#$(printf '%s' "$AL_RUN_DIR" | sed 's/[#&\\]/\\&/g')/#"; printf '%s\n' "$COMMON/loop/active")
+# RS_BASES: every folder a command so far may run in, each once. RS_CUR: the
+# one the next command runs in.
 RS_BASES=""
+RS_CUR=""
 RS_CD_UNKNOWN=0
+RS_DEPTH=0
+RS_EXPORT_REASON="The run's export command (AGENT_LOOP_RUN_EXPORT) is the human's: run-export.sh runs it out of the hard stops' sight. Run harness/run-export.sh with the environment the session started with."
 
 # abs_from <folder> <path>: abs_path read from another folder.
 abs_from() {
@@ -2381,59 +2418,156 @@ abs_from() {
   abs_path "$2"
 }
 
-# glob_names <pattern> <path> <file|dir>: the absolute pattern, read as the
-# shell reads a glob one folder at a time, matches the path (file) or the path
-# or a folder above it (dir).
-glob_names() {
-  local IFS=/ i=0 p q
-  local -a pc sc
-  # shellcheck disable=SC2206 # split at / on purpose; set -f is on
-  pc=($1)
-  # shellcheck disable=SC2206
-  sc=($2)
-  if [ "$3" = file ]; then
-    [ "${#pc[@]}" = "${#sc[@]}" ] || return 1
-  else
-    [ "${#pc[@]}" -le "${#sc[@]}" ] || return 1
-  fi
-  while [ "$i" -lt "${#pc[@]}" ]; do
-    p=${pc[$i]}
-    q=${sc[$i]}
-    case "$q" in .*) case "$p" in .*) ;; *) return 1 ;; esac ;; esac
-    # shellcheck disable=SC2254 # $p is a pattern on purpose
-    case "$q" in $p) ;; *) return 1 ;; esac
-    i=$((i + 1))
-  done
-  return 0
+# rs_add_base <folder>: the folder the next commands run in.
+rs_add_base() {
+  RS_CUR=$1
+  case "$NL$RS_BASES$NL" in
+    *"$NL$1$NL"*) ;;
+    *) RS_BASES="$RS_BASES$NL$1" ;;
+  esac
 }
 
 # rs_glob <word>: the word with each {...} made a *.
 rs_glob() { printf '%s' "$1" | sed -E 's/[{][^}]*[}]/*/g'; }
 
-# rs_tail_kind <text>: file when the text's last part, a name or a pattern,
-# may be one of the run's state files.
+# rs_tail_kind <text>: RS_TK is file when the text's last part, a name or a
+# pattern, may be one of the run's state files, and empty otherwise.
 rs_tail_kind() {
   local last n
-  case "$1" in */loop/active|loop/active) echo file; return ;; esac
+  RS_TK=""
+  case "$1" in */loop/active|loop/active) RS_TK="file"; return ;; esac
   last=${1##*/}
   [ -n "$last" ] || return 0
   case "$last" in
     *'*'*|*'?'*|*'['*|*'{'*)
       case "$last" in *GOAL*|*run*|*-id*|*event*|*json*|*.md*|*lock*) ;; *) return 0 ;; esac ;;
   esac
-  last=$(rs_glob "$last")
+  case "$last" in *'{'*) last=$(rs_glob "$last") ;; esac
   while IFS= read -r n; do
     # shellcheck disable=SC2254 # $last is a pattern on purpose
-    case "$n" in $last) echo file; return ;; esac
+    case "$n" in $last) RS_TK="file"; return ;; esac
   done <<RS_EOF
 $RS_NAMES
 RS_EOF
 }
 
-# rs_kind <word>: file when the word may name a run-state file, dir when it
-# may name a folder that holds one, nothing otherwise.
-rs_kind() {
-  local w=$1 t b a f dir=0
+# RS_AWK: one call for all of a command's words. Reads queries on stdin,
+# "<id> TAB <glob: 0|1> TAB <word>", and prints "<id> TAB <kind> TAB <here>"
+# for each: kind is file when the word may name a run-state file or another
+# protected file (PROTECTED_RE, a new run's GOAL.md aside), dir when it may
+# name a folder above the run's state, - otherwise; here is 1 when the word,
+# read from the folder the command runs in (RS_CUR), is the run folder. A
+# word is read from each folder in RS_BASES (once, for a path from / or ~),
+# with . and .. folded. A glob, braces as *, is matched one folder at a time
+# as the shell would (a * doesn't reach a dot file) against the run's files
+# (RS_FILES), or a folder above one.
+# shellcheck disable=SC2016 # awk program, not shell
+RS_AWK='
+function fold(p,   a, n, m, i, out, part) {
+  n = split(p, a, "/"); m = 0
+  for (i = 1; i <= n; i++) {
+    if (a[i] == "" || a[i] == ".") continue
+    if (a[i] == "..") { if (m > 0) m--; continue }
+    part[++m] = a[i]
+  }
+  out = ""
+  for (i = 1; i <= m; i++) out = out "/" part[i]
+  return out == "" ? "/" : out
+}
+function comp_re(c,   r, i, j, n, ch, cls) {
+  r = ""; n = length(c); i = 1
+  while (i <= n) {
+    ch = substr(c, i, 1)
+    if (ch == "*") r = r "[^/]*"
+    else if (ch == "?") r = r "[^/]"
+    else if (ch == "[") {
+      j = index(substr(c, i + 2), "]")
+      if (j == 0) r = r "\\["
+      else {
+        cls = substr(c, i + 1, j)
+        if (substr(cls, 1, 1) == "!") cls = "^" substr(cls, 2)
+        gsub(/\\/, "\\\\", cls)
+        r = r "[" cls "]"; i = i + j + 1
+      }
+    }
+    else if (index("]\\.^$+(){}|", ch)) r = r "\\" ch
+    else r = r ch
+    i++
+  }
+  return "^" r "$"
+}
+function gmatch(pat, path, file,   pc, sc, np, ns, i) {
+  np = split(pat, pc, "/"); ns = split(path, sc, "/")
+  if (file && np != ns) return 0
+  if (!file && np > ns) return 0
+  for (i = 1; i <= np; i++) {
+    if (substr(sc[i], 1, 1) == "." && substr(pc[i], 1, 1) != ".") return 0
+    if (sc[i] !~ comp_re(pc[i])) return 0
+  }
+  return 1
+}
+function exists(p,   r, line) { r = (getline line < p); close(p); return r >= 0 }
+function home(w) {
+  if (w == "~") return h
+  if (substr(w, 1, 2) == "~/") return h "/" substr(w, 3)
+  return w
+}
+function kind_of(w, g,   abs, b, a, i, k, seen) {
+  w = home(w)
+  if (g) gsub(/[{][^}]*[}]/, "*", w)
+  abs = (substr(w, 1, 1) == "/")
+  k = "-"
+  for (b = 1; b <= nb; b++) {
+    if (bases[b] == "") continue
+    a = fold(abs ? w : bases[b] "/" w)
+    if (a in seen) continue
+    seen[a] = 1
+    if (g) {
+      for (i = 1; i <= nf; i++) {
+        if (files[i] == "") continue
+        if (gmatch(a, files[i], 1)) return "file"
+        if (gmatch(a, files[i], 0)) k = "dir"
+      }
+    } else {
+      if (a == run "/GOAL.md" || index(a, run "/run-id") == 1 || index(a, run "/.run-id") == 1 || a == marker) return "file"
+      if (index(a, run "/events") == 1 && a ~ /\.jsonl$/) return "file"
+      if (a ~ prot && !(a ~ /\/GOAL\.md$/ && a != run "/GOAL.md" && !exists(a))) return "file"
+      for (i = 1; i <= ns; i++) if (states[i] != "" && (states[i] == a || index(states[i], a "/") == 1)) k = "dir"
+    }
+    if (abs) break
+  }
+  return k
+}
+BEGIN {
+  FS = "\t"
+  h = ENVIRON["HOME"]; run = ENVIRON["AL_RUN_DIR"]; marker = ENVIRON["RS_MARKER"]
+  prot = ENVIRON["PROTECTED_RE"]; cur = ENVIRON["RS_CUR"]
+  nb = split(ENVIRON["RS_BASES"], bases, "\n")
+  nf = split(ENVIRON["RS_FILES"], files, "\n")
+  ns = split(ENVIRON["STATE_PATHS"], states, "\n")
+}
+{
+  w = substr($0, length($1) + length($2) + 3)
+  here = 0
+  if (!$2) {
+    v = home(w)
+    here = (fold(substr(v, 1, 1) == "/" ? v : cur "/" v) == run)
+  }
+  print $1 "\t" kind_of(w, $2) "\t" here
+}'
+
+# rs_query <part>: what the shell can tell of a part without reading folders
+# (RS_BK: file or empty), and the query for RS_AWK, if any (RS_QG: 0 or 1,
+# RS_QW: the word).
+#   - a word with a variable, a substitution or a cd the hook can't read
+#     before it: by its last part alone, and by the literal path before its
+#     first expansion with the rest read as *
+#   - after a cd the hook can't read, a relative path also by its name
+rs_query() {
+  local w=$1 t
+  RS_BK=""
+  RS_QG=""
+  RS_QW=""
   case "$w" in ''|-*) return 0 ;; esac
   case "$w" in
     *'$'*|*'`'*)
@@ -2441,56 +2575,97 @@ rs_kind() {
       case "$t" in
         '{'*) t=${t#*\}} ;;
         '('*) t=${t##*\)} ;;
-        *) t=$(printf '%s' "$t" | sed -E 's/^([A-Za-z_][A-Za-z0-9_]*|[0-9@*#?!$-])//') ;;
+        [A-Za-z_]*)
+          while :; do case "$t" in [A-Za-z0-9_]*) t=${t#?} ;; *) break ;; esac; done ;;
+        [0-9@*#?!\$-]*) t=${t#?} ;;
       esac
       rs_tail_kind "$t"
-      return ;;
+      RS_BK=$RS_TK
+      t=${w%%[\$\`]*}
+      case "$t" in ''|'~') ;; *) RS_QG=1; RS_QW="$t*" ;; esac
+      return 0 ;;
+    *'*'*|*'?'*|*'['*|*'{'*) RS_QG=1; RS_QW=$w ;;
+    *) RS_QG=0; RS_QW=$w ;;
   esac
-  while IFS= read -r b; do
-    [ -n "$b" ] || continue
-    a=$(abs_from "$b" "$w")
-    case "$w" in
-      *'*'*|*'?'*|*'['*|*'{'*)
-        a=$(rs_glob "$a")
-        while IFS= read -r f; do
-          if glob_names "$a" "$f" file; then echo file; return; fi
-          glob_names "$a" "$f" dir && dir=1
-        done <<RS_EOF
-$RS_FILES
-RS_EOF
-        ;;
-      *)
-        if is_protected_path "$a"; then echo file; return; fi
-        holds_run_state "$a" && dir=1 ;;
-    esac
-    # A path from / or ~ reads the same from every folder.
-    case "$w" in /*|"~"*) break ;; esac
-  done <<RS_EOF
-$RS_BASES
-RS_EOF
-  # After a cd the hook can't read, a relative path counts by its name.
   if [ "$RS_CD_UNKNOWN" = 1 ]; then
-    case "$w" in /*|"~"*) ;; *) t=$(rs_tail_kind "/$w"); [ -n "$t" ] && { echo "$t"; return; } ;; esac
+    case "$w" in /*|"~"*) ;; *) rs_tail_kind "/$w"; RS_BK=$RS_TK ;; esac
   fi
-  [ "$dir" = 0 ] || echo dir
 }
 
-# rs_parts <word>: the word, its value after key=, and its parts between
-# quotes, brackets, commas and = (an interpreter's code), one per line.
+RS_SPLIT='["'"'"'(),;=]'
+# rs_parts <word>: RS_PARTS holds the word, its value after key=, and its
+# parts between quotes, brackets, commas, semicolons and = (an interpreter's
+# code), one per line.
 rs_parts() {
-  printf '%s\n' "$1"
-  case "$1" in *=*) printf '%s\n' "${1#*=}" ;; esac
-  # shellcheck disable=SC2020 # one character for one, on purpose
+  RS_PARTS="$1$NL"
+  case "$1" in *=*) RS_PARTS="$RS_PARTS${1#*=}$NL" ;; esac
   case "$1" in
-    *[\"\'\(\),\;=]*) printf '%s\n' "$1" | tr "\"'(),;=" '\n\n\n\n\n\n\n' | grep -v '^$' ;;
+    *$RS_SPLIT*) RS_PARTS="$RS_PARTS${1//$RS_SPLIT/$NL}$NL" ;;
   esac
+}
+
+# rs_subst <word>: the text inside each $( ) and backtick pair in the word,
+# one per line (newlines inside kept as \n, read back with unesc).
+rs_subst() {
+  # shellcheck disable=SC2016 # awk program, not shell
+  RS_W=$1 LC_ALL=C awk 'BEGIN {
+    s = ENVIRON["RS_W"]; n = length(s); i = 1
+    while (i <= n) {
+      c = substr(s, i, 1)
+      if (c == "$" && substr(s, i + 1, 1) == "(") {
+        d = 1; j = i + 2
+        while (j <= n && d > 0) { ch = substr(s, j, 1); if (ch == "(") d++; else if (ch == ")") d--; j++ }
+        out(substr(s, i + 2, j - i - 3)); i = j; continue
+      }
+      if (c == "`") {
+        j = index(substr(s, i + 1), "`")
+        if (j == 0) { out(substr(s, i + 1)); break }
+        out(substr(s, i + 1, j - 1)); i = i + j + 1; continue
+      }
+      i++
+    }
+  }
+  function out(t) { gsub(/\\/, "\\\\", t); gsub(/\n/, "\\n", t); if (t != "") print ":" t }'
+}
+
+# rs_nested <text>: the commands in a $( ), backtick pair or -c string, read
+# from the folder the command around them runs in. Their cd moves only them.
+rs_nested() {
+  local saved_bases=$RS_BASES saved_cur=$RS_CUR saved_unknown=$RS_CD_UNKNOWN scan
+  [ "$RS_DEPTH" -lt 3 ] || return 0
+  scan=$(printf '%s\n' "$1" | LC_ALL=C awk "$SCAN_AWK")
+  case "$NL$scan$NL" in *"${NL}ERR$NL"*) return 0 ;; esac
+  RS_DEPTH=$((RS_DEPTH + 1))
+  RS_BASES=$RS_CUR
+  rs_scan "$scan"
+  RS_DEPTH=$((RS_DEPTH - 1))
+  RS_BASES=$saved_bases
+  RS_CUR=$saved_cur
+  RS_CD_UNKNOWN=$saved_unknown
+}
+
+# rs_export <command name> <word> <word before>: the word sets
+# AGENT_LOOP_RUN_EXPORT, as an assignment where it is one (rs_cmd), through a
+# builtin that assigns to a bare name, a nameref, or code that eval or env -S
+# runs. Unsetting it (unset, env -u) passes: that runs nothing.
+rs_export() {
+  case "$2" in *AGENT_LOOP_RUN_EXPORT*) ;; *) return 1 ;; esac
+  case "$1" in
+    eval|export|declare|typeset|local|readonly) return 0 ;;
+    env) case "$2" in *AGENT_LOOP_RUN_EXPORT=*|*AGENT_LOOP_RUN_EXPORT+=*) return 0 ;; esac ;;
+    read|mapfile|readarray|getopts)
+      case "$2" in AGENT_LOOP_RUN_EXPORT|-*AGENT_LOOP_RUN_EXPORT) return 0 ;; esac ;;
+    printf)
+      case "$2:$3" in AGENT_LOOP_RUN_EXPORT:-v|-vAGENT_LOOP_RUN_EXPORT:*) return 0 ;; esac ;;
+  esac
+  return 1
 }
 
 # rs_cmd <words>: one command's words from SCAN_AWK ("<kind> TAB <flags> TAB
 # :<escaped word>" per line), checked with the folders known so far.
 rs_cmd() {
-  local line k w name="" cdt="" cdset=0 cdexp=0 remover=0 maker=0 copier=0 assign=1 kind p into=0 named=0 i=0 n=0 last
-  local -a ks fls ws
+  local line k w name="" nidx=-1 cdt="" cdset=0 cdexp=0 remover=0 maker=0 copier=0 folders=0 shell=0 assign=1 kind p into=0 named=0 i=0 n=0 j=0 last prev="" q="" wide="" out id rk here
+  local -a ks fls ws qkind qpart qshell qread qhere
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     ks[n]=${line%%"$TAB"*}
@@ -2512,15 +2687,18 @@ RS_EOF
     case "${w##*/}" in
       rm|rmdir|unlink|mv|shred|-delete|-exec|-execdir|-ok) remover=1 ;;
       mkdir|touch|mkfifo) maker=1 ;;
-      cp|install|ln|rsync|ditto) copier=1 ;;
+      cp|install|ln|rsync) copier=1 ;;
+      ditto) copier=1; folders=1 ;;
+      sh|bash|zsh|dash|ksh) shell=1 ;;
     esac
     case "$w" in
       AGENT_LOOP_RUN_EXPORT=*|AGENT_LOOP_RUN_EXPORT+=*)
         case "$assign:$name" in
-          1:*|*:export|*:env|*:declare|*:typeset|*:local|*:readonly)
-            al_add_reason "The run's export command (AGENT_LOOP_RUN_EXPORT) is the human's: run-export.sh runs it out of the hard stops' sight. Run harness/run-export.sh with the environment the session started with." ;;
+          1:*|*:export|*:env|*:declare|*:typeset|*:local|*:readonly) al_add_reason "$RS_EXPORT_REASON" ;;
         esac ;;
     esac
+    if [ -n "$name" ] && rs_export "$name" "$w" "$prev"; then al_add_reason "$RS_EXPORT_REASON"; fi
+    prev=$w
     if [ -z "$name" ]; then
       case "$w" in
         *=*) case "${w%%=*}" in ''|*[!A-Za-z0-9_+]*) ;; *) continue ;; esac ;;
@@ -2528,8 +2706,12 @@ RS_EOF
       esac
       assign=0
       name=${w##*/}
+      nidx=$((i - 1))
       continue
     fi
+    case "$name:$w" in
+      cp:-[!-]*[rRa]*|rsync:-[!-]*[ra]*|cp:--recursive|cp:--archive|rsync:--recursive|rsync:--archive) folders=1 ;;
+    esac
     case "$name:$cdset" in
       cd:0|pushd:0)
         case "$w" in
@@ -2539,13 +2721,47 @@ RS_EOF
         esac ;;
     esac
   done
-  last=$(printf '%s\n' "$RS_BASES" | tail -n 1)
+  last=$RS_CUR
   i=0
+  prev=""
+  # Each part that may matter, with what the shell can tell of it; the
+  # folders are read for all of them in one awk call below.
   while [ "$i" -lt "$n" ]; do
+    check_time
     k=${ks[$i]}
     w=${ws[$i]}
     i=$((i + 1))
+    # The commands in a substitution, or in a shell's -c string.
+    # shellcheck disable=SC2016 # a literal $( on purpose
+    case "$w" in
+      *'$('*|*'`'*)
+        while IFS= read -r p; do
+          [ -n "$p" ] && rs_nested "$(unesc "$p")"
+        done <<RS_EOF
+$(rs_subst "$w")
+RS_EOF
+        ;;
+    esac
+    if [ "$shell" = 1 ] && [ "$k" = W ]; then
+      case "$prev" in -c|-[!-]*c) rs_nested "$w" ;; esac
+    fi
+    prev=$w
     case "$k:$w" in W:-*) continue ;; esac
+    # A source of a copy into the run folder that may bring the state with
+    # it: a glob, a folder's contents, or any source of a folder copy. The
+    # run folder itself, the destination, is dropped below.
+    if [ "$copier" = 1 ] && [ "$k" = W ] && [ "$((i - 1))" != "$nidx" ]; then
+      case "${w##*/}" in
+        *'*'*|*'?'*|*'['*|'.'|'') p=1 ;;
+        *) p=$folders ;;
+      esac
+      case "$w" in *"$NL"*) p=0 ;; esac
+      if [ "$p" = 1 ]; then
+        qkind[j]=S; qpart[j]=$w; qshell[j]=""
+        q="$q$j${TAB}0$TAB$w$NL"
+        j=$((j + 1))
+      fi
+    fi
     # Only a word that may matter is resolved, so a long command stays fast.
     if [ "$remover$copier" = 00 ] && [ "$k" = W ]; then
       case "$w" in
@@ -2553,30 +2769,67 @@ RS_EOF
         *) continue ;;
       esac
     fi
+    rs_parts "$w"
     while IFS= read -r p; do
       [ -n "$p" ] || continue
-      kind=$(rs_kind "$p")
-      case "$kind" in
-        file)
-          if [ "$k" != W ]; then
-            al_add_reason "A redirect that writes the loop run's state ($p)."
-          elif [ "$maker" = 1 ]; then
-            al_add_reason "Making or touching the loop run's state ($p)."
-          else
-            PROTECTED_MENTION=1
-          fi ;;
-        dir)
-          [ "$remover" = 1 ] && al_add_reason "Removing or moving the loop run's state ($p)."
-          if [ "$k" = W ] && [ "$copier" = 1 ] && [ "$(abs_from "$last" "$p")" = "$AL_RUN_DIR" ]; then into=1; fi ;;
-      esac
       # A file copied into the run folder keeps its own name.
-      if [ "$k" = W ] && [ "$copier" = 1 ] && [ -n "$(rs_tail_kind "/${p##*/}")" ]; then named=1; fi
+      if [ "$k" = W ] && [ "$copier" = 1 ]; then
+        rs_tail_kind "/${p##*/}"
+        [ -z "$RS_TK" ] || named=1
+      fi
+      rs_query "$p"
+      [ -n "$RS_BK$RS_QG" ] || continue
+      qkind[j]=$k; qpart[j]=$p; qshell[j]=$RS_BK
+      [ -z "$RS_QG" ] || q="$q$j$TAB$RS_QG$TAB$RS_QW$NL"
+      j=$((j + 1))
     done <<RS_EOF
-$(rs_parts "$w")
+$RS_PARTS
 RS_EOF
+  done
+  if [ -n "$q" ]; then
+    out=$(printf '%s' "$q" | RS_BASES=$RS_BASES RS_CUR=$last RS_MARKER="$COMMON/loop/active" RS_FILES=$RS_FILES STATE_PATHS=$STATE_PATHS AL_RUN_DIR=$AL_RUN_DIR PROTECTED_RE=$PROTECTED_RE LC_ALL=C awk "$RS_AWK")
+    while IFS= read -r line; do
+      [ -n "$line" ] || continue
+      id=${line%%"$TAB"*}
+      line=${line#*"$TAB"}
+      qread[id]=${line%%"$TAB"*}
+      qhere[id]=${line#*"$TAB"}
+    done <<RS_EOF
+$out
+RS_EOF
+  fi
+  check_time
+  i=0
+  while [ "$i" -lt "$j" ]; do
+    k=${qkind[$i]}
+    p=${qpart[$i]}
+    rk=${qread[$i]:--}
+    here=${qhere[$i]:-0}
+    i=$((i + 1))
+    if [ "$k" = S ]; then
+      [ "$here" = 1 ] || wide="$wide$p$NL"
+      continue
+    fi
+    kind=$rk
+    [ "${qshell[$((i - 1))]}" = file ] && kind="file"
+    case "$kind" in
+      file)
+        if [ "$k" != W ]; then
+          al_add_reason "A redirect that writes the loop run's state ($p)."
+        elif [ "$maker" = 1 ]; then
+          al_add_reason "Making or touching the loop run's state ($p)."
+        else
+          PROTECTED_MENTION=1
+        fi ;;
+      dir)
+        [ "$remover" = 1 ] && al_add_reason "Removing or moving the loop run's state ($p)."
+        if [ "$k" = W ] && [ "$copier" = 1 ] && [ "$here" = 1 ]; then into=1; fi ;;
+    esac
   done
   if [ "$into" = 1 ] && [ "$named" = 1 ]; then
     al_add_reason "Copying or moving a file named like the run's state into the run folder."
+  elif [ "$into" = 1 ] && [ -n "${wide:-}" ]; then
+    al_add_reason "Copying a folder's contents or a glob into the run folder, which may overwrite the run's state (${wide%%"$NL"*}). Copy into a folder under it."
   fi
   # The folder the next commands run in.
   case "$name" in
@@ -2585,22 +2838,18 @@ RS_EOF
         RS_CD_UNKNOWN=1
       else
         [ "$cdset" = 1 ] || cdt=$HOME
-        RS_BASES="$RS_BASES
-$(abs_from "$last" "$cdt")"
+        rs_add_base "$(abs_from "$last" "$cdt")"
       fi ;;
   esac
 }
 
-# check_run_state: every command in the text, in order, through rs_cmd.
-check_run_state() {
+# rs_scan <SCAN_AWK output>: each command in it, in order, through rs_cmd.
+rs_scan() {
   local line k idx prev="" buf=""
-  printf '%s\n' "$TEXT" | grep -Eq -- "$RS_STEMS|active|loop|AGENT_LOOP_RUN_EXPORT|$(basename "$AL_RUN_DIR" | sed 's/[][\.*^$+?(){}|/]/\\&/g')|(^|[^[:alnum:]_-])(cd|pushd|rm|rmdir|unlink|mv|shred|find)([[:space:]]|\$)" || return 0
-  scan_text || return 0
-  RS_BASES=$CWD
-  RS_CD_UNKNOWN=0
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     k=${line%%"$TAB"*}
+    case "$k" in W|R|A) ;; *) continue ;; esac
     line=${line#*"$TAB"}
     idx=${line%%"$TAB"*}
     if [ -n "$prev" ] && [ "$idx" != "$prev" ]; then
@@ -2610,9 +2859,24 @@ check_run_state() {
     prev=$idx
     buf="$buf$k$TAB${line#*"$TAB"}$NL"
   done <<RS_EOF
-$(scan_lines "\$1 == \"W\" || \$1 == \"R\" || \$1 == \"A\" { print }")
+$1
 RS_EOF
   [ -z "$buf" ] || rs_cmd "$buf"
+}
+
+# check_run_state: every command in the text, in order, through rs_cmd.
+check_run_state() {
+  # The state's own path written out anywhere, a heredoc's body or a quoted
+  # string included, counts like the segment pass's protected mention.
+  case "$TEXT" in
+    *"$AL_RUN_DIR/GOAL.md"*|*"$AL_RUN_DIR/run-id"*|*"$AL_RUN_DIR/.run-id"*|*"$AL_RUN_DIR/events"*|*"$COMMON/loop/active"*) PROTECTED_MENTION=1 ;;
+  esac
+  printf '%s\n' "$TEXT" | grep -Eq -- "$RS_STEMS|active|loop|AGENT_LOOP_RUN_EXPORT|$(basename "$AL_RUN_DIR" | sed 's/[][\.*^$+?(){}|/]/\\&/g')|(^|[^[:alnum:]_-])(cd|pushd|rm|rmdir|unlink|mv|shred|find)([[:space:]]|\$)" || return 0
+  scan_text || return 0
+  RS_BASES=$CWD
+  RS_CUR=$CWD
+  RS_CD_UNKNOWN=0
+  rs_scan "$SCAN"
 }
 
 # Words that can write a file. With a protected path in the same command, the

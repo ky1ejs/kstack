@@ -61,7 +61,7 @@ gh issue list -R <owner>/<repo> --label needs-human --label <goal-slug> --state 
 
 `[]` means nothing to read. Each number it prints is a decision to read: closed as completed, or as not planned, which is a close with no answer. Repeated `--label` flags must all match.
 
-It is a command-line read, so where your harness wakes you when a background command ends, wait between checks with `harness/wait-answers.sh --seen '<what this printed last>' -- gh issue list …` with the same arguments, in the background (`LOOP.md`, "How to wait between checks"): it makes this read every minute and wakes you only when the list changes.
+It is a command-line read, so where your harness wakes you when a background command ends, wait between checks with `harness/wait-answers.sh --seen '<what this printed last>' -- gh issue list …` with the same arguments, in the background (`LOOP.md`, "How to wait between checks"): it makes this read every minute and wakes you only when the list holds an entry the last one lacked. If it exits 2, the read failed three times in a row (often an expired `gh` sign-in): don't start it again in this session, and wait as `LOOP.md` says for a harness without it.
 
 Assignment sends a GitHub notification to the assignee, if their notification settings allow it. These tools don't notify people of their own actions, so when the loop writes as the decider's own account (the usual case), the assignment goes out silently: notify as `GOAL.md` says, and at intake ask the human how they want to hear about decisions.
 

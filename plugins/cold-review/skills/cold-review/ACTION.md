@@ -20,7 +20,7 @@ Each thread's `label` is the newest `**now non-blocking**` or `**now blocking**`
 Go by the thread's newest reply. Tell the reviewer's replies from the author's by what they say, not by their account: both often post as the same one.
 
 - **Resolved thread:** skip it.
-- **An outcome (fixed, handed on, disputed, recorded and closed), with nothing newer:** skip it; the next review judges it.
+- **An outcome (fixed, handed on, disputed, recorded and closed), with nothing newer:** skip it; a later review, where one runs, judges it.
 - **The reviewer confirms a fix, or accepts a follow-up or a close:** resolve the thread (step 6), or list it as still to resolve if that fails. Don't work it again.
 - **The reviewer withdraws the finding:** resolve the thread (step 6).
 - **The reviewer says the finding still stands:** the finding is open again. Pick a new outcome, and fix it if it is blocking.
@@ -46,7 +46,7 @@ Each finding gets exactly one:
 - **Fix it** in this PR.
 - **Hand it to a follow-up.** Only for a non-blocking finding whose fix is out of the PR's scope or would change more than a few lines, or, from round 3, any non-blocking finding. Create the follow-up with the finding, its evidence, the file and lines, and links to the PR and the finding's thread. In an agent loop, `LOOP.md` step 8 says where it goes: a tracker task, an entry on the goal's sweep task, or a list left for the human. Outside one, it is an issue in the tracker the repo's agent guidance names, or in the PR's own repo if the guidance names none, with the `follow-up` label where the repo has one. On the repo host, write the body to a file and post it as its own command: `gh api --hostname <host> -X POST repos/<owner>/<repo>/issues -f title=<title> -F body=@<file>`.
 - **Dispute it** with evidence: a test, a command and its output, or the line that shows the finding is wrong.
-- **Record and close it.** Only for a non-blocking finding the reviewer marked `sweep` (`REVIEW.md`, "How to write a finding"), which it scored low, when you judge it isn't worth any change: a wording preference, a tidy-up the code doesn't need, a case nothing reaches. Your reason goes on the thread, with where it is recorded. In an agent loop that is your task's log, as `LOOP.md` step 8 says. Outside one, the reply and your report (step 8) are the record. This closes the finding without a change, a follow-up or another review. If you think the finding is wrong, rather than not worth fixing, dispute it instead.
+- **Record and close it.** Only for a finding `review-threads.sh` shows with `sweep` true: a non-blocking finding the reviewer marked `sweep` (`REVIEW.md`, "How to write a finding") as small and safe to leave, when you judge it isn't worth any change: a wording preference, a tidy-up the code doesn't need, a case nothing reaches. Your reason goes on the thread, with where it is recorded. In an agent loop that is your task's log, as `LOOP.md` step 8 says. Outside one, the reply and your report (step 8) are the record. This closes the finding without a change or a follow-up, and no further review may follow to check it: whoever started you checks the mark before counting the close, and your reason has to stand on its own. If you think the finding is wrong, rather than not worth fixing, dispute it instead.
 
 A blocking finding is always fixed in this PR, or disputed, never handed on or closed.
 
@@ -111,4 +111,4 @@ Report:
 - how many findings you fixed, handed on, disputed, and recorded and closed, with the reason for each one closed;
 - the fix commits and each follow-up's link, with its PR and, for a stacked PR, that it merges only after this PR, once rebased and retargeted;
 - each thread still open, and why;
-- that a fresh cold review is due before merging when any finding was blocking or disputed, since it checks the fixes and judges the disputes. From round 3, say which blocking findings that review has to confirm, so the person can choose whether to run it.
+- that a fresh cold review is due before merging when any finding was blocking or disputed, since it checks the fixes and judges the disputes. A close starts no review, so the reasons listed above are the person's to check. From round 3, say which blocking findings that review has to confirm, so the person can choose whether to run it.
