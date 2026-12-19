@@ -2390,6 +2390,465 @@ rm -f "$BR/prot.json"
 out=$(BR_DIR=$BR PATH="$BR/bin:$PATH" "$HARNESS/branch-rules.sh" --repo x/y --branch main 2>&1); code=$?
 if [ "$code" = 3 ]; then ok; else bad "branch-rules: rules it can't read exit 3 (exit $code)" "$out"; fi
 
+# --- config-preflight.sh, with gh faked -------------------------------------------------------------
+
+CP=$WORK/cp
+mkdir -p "$CP/bin" "$CP/repo/.github/workflows"
+git init -q -b main "$CP/repo"
+cat > "$CP/bin/gh" <<'GH'
+#!/usr/bin/env bash
+# Answers name lists from files in $CP_DIR: secrets, variables, org-secrets,
+# org-variables, env-<name>-secrets, env-<name>-variables, one name a line.
+# A missing file answers 404. deny-<file> answers 403 for that file.
+[ -z "${CP_LOG:-}" ] || printf '%s\n' "$*" >> "$CP_LOG"
+case "$*" in
+  *"/actions/organization-secrets"*) f=org-secrets ;;
+  *"/actions/organization-variables"*) f=org-variables ;;
+  *"/actions/secrets"*) f=secrets ;;
+  *"/actions/variables"*) f=variables ;;
+  *"/environments/"*) all="$*"; e=${all#*/environments/}; kind=${e#*/}; kind=${kind%%\?*}; e=${e%%/*}; f="env-$e-$kind" ;;
+  *) echo "fake gh: unhandled: $*" >&2; exit 1 ;;
+esac
+case "$*" in *--paginate*) ;; *) echo "fake gh: no --paginate: $*" >&2; exit 1 ;; esac
+if [ -f "$CP_DIR/deny-$f" ]; then echo 'gh: Resource not accessible by integration (HTTP 403)' >&2; exit 1; fi
+[ -f "$CP_DIR/$f" ] || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
+cat "$CP_DIR/$f"
+GH
+chmod +x "$CP/bin/gh"
+cpf() { (cd "$CP/repo" && CP_DIR=$CP PATH="$CP/bin:$PATH" "$HARNESS/config-preflight.sh" --repo o/r --branch main "$@" 2>&1); }
+cp_reset() { rm -f "$CP"/secrets "$CP"/variables "$CP"/org-* "$CP"/env-* "$CP"/deny-* "$CP/repo/.github/workflows"/*; : > "$CP/secrets"; : > "$CP/variables"; }
+cp_wf() { cat > "$CP/repo/.github/workflows/$1"; }
+
+# A release job finds every gap at once: a variable, a secret and an
+# environment's secret, each under where it must be set.
+cp_reset
+cp_wf release.yml <<'Y'
+name: Release
+on:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      URL: ${{ vars.BASE_URL }}
+    steps:
+      - run: echo ${{ secrets.GITHUB_TOKEN }} ${{ secrets.github_token }} # ${{ secrets.IN_A_COMMENT }}
+  upload:
+    runs-on: ubuntu-latest
+    environment:
+      name: app-store
+      url: https://example.com
+    steps:
+      - env:
+          ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+          KEY: ${{ secrets['ASC_KEY'] }}
+          URL: ${{ vars.BASE_URL }}
+        run: ./upload
+Y
+cp_wf ci.yml <<'Y'
+on: [pull_request]
+jobs:
+  t:
+    steps:
+      - run: echo ${{ secrets.PR_ONLY }}
+Y
+echo ASC_KEY > "$CP/env-app-store-secrets"
+: > "$CP/env-app-store-variables"
+out=$(cpf); code=$?
+want='skipped: .github/workflows/ci.yml (doesn'"'"'t run on main outside a pull request)
+checked: .github/workflows/release.yml (push to main)
+missing repository variables:
+  BASE_URL (release.yml: build, release.yml: upload)
+missing secrets of environment "app-store" (or the repository'"'"'s):
+  ASC_ISSUER_ID (release.yml: upload)
+2 missing: set each where its heading says, then run this again (names only; values weren'"'"'t read)'
+if [ "$code" = 1 ] && [ "$out" = "$want" ]; then ok; else bad "config-preflight: every gap at once, grouped by where it goes (exit $code)" "$out"; fi
+
+# Names set in the repository, the organization or the environment count;
+# names are compared without case.
+echo base_url > "$CP/org-variables"
+echo ASC_ISSUER_ID > "$CP/secrets"
+out=$(cpf); code=$?
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q '^nothing missing'; then ok; else bad "config-preflight: names set anywhere the job reads count (exit $code)" "$out"; fi
+
+# A token that can't list secret names exits 2 and names the permission.
+touch "$CP/deny-secrets"
+out=$(cpf); code=$?
+if [ "$code" = 2 ] && printf '%s' "$out" | grep -q "can't read the names of o/r's secrets" && printf '%s' "$out" | grep -q '"Secrets: Read"'; then ok
+else bad "config-preflight: a refused read exits 2 with the permission it needs (exit $code)" "$out"; fi
+rm -f "$CP/deny-secrets"
+touch "$CP/deny-env-app-store-secrets"
+out=$(cpf); code=$?
+if [ "$code" = 2 ] && printf '%s' "$out" | grep -q 'environment "app-store"'; then ok; else bad "config-preflight: a refused environment read exits 2 (exit $code)" "$out"; fi
+rm -f "$CP/deny-env-app-store-secrets"
+# An organization read that fails for another reason than 404 is a note only.
+touch "$CP/deny-org-variables"
+out=$(cpf); code=$?
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q "couldn't read the organization variables" && printf '%s' "$out" | grep -q '^  BASE_URL'; then ok
+else bad "config-preflight: a refused organization read is a note, not a stop (exit $code)" "$out"; fi
+rm -f "$CP/deny-org-variables"
+
+# An environment that doesn't exist yet: its names are missing, with a note.
+rm -f "$CP"/env-app-store-*
+out=$(cpf); code=$?
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q '^  ASC_KEY (release.yml: upload)' && printf '%s' "$out" | grep -q "environment \"app-store\" doesn't exist yet"; then ok
+else bad "config-preflight: a missing environment's names are all missing (exit $code)" "$out"; fi
+
+# Only the reads the workflows need are made: no variables named, no
+# variables read.
+cp_reset
+cp_wf deploy.yml <<'Y'
+on:
+  schedule:
+    - cron: '0 3 * * *'
+jobs:
+  d:
+    steps:
+      - run: echo ${{ secrets.DEPLOY_KEY }}
+Y
+: > "$WORK/cp.log"
+out=$(CP_LOG=$WORK/cp.log cpf); code=$?
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q '^missing repository secrets:' && ! grep -q variables "$WORK/cp.log"; then ok
+else bad "config-preflight: reads only the lists it needs (exit $code)" "$out
+$(cat "$WORK/cp.log")"; fi
+
+# Which workflows run on main.
+cp_reset
+on_case() {
+  local want=$1 desc=$2 on=$3
+  rm -f "$CP/repo/.github/workflows"/*
+  printf '%s\njobs:\n  j:\n    steps:\n      - run: echo ${{ secrets.S }}\n' "$on" > "$CP/repo/.github/workflows/w.yml"
+  out=$(cpf); code=$?
+  case "$want" in
+    checked) [ "$code" = 1 ] && printf '%s' "$out" | grep -q '^checked: ' && { ok; return; } ;;
+    skipped) [ "$code" = 0 ] && printf '%s' "$out" | grep -q '^skipped: ' && { ok; return; } ;;
+  esac
+  bad "config-preflight: $desc is $want (exit $code)" "$out"
+}
+on_case checked "on: push" 'on: push'
+on_case checked "a flow list with push" 'on: [push, pull_request]'
+on_case checked "push to a list holding main" 'on:
+  push:
+    branches:
+      - dev
+      - main'
+on_case checked "push to a glob" "on:
+  push:
+    branches: ['**']"
+on_case skipped "push to dev only" 'on:
+  push:
+    branches: [dev]'
+on_case skipped "push with main negated" "on:
+  push:
+    branches: ['*', '!main']"
+on_case skipped "push ignoring main" 'on:
+  push:
+    branches-ignore: [main]'
+on_case checked "a tag push" "on:
+  push:
+    tags: ['v*']"
+on_case checked "workflow_run" 'on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]'
+on_case checked "a release" 'on:
+  release:
+    types: [published]'
+on_case checked "a quoted on key" '"on": schedule'
+on_case skipped "a plain manual run" 'on: workflow_dispatch'
+on_case checked "a manual deploy" 'name: Deploy
+on: workflow_dispatch'
+on_case skipped "pull_request_target" 'on: pull_request_target'
+
+# --workflow checks just that file; a missing one exits 2.
+cp_reset
+cp_wf a.yml <<'Y'
+on: push
+jobs:
+  a:
+    steps:
+      - run: echo ${{ vars.A_ONLY }}
+Y
+cp_wf b.yml <<'Y'
+on: push
+jobs:
+  b:
+    steps:
+      - run: echo ${{ vars.B_ONLY }}
+Y
+out=$(cpf --workflow .github/workflows/b.yml); code=$?
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q B_ONLY && ! printf '%s' "$out" | grep -q 'A_ONLY\|a.yml'; then ok; else bad "config-preflight: --workflow checks only that file (exit $code)" "$out"; fi
+out=$(cpf --workflow .github/workflows/nope.yml); code=$?
+if [ "$code" = 2 ]; then ok; else bad "config-preflight: a missing --workflow file exits 2 (exit $code)" "$out"; fi
+out=$(cpf --workflow); code=$?
+if [ "$code" = 2 ]; then ok; else bad "config-preflight: a flag with no value exits 2 (exit $code)" "$out"; fi
+out=$(cpf --dir "$CP/repo" --workflow "$CP/repo/.github/workflows/a.yml"); code=$?
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q A_ONLY; then ok; else bad "config-preflight: --dir and an absolute --workflow (exit $code)" "$out"; fi
+
+# A called workflow in the repo: its variables always count, its secrets
+# only with secrets: inherit, and its jobs' environments are its own.
+# What can't be checked by name becomes a question.
+cp_reset
+cp_wf main.yml <<'Y'
+on:
+  push:
+    branches: [main]
+env:
+  TOP: ${{ vars.TOP_LEVEL }}
+jobs:
+  inherit:
+    uses: ./.github/workflows/sign.yml
+    secrets: inherit
+  passed:
+    uses: ./.github/workflows/sign.yml
+    secrets:
+      CERT: ${{ secrets.PASSED_CERT }}
+  remote:
+    uses: other/repo/.github/workflows/x.yml@v1
+    secrets: inherit
+  dyn:
+    environment: ${{ inputs.target }}
+    steps:
+      - run: echo ${{ secrets[matrix.key] }} ${{ secrets.DYN_ONLY }}
+Y
+cp_wf sign.yml <<'Y'
+on:
+  workflow_call:
+    secrets:
+      CERT:
+        required: false
+jobs:
+  s:
+    environment: signing
+    steps:
+      - run: echo ${{ secrets.SIGN_CERT }} ${{ vars.TEAM_ID }}
+Y
+out=$(cpf); code=$?
+grep_cp() { printf '%s\n' "$out" | grep -Fq -- "$1"; }
+if [ "$code" = 1 ] \
+  && grep_cp 'skipped: .github/workflows/sign.yml (only other workflows call it' \
+  && grep_cp '  TOP_LEVEL (main.yml)' \
+  && grep_cp '  PASSED_CERT (main.yml: passed)' \
+  && grep_cp 'missing secrets of environment "signing" (only there: ' \
+  && grep_cp '  SIGN_CERT (main.yml: inherit > sign.yml: s, main.yml: passed > sign.yml: s)' \
+  && ! grep_cp '  CERT (' \
+  && grep_cp '  TEAM_ID (main.yml: inherit > sign.yml: s, main.yml: passed > sign.yml: s)' \
+  && grep_cp 'main.yml: remote passes every secret to other/repo/.github/workflows/x.yml@v1' \
+  && grep_cp 'main.yml: dyn picks its environment at run time' \
+  && grep_cp 'main.yml: dyn reads secrets by a name worked out at run time' \
+  && grep_cp 'are these secrets set in every environment ${{ inputs.target }} can pick, or in the repository: DYN_ONLY?' \
+  && ! grep_cp '  DYN_ONLY ('; then ok
+else bad "config-preflight: called workflows, run-time environments and computed names (exit $code)" "$out"; fi
+
+# Only ${{ }} expressions (and if:) read secrets and variables: a file named
+# secrets.json or vars.yaml in a script is no reference.
+cp_reset
+echo GCP_KEY > "$CP/secrets"
+cp_wf deploy.yml <<'Y'
+on:
+  push:
+    branches: [main]
+jobs:
+  d:
+    steps:
+      - run: echo "$GCP_KEY" > secrets.json
+        env:
+          GCP_KEY: ${{ secrets.GCP_KEY }}
+      - run: gcloud run deploy --env-vars-file=vars.yaml
+      - run: source ./ci/vars.sh
+      - run: |
+          cp secrets.env out/ && cat vars.txt
+Y
+out=$(cpf); code=$?
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q '^nothing missing'; then ok; else bad "config-preflight: file names in a script aren't references (exit $code)" "$out"; fi
+
+# A # inside a block scalar or a quoted scalar is text, not a comment; an
+# if: reads variables without ${{ }}, on one line or in a block.
+cp_reset
+cp_wf deploy.yml <<'Y'
+on:
+  push:
+    branches: [main]
+jobs:
+  d:
+    if: vars.DEPLOY_ON == 'true'
+    steps:
+      - run: |
+          curl -H "X: 1" https://example.com #${{ secrets.NOT_A_COMMENT }}
+          echo "tag #1 ${{ secrets.AFTER_HASH }}"
+
+          echo ${{ secrets.AFTER_BLANK }} # environment: nope
+      - run: "echo tag #2 ${{ secrets.QUOTED_HASH }}" # ${{ secrets.REAL_COMMENT }}
+      - if: >-
+          vars.FOLDED_IF != ''
+        run: echo ${{ secrets.PLAIN }} # ${{ secrets.PLAIN_COMMENT }}
+Y
+out=$(cpf); code=$?
+if [ "$code" = 1 ] \
+  && grep_cp '  NOT_A_COMMENT (deploy.yml: d)' && grep_cp '  AFTER_HASH (deploy.yml: d)' \
+  && grep_cp '  AFTER_BLANK (deploy.yml: d)' && grep_cp '  QUOTED_HASH (deploy.yml: d)' \
+  && grep_cp '  PLAIN (deploy.yml: d)' && grep_cp '  DEPLOY_ON (deploy.yml: d)' \
+  && grep_cp '  FOLDED_IF (deploy.yml: d)' \
+  && ! grep_cp 'REAL_COMMENT' && ! grep_cp 'PLAIN_COMMENT' && ! grep_cp 'nope'; then ok
+else bad "config-preflight: # in block and quoted scalars, and if: expressions (exit $code)" "$out"; fi
+
+# An expression may run over several lines, in a folded block or a plain
+# value, and so may an if: written without ${{ }}. The next key ends it.
+cp_reset
+cp_wf deploy.yml <<'Y'
+on:
+  push:
+    branches: [main]
+jobs:
+  d:
+    if: github.ref == 'refs/heads/main'
+      && vars.MULTI_IF != ''
+    steps:
+      - run: ./deploy
+        env:
+          API_KEY: >-
+            ${{ github.ref == 'refs/heads/main'
+                && secrets.PROD_API_KEY
+                || secrets.STAGING_API_KEY }}
+          URL: ${{ github.ref == 'refs/heads/main'
+            && vars.PROD_URL || vars.STAGING_URL }}
+          NEXT: secrets.json vars.yaml
+      - if: always()
+        run: cat secrets.env
+Y
+out=$(cpf); code=$?
+if [ "$code" = 1 ] \
+  && grep_cp '  PROD_API_KEY (deploy.yml: d)' && grep_cp '  STAGING_API_KEY (deploy.yml: d)' \
+  && grep_cp '  PROD_URL (deploy.yml: d)' && grep_cp '  STAGING_URL (deploy.yml: d)' \
+  && grep_cp '  MULTI_IF (deploy.yml: d)' && grep_cp '5 missing' \
+  && ! grep_cp 'JSON' && ! grep_cp 'YAML' && ! grep_cp 'ENV ('; then ok
+else bad "config-preflight: expressions over several lines (exit $code)" "$out"; fi
+
+# A job's own if: is read before the job takes its environment, so a variable
+# set only in that environment doesn't reach it: it must be the repository's.
+# A step's if: still reads the environment's.
+cp_reset
+printf 'DEPLOY_ON\nBLOCK_ON\nSTEP_ON\n' > "$CP/env-prod-variables"; : > "$CP/env-prod-secrets"
+cp_wf deploy.yml <<'Y'
+on:
+  push:
+    branches: [main]
+jobs:
+  d:
+    if: github.ref == 'refs/heads/main'
+      && vars.DEPLOY_ON == 'true'
+    environment: prod
+    steps:
+      - if: vars.STEP_ON != ''
+        run: ./deploy
+  e:
+    environment: prod
+    if: >-
+      vars.BLOCK_ON == 'true'
+    steps:
+      - run: ./deploy
+Y
+out=$(cpf); code=$?
+if [ "$code" = 1 ] && grep_cp 'missing repository variables:' \
+  && grep_cp '  DEPLOY_ON (deploy.yml: d)' && grep_cp '  BLOCK_ON (deploy.yml: e)' \
+  && ! grep_cp 'STEP_ON' && grep_cp '2 missing'; then ok
+else bad "config-preflight: a job's own if: reads only the repository's variables (exit $code)" "$out"; fi
+printf 'DEPLOY_ON\nBLOCK_ON\n' > "$CP/variables"
+out=$(cpf); code=$?
+if [ "$code" = 0 ]; then ok; else bad "config-preflight: a job's own if: is met by the repository's variables (exit $code)" "$out"; fi
+
+# A called workflow given no secrets: inherit still reads its job's
+# environment's own secrets, and only those: the repository's don't count,
+# a name the caller passes by name is the caller's, and a job with no
+# environment gets nothing to check.
+cp_reset
+printf 'RELEASE_TOKEN\nASC_PRIVATE_KEY\n' > "$CP/secrets"
+: > "$CP/env-app-store-secrets"; : > "$CP/env-app-store-variables"
+cp_wf release.yml <<'Y'
+on:
+  push:
+    tags: ['v*']
+jobs:
+  ship:
+    uses: ./.github/workflows/upload.yml
+    secrets:
+      TOKEN: ${{ secrets.RELEASE_TOKEN }}
+  inline:
+    uses: ./.github/workflows/upload.yml
+    secrets: { TOKEN: "${{ secrets.RELEASE_TOKEN }}", ASC_PRIVATE_KEY: "${{ secrets.ASC_PRIVATE_KEY }}" }
+Y
+cp_wf upload.yml <<'Y'
+on:
+  workflow_call:
+    secrets:
+      TOKEN:
+        required: true
+jobs:
+  up:
+    environment: app-store
+    steps:
+      - run: echo ${{ secrets.TOKEN }} ${{ secrets.ASC_PRIVATE_KEY }}
+  noenv:
+    steps:
+      - run: echo ${{ secrets.NOT_PASSED }}
+Y
+out=$(cpf); code=$?
+if [ "$code" = 1 ] \
+  && grep_cp 'missing secrets of environment "app-store" (only there: ' \
+  && grep_cp '  ASC_PRIVATE_KEY (release.yml: ship > upload.yml: up)' && grep_cp '1 missing' \
+  && ! grep_cp 'inline >' && ! grep_cp 'TOKEN (' && ! grep_cp 'NOT_PASSED'; then ok
+else bad "config-preflight: a called job's environment secrets without inherit (exit $code)" "$out"; fi
+echo ASC_PRIVATE_KEY > "$CP/env-app-store-secrets"
+out=$(cpf); code=$?
+if [ "$code" = 0 ] && grep_cp 'nothing missing'; then ok; else bad "config-preflight: the environment's own secret serves a called job (exit $code)" "$out"; fi
+
+# --workflow checks the file it names whatever its trigger: the job that
+# failed on main ran, so its trigger isn't in doubt.
+cp_reset
+cp_wf build.yml <<'Y'
+name: Build
+on: workflow_dispatch
+jobs:
+  b:
+    steps:
+      - run: ./fastlane beta
+        env:
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          BASE_URL: ${{ vars.BASE_URL }}
+Y
+out=$(cpf --workflow .github/workflows/build.yml); code=$?
+if [ "$code" = 1 ] && grep_cp 'checked: .github/workflows/build.yml (named with --workflow)' \
+  && grep_cp '  ASC_ISSUER_ID (build.yml: b)' && grep_cp '  BASE_URL (build.yml: b)'; then ok
+else bad "config-preflight: --workflow checks a file whatever its trigger (exit $code)" "$out"; fi
+out=$(cpf); code=$?
+if [ "$code" = 0 ] && grep_cp 'skipped: .github/workflows/build.yml'; then ok; else bad "config-preflight: without --workflow a plain manual run is skipped (exit $code)" "$out"; fi
+
+# A job written on one line keeps its references.
+cp_reset
+printf 'on: push\njobs:\n  t: {runs-on: ubuntu-latest, steps: [{run: echo ${{ secrets.ONE_LINE }}}]}\n' > "$CP/repo/.github/workflows/o.yml"
+out=$(cpf); code=$?
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q '^  ONE_LINE (o.yml: t)'; then ok; else bad "config-preflight: a one-line job's references (exit $code)" "$out"; fi
+
+# Nothing that runs on main: exit 0 without reading the host.
+cp_reset
+cp_wf ci.yml <<'Y'
+on: pull_request
+jobs:
+  t:
+    steps:
+      - run: echo ${{ secrets.X }}
+Y
+: > "$WORK/cp.log"
+out=$(CP_LOG=$WORK/cp.log cpf); code=$?
+if [ "$code" = 0 ] && [ ! -s "$WORK/cp.log" ]; then ok; else bad "config-preflight: no main workflow, no reads (exit $code)" "$out"; fi
+
+# The hard stops let the loop run it, and its reads, during a run.
+hook 0 "run config-preflight.sh" "$(bash_in "$HARNESS/config-preflight.sh --repo o/r")"
+hook 0 "read the names of a repo's secrets" "$(bash_in 'gh api --paginate "repos/o/r/actions/secrets?per_page=30" --jq ".secrets[].name"')"
+hook 0 "read the names of an environment's variables" "$(bash_in 'gh api "repos/o/r/environments/prod/variables"')"
+hook 2 "set a secret" "$(bash_in 'gh api -X PUT repos/o/r/actions/secrets/X -f encrypted_value=y')"
+
 # --- no jq while a loop is active: fail closed -----------------------------------------------------
 
 NOJQ=$WORK/nojq
