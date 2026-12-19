@@ -397,7 +397,7 @@ if verdict=$("$HARNESS_DIR/review-verdict.sh" "$number" "$DIR" "$repo" 2>&1); th
     else
       # The template itself fails a commit after a clearing review when a pass
       # it set there for another PR may sit over a loop PR's verdict: the
-      # verdict job's second read and the hand-back (decisions 0051, 0054).
+      # verdict job's second read and the hand-back (decisions 0051, 0053).
       # Those failures say in their description to re-run a loop-review job
       # (loop-review-verdict, or loop-review-handback after a list that won't
       # read), and only this PR's own verdict run sets its status again. Any

@@ -1,4 +1,4 @@
-# 0054: the merge gate names the loop-review re-run for a failure set after a pass
+# 0053: the merge gate names the loop-review re-run for a failure set after a pass
 
 Date: 2026-12-19
 
@@ -19,7 +19,7 @@ Since 0051, the current template also sets `failure` after a clearing review: wh
 
 ## Reason
 
-- **The description is the only thing that tells the two apart.** Both statuses are `failure`, set by the same context after the same review. The template already writes a description that names the re-run, so the gate needs no new field from the workflow, and an older copy of the template, which never writes the phrase, still gets the copy message it needs.
+- **The description is the only thing that tells the two apart.** Both statuses are `failure`, set by the same context after the same review. The template already writes a description that names the re-run, so the gate needs no new field from the workflow, and an older copy of the template still gets the message it needs. A copy from before the hand-back's own check (0048's first version) never writes the phrase, so its failures get the copy message. A copy from the hand-back's check up to 0051 writes the phrase only on its "Loop PR may be back on this commit" failure, which a re-run of that PR's `loop-review-verdict` also clears, so the re-run message is right for it too.
 - **Only this PR's own verdict run sets its status again.** The other PR's verdict job leaves the status to the loop PR, and a hand-back that sees a loop PR on the commit leaves it too, so re-running either of those doesn't help. The loop can re-run only failed jobs, and the loop PR's own verdict job passed, so the re-run is the human's.
 
 ## Trade-offs
