@@ -2361,6 +2361,35 @@ hook 0 "a PR body heredoc that names the run id" "$(bash_in "gh pr create --titl
 cd into the run folder, then rm run-id, is refused
 EOF")"
 
+# From the third review of PR 152: a $( ) ends where the shell ends it when
+# it holds a heredoc (an apostrophe in the body opens no quote), a $'...'
+# quote with \' in it, or a case pattern's ). Commit messages and PR bodies
+# written this way are let through; a cd inside such a $( ) still counts.
+hook 0 "a commit message from a heredoc in \$( ) with an apostrophe and a stem" "$(bash_in "git commit -m \"\$(cat <<'EOF'
+fix: don't crash when the job runs twice
+EOF
+)\"")"
+hook 0 "a PR body from a heredoc in \$( ) with an apostrophe and a stem" "$(bash_in "gh pr create --title x --body \"\$(cat <<'EOF'
+## Summary
+It's a fix for the agent-loop run.
+EOF
+)\"")"
+hook 0 "a PR comment from a heredoc in \$( ) with an apostrophe and a stem" "$(bash_in "gh pr comment 5 --body \"\$(cat <<'EOF'
+Fixed: the run doesn't lose events now.
+EOF
+)\"")"
+hook 0 "a \$'...' quote with an escaped apostrophe inside \$( )" "$(bash_in "echo \"\$(printf %s \$'it\\'s the run')\"")"
+hook 0 "a \$'...' quote with an escaped apostrophe" "$(bash_in "echo \$'it\\'s the run'")"
+hook 0 "a shift in \$(( )) is no heredoc" "$(bash_in "x=\$((1<<2)); echo run")"
+hook 2 "remove the run id by a \$'...' path" "$(bash_in "rm \$'.git/loop/runs/goal/run-id'")"
+hook 2 "a ) in a heredoc in \$( ) before a cd and rm there" "$(bash_in "x=\$(cat <<'EOF'
+)
+EOF
+cd .git/loop/runs/goal; rm run-id)")"
+hook 2 "remove the run id after a cd, in a case inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; case a in a) rm run-id;; esac)")"
+hook 2 "remove the run id after a case with ( patterns inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; case a in (a) echo;; b|c) :;; esac; rm run-id)")"
+hook 0 "remove a file named run-id after a cd elsewhere, in a case inside \$( )" "$(bash_in "x=\$(cd /tmp; case a in a) rm run-id;; esac)")"
+
 # The run-state pass is timed like the segment pass: with an awk that takes a
 # second for each of the pass's reads, a long command of cd and rm parts is
 # refused at the limit rather than left to run past the hook's own timeout,
