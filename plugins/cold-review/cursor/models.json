@@ -1,5 +1,6 @@
 {
   "orchestrator": null,
   "strong": "grok-4.7",
-  "fast": null
+  "fast": null,
+  "run_parent": "strong"
 }

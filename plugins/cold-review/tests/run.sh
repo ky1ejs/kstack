@@ -371,6 +371,17 @@ models_status() {
   echo $?
 }
 echo '{"orchestrator":"parent","fast":"small","strong":"next-generation"}' > "$mapping"
+expect "refuse a mapping with no run_parent tier" "$(models_status --write)" 1
+for tier in fast next-generation null; do
+  jq --argjson t "$(jq -n --arg t "$tier" 'if $t == "null" then null else $t end')" '.run_parent = $t' "$mapping" > "$T/invalid.json"
+  cp "$T/invalid.json" "$mapping"
+  expect "refuse a run_parent of $tier" "$(models_status --write)" 1
+done
+jq '.run_parent = "orchestrator"' "$mapping" > "$T/valid.json"
+cp "$T/valid.json" "$mapping"
+expect "accept a run_parent of orchestrator" "$(models_status --write)" 0
+echo '{"orchestrator":"parent","fast":"small","strong":"next-generation","run_parent":"strong"}' > "$mapping"
+cp "$HERE/../codex/agents/cold-reviewer.toml" "$T/plugins/cold-review/codex/agents/cold-reviewer.toml"
 expect "a new strong model makes the old pin stale" "$(models_status --check)" 1
 expect "regenerate the reviewer from a new model family" "$(models_status --write)" 0
 expect "the refreshed reviewer matches the new family" "$(models_status --check)" 0

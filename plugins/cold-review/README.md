@@ -25,7 +25,7 @@ Each tool gets a reviewer with the same description and instructions. Its native
 
 ### Model tiers
 
-Each provider has one source for its defaults. See [Claude Code](claude/models.json), [Codex](codex/models.json) and [Cursor](cursor/models.json). The orchestrator value names the parent family selected at session start. Strong and fast are selectable worker IDs or stable aliases. A null value means the account supplies that choice at intake. Strong always needs a concrete ID or alias because the reviewer is also usable outside the loop.
+Each provider has one source for its defaults. See [Claude Code](claude/models.json), [Codex](codex/models.json) and [Cursor](cursor/models.json). The orchestrator value names the family the agent loop plans on, selected at the session start. Strong and fast are selectable worker IDs or stable aliases. `run_parent` names a tier, not a model: the tier the agent loop's run stage uses, `strong` by default or `orchestrator`. A null value means the account supplies that choice at intake. Strong always needs a concrete ID or alias because the reviewer is also usable outside the loop.
 
 To change a default, edit that provider's `models.json` and run `scripts/reviewer-models.sh --write` from the kstack root. Commit the refreshed pin with the mapping. Run `scripts/validate.sh` to check the files agree. Prefer stable aliases when the provider supports them. Validation checks the shipped defaults. The parent checks availability, alias resolution and installed overrides at launch.
 

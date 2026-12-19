@@ -60,11 +60,12 @@ When you write `GOAL.md` or `.loop/settings.md`, follow each value with its sour
 
 ### Models
 
-- `orchestrator` for the parent only. Plan, delegate and coordinate.
+- `orchestrator` for the planning stage: intake, the up-front decisions, the task breakdown and replans (LOOP.md, "Planning and run stages").
 - `strong` for large tasks, implementation retries, escalations, fixes to main, advisers and all independent reviews including delta checks.
 - `fast` for small tasks.
+- `run_parent`: the tier the run stage's parent uses for the rounds, `strong` or `orchestrator`; intake refuses any other value, such as `fast` or a model ID. **default:** strong
 
-Use the provider defaults in `cold-review`. Repo settings may override individual tiers under this heading, for example `- fast: <model>`. Record all three resolved models in the run. Never assign the orchestrator family to a subagent.
+Use the provider defaults in `cold-review`. Repo settings may override individual tiers under this heading, for example `- fast: <model>` or `- run_parent: orchestrator`. Record the three resolved models in the run, and `run_parent` with the model it resolves to, such as `- run_parent: strong (<model>) [default]`. A `GOAL.md` with no `run_parent` line is an older goal: its parent runs both stages on the orchestrator. Never assign the orchestrator family to an author, adviser or reviewer; only a planning agent, which is the planning stage, runs on it as a subagent.
 
 ### Limits
 
@@ -95,7 +96,7 @@ A cadence written with the source `default` or `settings: default` follows the p
 - Paths this goal owns: the folders and files its tasks change, one `- owns: <path or glob>` line each, such as `- owns: ios/** [inferred: decomposition]`. Intake warns when another active run on the repo claims the same paths (LOOP.md, "Starting a run": Several loops on one repo). They mark where loops are likely to conflict, and lock nothing. **infer** from the decomposition, then **confirm** when another loop runs on the repo. **default:** none, which claims nothing
 - Extra ask-first steps for this goal. **given**
 - Turn or time limit. **default:** 200 turns
-- Parent context limit: past it, the parent finishes the round and stops with status restart, so a fresh session carries the run on (LOOP.md, "Keeping your context small"). **default:** 250k tokens
+- Parent context limit: past it, the run stage's parent finishes the round and stops with status restart, so a fresh session carries the run on (LOOP.md, "Keeping your context small"). **default:** 250k tokens
 
 ## Harness settings (in `GOAL.md`)
 
