@@ -102,8 +102,8 @@ A cadence written with the source `default` or `settings: default` follows the p
 The harness scripts read these lines, so write them exactly in this form: a list item, the key, a colon, the value, then the source in square brackets. Put patterns in backticks. Leave out a line whose value is the default, in `GOAL.md` and in `.loop/settings.md`: the harness uses its own default when the line is missing, so a later default reaches the next goal, where a written one stays (LOOP.md: Keeping settings current).
 
 - `- main-branch: main`. **infer** from git
-- `- branch-prefix: loop/` and `- worktree-prefix: loop-`. **default**, or the repo's prefix
-- `- media-branch: <name>`, only when PR media is `branch`: the branch the hook lets the loop create and push to plainly. The hook falls back to `loop-media` when the line is missing.
+- `- branch-prefix: loop/` and `- worktree-prefix: loop-`. **default**, or the repo's prefix. Where the repo sets the variable `LOOP_BRANCH_PREFIX` for `loop-review.yml`, it must hold this branch prefix exactly, or the check passes the loop's PRs unreviewed
+- `- media-branch: <name>`, only when PR media is `branch`: the branch the hook lets the loop create and push to plainly. The hook falls back to `loop-media` when the line is missing. Where the repo sets `LOOP_BRANCH_PREFIX` and names another media branch here, the repo variable `LOOP_MEDIA_BRANCH` must hold it, or `loop-review.yml` passes a PR from it unreviewed
 - `- deny: <extended regex>`, one line per deploy command and per ask-first step a command pattern can express, e.g. ``- deny: `npm run deploy` [inferred: package.json]``. **confirm**
 - `- merging-deploys: no` or `yes`. Anything but `no` counts as yes. **confirm**
 - `- may-merge-deploys: yes` only if the human said the loop may merge when merging deploys. **given**

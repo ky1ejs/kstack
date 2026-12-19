@@ -15,11 +15,42 @@
 # With the check required, the repo host refuses a merge the cold review
 # hasn't cleared, whatever the agent does.
 #
+# Which PRs it gates. A required check binds every PR to main, not only the
+# loop's: your own, Dependabot's and other automations' too. Set the repo
+# variable LOOP_BRANCH_PREFIX to the loop's branch prefix (GOAL.md's
+# branch-prefix, default loop/) and the check gates only the loop's PRs: those
+# whose head branch starts with the prefix or is the PR media branch. Every
+# other PR gets a passing loop-review status at once, so the check stays
+# required without holding PRs no cold review will ever see.
+# The prefix is matched as plain text, so set it exactly as GOAL.md has it.
+# With the variable unset or empty, every PR is gated, as before: the safe
+# default, since a wrong guess at the prefix would let loop PRs through.
+# The media branch is the one branch without the prefix that the hard-stops
+# hook lets the loop push to. It is loop-media unless the repo variable
+# LOOP_MEDIA_BRANCH names another (GOAL.md's media-branch); a PR from it is
+# always gated.
+# The status sits on the head commit, which every PR with that head shares,
+# so a PR passes at once only when no other open PR with the same head commit
+# is the loop's. When one is, this PR's run sets no status and leaves the loop
+# PR's own: both PRs then show the loop PR's verdict, and nothing this PR does
+# can fail a loop PR the review cleared. That status stays on the commit after
+# the loop PR closes or moves to a new commit, and nothing runs for this PR
+# then, so if it was failing, re-run this job on this PR (or push to it) to
+# pass it. When the PRs on the commit can't be read, the run sets no status
+# and fails, so a new commit waits for a re-run.
+# Scoping leans on two other guards for the loop's own PRs: the hard-stops
+# hook lets the loop push, or write files through the API, only to branches
+# with the prefix and to the media branch, and the merge gate reads the review
+# verdict itself, whatever this status says. Anyone who can push a branch
+# without the prefix can skip the check; that is the point for people and
+# bots, and the reason the prefix must match the loop's.
+#
 # If the cold reviewer posts as the same account as the author, the host can't
 # tell their reviews apart. Give the reviewer its own account and set
 # LOOP_REVIEWER_LOGIN to it for the strongest check.
 #
-# PRs from forks get a read-only token, so the status can't be set on them.
+# PRs from forks get a read-only token, so the status can't be set on them,
+# whatever their branch is called.
 
 name: loop-review
 
@@ -51,11 +82,44 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           REVIEWER: ${{ vars.LOOP_REVIEWER_LOGIN }}
+          PREFIX: ${{ vars.LOOP_BRANCH_PREFIX }}
+          MEDIA: ${{ vars.LOOP_MEDIA_BRANCH }}
         run: |
           set -euo pipefail
           pr=$(gh api "repos/$REPO/pulls/$PR")
           sha=$(jq -r '.head.sha' <<<"$pr")
           base=$(jq -r '.base.ref' <<<"$pr")
+          ref=$(jq -r '.head.ref' <<<"$pr")
+          # The loop's own branches: the prefix, matched as plain text, and
+          # the media branch, the one other branch the hook lets it push to.
+          loop_branch() {
+            case "$1" in "$PREFIX"*) return 0 ;; esac
+            [ "$1" = "${MEDIA:-loop-media}" ]
+          }
+          if [ -n "${PREFIX:-}" ] && ! loop_branch "$ref"; then
+            # Another open PR with this head commit shares this status. If it
+            # is the loop's, its own runs set the status from its own reviews:
+            # set none here, since this PR's reviews could fail a cleared loop
+            # PR. Unreadable sets none either, and fails the job.
+            if ! shared=$(gh api --paginate "repos/$REPO/commits/$sha/pulls?per_page=100" \
+              --jq ".[] | select(.state == \"open\" and .head.sha == \"$sha\") | \"\\(.number) \\(.head.ref)\""); then
+              echo "::error::Can't read the open PRs on head commit ${sha:0:7}, so no loop-review status was set. Re-run this job."
+              exit 1
+            fi
+            loop_prs=""
+            while read -r num other; do
+              [ -n "${other:-}" ] || continue
+              if loop_branch "$other"; then loop_prs="$loop_prs #$num"; fi
+            done <<<"$shared"
+            if [ -n "$loop_prs" ]; then
+              echo "Loop PR$loop_prs shares head commit ${sha:0:7}; its own run sets loop-review, so this PR leaves the status as it is"
+              exit 0
+            fi
+            desc="Not a loop branch (no $PREFIX prefix): no cold review needed"
+            gh api "repos/$REPO/statuses/$sha" -f state=success -f context=loop-review -f description="${desc:0:140}"
+            echo "success: $desc"
+            exit 0
+          fi
           latest=$(gh api --paginate "repos/$REPO/pulls/$PR/reviews?per_page=100" | jq -s -c --arg who "${REVIEWER:-}" '
             add // []
             | [ .[]
