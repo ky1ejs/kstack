@@ -553,13 +553,16 @@ gh_sub() {
   printf '%s' "${out# }"
 }
 
-# gh_sub_built <sub>: 0 when gh_sub's first word holds an expansion, a brace
-# or a pattern ($ ` { } * ? [), or, when gh_sub read nothing, when TEXT has
-# gh (or a path to it), then any flags, then a backtick, read with quotes and
-# backslashes out: segments cut there, so gh `echo api` reads as gh alone.
+# gh_sub_built <sub>: 0 when either of gh_sub's words (gh's command group
+# and subcommand, so gh alias {set,} and gh pr merge$X count too, PR 212
+# review) holds an expansion, a brace or a pattern ($ ` { } * ? [), or,
+# when gh_sub read nothing, when TEXT has gh (or a path to it), then any
+# flags, then a backtick, read with quotes and backslashes out: segments cut
+# there, so gh `echo api` reads as gh alone. gh_sub stops at api, so an
+# endpoint such as repos/{owner}/{repo} isn't read.
 # shellcheck disable=SC2016 # a regex, not shell
 gh_sub_built() {
-  case "${1%% *}" in
+  case "$1" in
     *[\$\`{}*?[]*) return 0 ;;
     '') printf '%s\n' "$TEXT" | tr -d "\"'\\\\" | tr '\n' ' ' \
           | grep -Eq '(^|[^A-Za-z0-9_.-])([^[:space:];&|()<>`]*/)?gh[[:space:]]+(-[^[:space:];&|()<>`]*[[:space:]]+)*`' ;;
