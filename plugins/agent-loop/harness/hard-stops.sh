@@ -594,8 +594,10 @@ function kw(s, n, j, w,   e) {
   return e > n || substr(s, e, 1) ~ /[ \t\n;&|()]/
 }
 # cmdpos: the word at j starts a command (b is the opening parenthesis);
-# after the ) of a case pattern too, when cs is set.
-function cmdpos(s, j, b, cs,   k, e, c) {
+# after the ) of a case pattern too, when cs is set. So does a word after a
+# keyword that takes a command (if, while, until, then, do, else, elif, {, !,
+# time, time -p, coproc), when that keyword itself starts a command.
+function cmdpos(s, j, b, cs,   k, e, c, w) {
   k = j - 1
   while (k > b && substr(s, k, 1) ~ /[ \t]/) k--
   if (k <= b) return 1
@@ -603,7 +605,17 @@ function cmdpos(s, j, b, cs,   k, e, c) {
   if (c ~ /[;&|(\n]/ || (c == ")" && cs)) return 1
   e = k
   while (k > b && substr(s, k, 1) !~ /[ \t\n;&|()]/) k--
-  return substr(s, k + 1, e - k) ~ /^(then|do|else|elif|[{]|!|time)$/
+  w = substr(s, k + 1, e - k)
+  if (w == "-p") {
+    e = k
+    while (e > b && substr(s, e, 1) ~ /[ \t]/) e--
+    k = e
+    while (k > b && substr(s, k, 1) !~ /[ \t\n;&|()]/) k--
+    if (substr(s, k + 1, e - k) != "time") return 0
+    w = "time"
+  }
+  if (w !~ /^(if|while|until|then|do|else|elif|[{]|!|time|coproc)$/) return 0
+  return cmdpos(s, k + 1, b, cs)
 }
 function closer(s, n, j,   op, cl, depth, dq, ch, k, b, ar, nh, hl, hd, cs, cm, cd, ps, w, e, line) {
   op = substr(s, j, 1); cl = (op == "(") ? ")" : "}"; depth = 0; dq = 0; b = j
@@ -788,6 +800,72 @@ function subst(   ch, j) {
   }
   W_val = W_val "$"; i++; return 1
 }
+# dig: the value of up to max digits of set (01234567 or 0123456789abcdef)
+# at i, read past; ND is how many there were.
+function dig(set, max,   v, d) {
+  v = 0; ND = 0
+  while (ND < max && i <= n) {
+    d = index(set, tolower(substr(s, i, 1)))
+    if (!d) break
+    v = v * length(set) + d - 1; ND++; i++
+  }
+  return v
+}
+# ansic: the rest of a $'...' quote from i, just past its opening, added to
+# the word with its escapes decoded as bash does: \a \b \e \E \f \n \r \t
+# \v, \\ \047 \" \?, \xHH and \x{H...}, octal \NNN, \uHHHH, \UHHHHHHHH and
+# \cX; any other keeps its backslash. A NUL ends the text the quote adds.
+# A character past 255 stands as one byte that names nothing. 0 when the
+# quote is never closed.
+function ansic(   c, v, o, k, nul) {
+  nul = 0
+  while (i <= n) {
+    c = substr(s, i, 1); i++
+    if (c == "\047") return 1
+    if (c != "\\") { if (!nul) { W_val = W_val c; W_uq = W_uq "q" } continue }
+    if (i > n) return 0
+    c = substr(s, i, 1); i++
+    v = -1; o = ""
+    if (c == "x") {
+      if (substr(s, i, 1) == "{") {
+        # Any number of digits, the low byte kept; none is a NUL.
+        i++; v = dig("0123456789abcdef", n) % 256
+        if (substr(s, i, 1) == "}") i++
+      } else {
+        v = dig("0123456789abcdef", 2)
+        if (!ND) { v = -1; o = "\\x" }
+      }
+    }
+    else if (c == "u" || c == "U") { v = dig("0123456789abcdef", c == "u" ? 4 : 8); if (!ND) { v = -1; o = "\\" c } }
+    else if (c ~ /[0-7]/) { i--; v = dig("01234567", 3) % 256 }
+    else if (c == "c") {
+      c = substr(s, i, 1)
+      if (i > n || c == "\047") o = "\\c"
+      else {
+        i++
+        if (c == "\\" && substr(s, i, 1) == "\\") i++
+        if (c == "?") v = 127
+        else { k = index(" !\"#$%&\047()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~", toupper(c)); v = k ? (k + 31) % 32 : 1 }
+      }
+    }
+    else if (c == "a") v = 7
+    else if (c == "b") v = 8
+    else if (c == "e" || c == "E") v = 27
+    else if (c == "f") v = 12
+    else if (c == "n") v = 10
+    else if (c == "r") v = 13
+    else if (c == "t") v = 9
+    else if (c == "v") v = 11
+    else if (c == "\\" || c == "\047" || c == "\"" || c == "?") o = c
+    else o = "\\" c
+    if (v == 0) nul = 1
+    else if (v > 0) o = sprintf("%c", v < 256 ? v : 255)
+    if (nul) continue
+    W_val = W_val o
+    for (k = 1; k <= length(o); k++) W_uq = W_uq "q"
+  }
+  return 0
+}
 # readword: read the word at i into W_val, W_start, W_end, W_exp, W_quoted.
 function readword(   ch, nx, q, m) {
   W_start = i; W_val = ""; W_uq = ""; W_exp = 0; W_quoted = 0; q = 0
@@ -802,16 +880,11 @@ function readword(   ch, nx, q, m) {
       }
       if (ch == "\047") { q = 1; W_quoted = 1; i++; continue }
       if (ch == "\"") { q = 2; W_quoted = 1; i++; continue }
-      # $'...': a quote with backslash escapes, each kept as the character
-      # after its backslash.
+      # $'...': a quote with backslash escapes, decoded as bash does.
       if (ch == "$" && substr(s, i + 1, 1) == "\047") {
         W_quoted = 1; i += 2
-        while (i <= n && substr(s, i, 1) != "\047") {
-          if (substr(s, i, 1) == "\\") i++
-          W_val = W_val substr(s, i, 1); W_uq = W_uq "q"; i++
-        }
-        if (i > n) return 0
-        i++; continue
+        if (!ansic()) return 0
+        continue
       }
       if (ch == "$" || ch == "`") { W_exp = 1; m = length(W_val); if (!subst()) return 0; W_uq = W_uq substr(W_val, m + 1); continue }
       if (ch == "*" || ch == "?" || ch == "[" || ch == "{") W_exp = 1
