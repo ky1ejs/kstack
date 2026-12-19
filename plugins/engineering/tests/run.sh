@@ -445,6 +445,17 @@ dc_action unused action.yml "make dead-code"
 commit_all "$R"
 expect "an action named dead-code that runs no checker, and one no workflow calls, don't count for Go" 1 "$D" "$R"
 
+# A file with no final newline doesn't glue onto the next file read, so the
+# next file's leading comment stays a comment.
+dc_ts_go "pnpm knip"
+printf 'jobs:\n  a:\n    steps:\n      - uses: ./.github/actions/x\n      - uses: ./.github/actions/y\n' >"$R/.github/workflows/ci.yml"
+dc_action x action.yml "echo x"
+printf '%s' "$(cat "$R/.github/actions/x/action.yml")" >"$R/.github/actions/x/action.yml"
+mkdir -p "$R/.github/actions/y"
+printf '# TODO: run make dead-code here for Go\nruns:\n  using: composite\n  steps:\n    - run: echo y\n      shell: bash\n' >"$R/.github/actions/y/action.yml"
+commit_all "$R"
+expect "a comment at the start of a file read after one with no final newline doesn't count for Go" 1 "$D" "$R"
+
 # The repo's root action: read when a workflow calls it (uses: ./), not when
 # no workflow calls a local action at all.
 root_action() { # root_action <step command>
