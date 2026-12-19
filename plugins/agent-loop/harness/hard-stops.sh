@@ -594,16 +594,56 @@ function kw(s, n, j, w,   e) {
   return e > n || substr(s, e, 1) ~ /[ \t\n;&|()]/
 }
 # cmdpos: the word at j starts a command (b is the opening parenthesis);
-# after the ) of a case pattern too, when cs is set.
-function cmdpos(s, j, b, cs,   k, e, c) {
+# after the ) of a case pattern too, when cs is set. So does a word after
+# then, do, else or elif, and after a keyword that takes a command (if,
+# while, until, {, !, time, time -p, coproc) when that keyword itself starts
+# a command, and a function body: the word after f(), f ( ) or function f,
+# with or without its (), when f is the name of a function being defined.
+function cmdpos(s, j, b, cs,   k, e, c, w) {
   k = j - 1
   while (k > b && substr(s, k, 1) ~ /[ \t]/) k--
   if (k <= b) return 1
   c = substr(s, k, 1)
   if (c ~ /[;&|(\n]/ || (c == ")" && cs)) return 1
+  if (c == ")") {
+    k--
+    while (k > b && substr(s, k, 1) ~ /[ \t]/) k--
+    if (k <= b || substr(s, k, 1) != "(") return 0
+    k--
+    while (k > b && substr(s, k, 1) ~ /[ \t]/) k--
+    e = k
+    while (k > b && substr(s, k, 1) !~ /[ \t\n;&|()]/) k--
+    if (e == k) return 0
+    return cmdpos(s, k + 1, b, cs) || fname(s, k + 1, b, cs)
+  }
   e = k
   while (k > b && substr(s, k, 1) !~ /[ \t\n;&|()]/) k--
-  return substr(s, k + 1, e - k) ~ /^(then|do|else|elif|[{]|!|time)$/
+  w = substr(s, k + 1, e - k)
+  if (fname(s, k + 1, b, cs)) return 1
+  if (w == "-p") {
+    e = k
+    while (e > b && substr(s, e, 1) ~ /[ \t]/) e--
+    k = e
+    while (k > b && substr(s, k, 1) !~ /[ \t\n;&|()]/) k--
+    if (substr(s, k + 1, e - k) != "time") return 0
+    w = "time"
+  }
+  # then, do, else and elif count wherever they stand, since the shell reads
+  # them as keywords straight after a compound command too: (...) then,
+  # { ...; } then, [[ ... ]] then, ((...)) then, for ((...)) do and for x do.
+  if (w ~ /^(then|do|else|elif)$/) return 1
+  if (w !~ /^(if|while|until|[{]|!|time|coproc)$/) return 0
+  return cmdpos(s, k + 1, b, cs)
+}
+# fname: the word at j follows the keyword function, and that keyword starts
+# a command, so the word is the name of a function being defined.
+function fname(s, j, b, cs,   k, e) {
+  k = j - 1
+  while (k > b && substr(s, k, 1) ~ /[ \t]/) k--
+  if (k == j - 1 || k <= b) return 0
+  e = k
+  while (k > b && substr(s, k, 1) !~ /[ \t\n;&|()]/) k--
+  return substr(s, k + 1, e - k) == "function" && cmdpos(s, k + 1, b, cs)
 }
 function closer(s, n, j,   op, cl, depth, dq, ch, k, b, ar, nh, hl, hd, cs, cm, cd, ps, w, e, line) {
   op = substr(s, j, 1); cl = (op == "(") ? ")" : "}"; depth = 0; dq = 0; b = j
@@ -788,6 +828,95 @@ function subst(   ch, j) {
   }
   W_val = W_val "$"; i++; return 1
 }
+# dig: the value of up to max digits of set (01234567 or 0123456789abcdef)
+# at i and before lim, read past; ND is how many there were. With low set,
+# only the low byte is kept as each digit is read, as the int bash reads it
+# into keeps it when it wraps, so a long run of digits stays exact.
+function dig(set, max, lim, low,   v, d) {
+  v = 0; ND = 0
+  while (ND < max && i < lim) {
+    d = index(set, tolower(substr(s, i, 1)))
+    if (!d) break
+    v = v * length(set) + d - 1; ND++; i++
+    if (low) v %= 256
+  }
+  return v
+}
+# ansic: the rest of a $'...' quote from i, just past its opening, added to
+# the word with its escapes decoded as bash does: \a \b \e \E \f \n \r \t
+# \v, \\ \047 \" \?, \xHH and \x{H...}, octal \NNN, \uHHHH, \UHHHHHHHH and
+# \cX; any other keeps its backslash. A NUL ends the text the quote adds.
+# A character past 255 stands as one byte that names nothing, and a \U of
+# 0x80000000 or more adds nothing. As in bash,
+# the end of the quote is found first, pairing each backslash with the
+# character after it, and only then is the text decoded. So in \c followed
+# by a backslash and an apostrophe, the apostrophe is paired and does not
+# end the quote, though \c then takes the backslash as its argument and
+# leaves the apostrophe as text. 0 when the quote is never closed.
+function ansic(   c, v, o, k, nul, e) {
+  e = tick(s, n, i - 1)
+  if (!e) return 0
+  nul = 0
+  while (i < e) {
+    c = substr(s, i, 1); i++
+    if (c != "\\") { if (!nul) { W_val = W_val c; W_uq = W_uq "q" } continue }
+    c = substr(s, i, 1); i++
+    v = -1; o = ""
+    if (c == "x") {
+      if (substr(s, i, 1) == "{") {
+        # Any number of digits, the low byte kept; none is a NUL.
+        i++; v = dig("0123456789abcdef", e, e, 1)
+        if (i < e && substr(s, i, 1) == "}") i++
+      } else {
+        v = dig("0123456789abcdef", 2, e)
+        if (!ND) { v = -1; o = "\\x" }
+      }
+    }
+    else if (c == "u" || c == "U") {
+      v = dig("0123456789abcdef", c == "u" ? 4 : 8, e)
+      if (!ND) { v = -1; o = "\\" c }
+      # bash adds nothing for a value of 0x80000000 or more.
+      else if (v >= 2147483648) v = -1
+    }
+    else if (c ~ /[0-7]/) { i--; v = dig("01234567", 3, e) % 256 }
+    else if (c == "c") {
+      if (i >= e) o = "\\c"
+      else {
+        c = substr(s, i, 1); i++
+        # bash reads \c\\ as one control character.
+        if (c == "\\" && i < e && substr(s, i, 1) == "\\") i++
+        # bash takes the low five bits of the byte (its upper case, which
+        # keeps them), so @, a space, and the bytes 0x80, 0xA0, 0xC0 and 0xE0
+        # (the first byte of some UTF-8 characters) are a NUL. Before 0x01 or
+        # 0x7F, which bash quotes inside with a 0x01, \c takes that 0x01 and
+        # the byte stays as text.
+        if (c == "?") v = 127
+        else if (c == "\001" || c == "\177") { v = 1; i-- }
+        else {
+          if (BYTES == "") for (k = 1; k < 256; k++) BYTES = BYTES sprintf("%c", k)
+          k = index(BYTES, c); v = k ? k % 32 : 1
+        }
+      }
+    }
+    else if (c == "a") v = 7
+    else if (c == "b") v = 8
+    else if (c == "e" || c == "E") v = 27
+    else if (c == "f") v = 12
+    else if (c == "n") v = 10
+    else if (c == "r") v = 13
+    else if (c == "t") v = 9
+    else if (c == "v") v = 11
+    else if (c == "\\" || c == "\047" || c == "\"" || c == "?") o = c
+    else o = "\\" c
+    if (v == 0) nul = 1
+    else if (v > 0) o = sprintf("%c", v < 256 ? v : 255)
+    if (nul) continue
+    W_val = W_val o
+    for (k = 1; k <= length(o); k++) W_uq = W_uq "q"
+  }
+  i = e + 1
+  return 1
+}
 # readword: read the word at i into W_val, W_start, W_end, W_exp, W_quoted.
 function readword(   ch, nx, q, m) {
   W_start = i; W_val = ""; W_uq = ""; W_exp = 0; W_quoted = 0; q = 0
@@ -802,16 +931,11 @@ function readword(   ch, nx, q, m) {
       }
       if (ch == "\047") { q = 1; W_quoted = 1; i++; continue }
       if (ch == "\"") { q = 2; W_quoted = 1; i++; continue }
-      # $'...': a quote with backslash escapes, each kept as the character
-      # after its backslash.
+      # $'...': a quote with backslash escapes, decoded as bash does.
       if (ch == "$" && substr(s, i + 1, 1) == "\047") {
         W_quoted = 1; i += 2
-        while (i <= n && substr(s, i, 1) != "\047") {
-          if (substr(s, i, 1) == "\\") i++
-          W_val = W_val substr(s, i, 1); W_uq = W_uq "q"; i++
-        }
-        if (i > n) return 0
-        i++; continue
+        if (!ansic()) return 0
+        continue
       }
       if (ch == "$" || ch == "`") { W_exp = 1; m = length(W_val); if (!subst()) return 0; W_uq = W_uq substr(W_val, m + 1); continue }
       if (ch == "*" || ch == "?" || ch == "[" || ch == "{") W_exp = 1

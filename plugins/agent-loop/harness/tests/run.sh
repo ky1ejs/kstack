@@ -3422,6 +3422,66 @@ cd .git/loop/runs/goal; rm run-id)")"
 hook 2 "remove the run id after a cd, in a case inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; case a in a) rm run-id;; esac)")"
 hook 2 "remove the run id after a case with ( patterns inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; case a in (a) echo;; b|c) :;; esac; rm run-id)")"
 hook 0 "remove a file named run-id after a cd elsewhere, in a case inside \$( )" "$(bash_in "x=\$(cd /tmp; case a in a) rm run-id;; esac)")"
+# Issue 171: a case after if, while, until or another keyword starts a
+# command too, so its pattern's ) doesn't end the $( ).
+hook 2 "remove the run id after a cd, in a case after if inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; if case a in a) rm run-id;; esac; then :; fi)")"
+hook 2 "remove the run id after a cd, in a case after while inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; while case a in a) rm run-id; false;; esac; do :; done)")"
+hook 2 "remove the run id after a cd, in a case after until inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; until case a in a) rm run-id;; esac; do :; done)")"
+hook 2 "remove the run id after a cd, in a case after elif inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; if false; then :; elif case a in a) rm run-id;; esac; then :; fi)")"
+hook 2 "remove the run id after a cd, in a case after ! inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; ! case a in a) rm run-id;; esac)")"
+hook 0 "remove a file named run-id after a cd elsewhere, in a case after if inside \$( )" "$(bash_in "x=\$(cd /tmp; if case a in a) rm run-id;; esac; then :; fi)")"
+# A case as a function's body starts a command too.
+hook 2 "remove the run id after a cd, in a case as the body of f() inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; f() case a in a) rm run-id;; esac; f)")"
+hook 2 "remove the run id after a cd, in a case as the body of f ( ) inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; f ( ) case a in a) rm run-id;; esac; f)")"
+hook 2 "remove the run id after a cd, in a case as the body of function f inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; function f case a in a) rm run-id;; esac; f)")"
+hook 2 "remove the run id after a cd, in a case as the body of function f () inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; function f () case a in a) rm run-id;; esac; f)")"
+hook 2 "remove the run id after a cd, in a case as a function body after then inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; if :; then f() case a in a) rm run-id;; esac; fi; f)")"
+hook 0 "remove a file named run-id after a cd elsewhere, in a case as a function body inside \$( )" "$(bash_in "x=\$(cd /tmp; function f case a in a) rm run-id;; esac; f)")"
+# Issue 171: $'...' decodes its escapes as bash does: \xHH, \x{H...}, octal
+# \NNN, \uHHHH, \UHHHHHHHH, \cX and the letter escapes.
+hook 2 "remove the run id by a \$'...' path with a hex escape" "$(bash_in "rm \$'.git/loop/runs/goal/\\x72un-id'")"
+hook 2 "remove the run id by a \$'...' path with an octal escape" "$(bash_in "rm \$'.git/loop/runs/goal/\\162un-id'")"
+hook 2 "remove the run id by a \$'...' path with a \\u escape" "$(bash_in "rm \$'.git/loop/runs/goal/\\u0072un-id'")"
+hook 2 "remove the run id by a \$'...' path with a braced hex escape" "$(bash_in "rm \$'.git/loop/runs/goal/\\x{72}un-id'")"
+hook 2 "remove the run id after a cd, by a \$'...' name with a hex escape" "$(bash_in "cd .git/loop/runs/goal && rm \$'\\x72un-id'")"
+hook 2 "remove the run id after a cd, by a \$'...' name with an octal escape" "$(bash_in "cd .git/loop/runs/goal && rm \$'\\162un-\\151d'")"
+hook 2 "remove the event log by a \$'...' name with escapes inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; rm \$'\\x65vents.json\\154')")"
+hook 0 "remove a \$'...' name whose escape makes it no run-state file" "$(bash_in "cd .git/loop/runs/goal && rm \$'\\x73un-id'")"
+hook 0 "remove a \$'...' name cut short by a NUL escape" "$(bash_in "cd .git/loop/runs/goal && rm \$'x\\0run-id'")"
+hook 2 "remove the run id by a \$'...' path with a \\U escape" "$(bash_in "rm \$'.git/loop/runs/goal/\\U00000072un-id'")"
+# A long \x{...} keeps the low byte, as the int bash reads it into does.
+hook 2 "remove the run id after a cd, by a \$'...' name with a long braced hex escape" "$(bash_in "cd .git/loop/runs/goal && rm \$'\\x{1000000000000072}un-id'")"
+hook 0 "remove a \$'...' name whose long braced hex escape makes it no run-state file" "$(bash_in "cd .git/loop/runs/goal && rm \$'\\x{1000000000000073}un-id'")"
+# A letter escape is one control character: \r is a carriage return, not r.
+hook 0 "remove a \$'...' name whose \\r escape makes it no run-state file" "$(bash_in "cd .git/loop/runs/goal && rm \$'\\run-id'")"
+hook 0 "remove a \$'...' name whose \\n escape makes it no run-state file" "$(bash_in "cd .git/loop/runs/goal && rm \$'ru\\n-id'")"
+# \cX is a control character: \c@ is a NUL, which ends the text; \cA is not.
+hook 2 "remove the run id after a cd, by a name whose \\c@ escape adds nothing" "$(bash_in "cd .git/loop/runs/goal && rm \$'\\c@'run-id")"
+hook 0 "remove a name whose \\cA escape makes it no run-state file" "$(bash_in "cd .git/loop/runs/goal && rm \$'\\cA'run-id")"
+# bash reads \c and two backslashes as one control character, so the 0 after
+# them is text, not a NUL escape that would cut the path short.
+hook 2 "remove the run id by a \$'...' path whose \\c escape takes both backslashes" "$(bash_in "rm \$'.git/loop/runs/goal/x\\c\\\\0/../run-id'")"
+# The quote's end is found before \c takes its argument: in \c\' the \' is
+# a pair, so the quote ends at the next ' and the cd and rm after it run.
+hook 2 "remove the run id after a \$'...' quote whose \\c takes a backslash before a '" "$(bash_in "echo \$'\\c\\'';cd .git/loop/runs/goal;rm run-id;echo \\'")"
+# then, do, else and elif are keywords straight after a compound command
+# too, so a case after (...) then, [[ ... ]] then or for ((...)) do starts a
+# command and its pattern's ) doesn't end the $( ).
+hook 2 "remove the run id after a cd, in a case after (...) then inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; if (true) then case a in a) rm run-id;; esac; fi)")"
+hook 2 "remove the run id after a cd, in a case after { ...; } then inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; if { true; } then case a in a) rm run-id;; esac; fi)")"
+hook 2 "remove the run id after a cd, in a case after [[ ... ]] then inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; if [[ -n x ]] then case a in a) rm run-id;; esac; fi)")"
+hook 2 "remove the run id after a cd, in a case after ((...)) then inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; if ((1)) then case a in a) rm run-id;; esac; fi)")"
+hook 2 "remove the run id after a cd, in a case after for ((...)) do inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; for ((i=0;i<1;i++)) do case a in a) rm run-id;; esac; done)")"
+hook 2 "remove the run id after a cd, in a case after for x do inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; set -- a; for x do case a in a) rm run-id;; esac; done)")"
+hook 0 "remove a file named run-id after a cd elsewhere, in a case after (...) then inside \$( )" "$(bash_in "x=\$(cd /tmp; if (true) then case a in a) rm run-id;; esac; fi)")"
+# \c takes the low five bits of the byte after it, so a byte such as the
+# first of a UTF-8 character can make a NUL that ends the text; a \U of
+# 0x80000000 or more adds nothing.
+hook 2 "remove the run id after a cd, by a name whose \\c escape takes a byte that makes a NUL" "$(bash_in "cd .git/loop/runs/goal && rm \$'\\c$(printf '\340\244\240')'run-id")"
+hook 0 "remove a name whose \\c escape takes a byte that makes no NUL" "$(bash_in "cd .git/loop/runs/goal && rm \$'\\c$(printf '\303\251')'run-id")"
+hook 2 "remove the run id after a cd, by a name with a \\U escape of 0x80000000" "$(bash_in "cd .git/loop/runs/goal && rm \$'\\U80000000run-id'")"
+hook 2 "remove the run id by a path with a \\U escape of 0xFFFFFFFF" "$(bash_in "rm .git/loop/runs/goal/\$'\\UFFFFFFFF'run-id")"
+hook 0 "remove a name whose \\U escape of 0x7FFFFFFF makes it no run-state file" "$(bash_in "cd .git/loop/runs/goal && rm \$'\\U7FFFFFFF'run-id")"
 
 # The run-state pass is timed like the segment pass: with an awk that takes a
 # second for each of the pass's reads, a long command of cd and rm parts is
