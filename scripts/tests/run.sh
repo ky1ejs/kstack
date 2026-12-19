@@ -63,55 +63,111 @@ validate() {
 }
 base_sha() { (cd "$R" && git rev-parse "${1:-HEAD}"); }
 
+# The cases read the current defaults and LOOP.md's list from the copied files
+# and move to values the list doesn't hold, so a correct default change elsewhere
+# in the repo doesn't break their fixtures.
+src_text() { cat "$T/src/$1"; }
+D=$(src_text "$GOAL" | sed -nE 's/^- How often to check for answers while any decision is open .*\*\*default:\*\* every ([0-9]+) minutes$/\1/p')
+WAIT=$(src_text "$GOAL" | sed -nE 's/^- How often, and for how long, to keep checking once the run waits only on the human.*\*\*default:\*\* every ([0-9]+) minutes, for ([0-9]+) hours?$/\1:\2/p')
+LIST=$(src_text "$LOOP" | sed -nE 's/.* has had: (every .* minutes for the decision check, every .*) for the wait\. .*/\1/p')
+if [ -z "$D" ] || [ -z "$WAIT" ] || [ -z "$LIST" ]; then
+  echo "FAIL setup: can't read the answer-check defaults in $GOAL or the list of defaults the plugin has had in $LOOP"
+  exit 1
+fi
+hours_text() { if [ "$1" = 1 ]; then echo "1 hour"; else echo "$1 hours"; fi; }
+# LOOP.md's list as "<decision minutes>..." and "<minutes>:<hours>...".
+DECISIONS=$(printf '%s\n' "${LIST%% minutes for the decision check, *}" | sed 's/^every //; s/ or / /g')
+PAIRS=
+rest=${LIST#* minutes for the decision check, }
+rest=${rest%,}
+rest=${rest//, or every /|every }
+while [ -n "$rest" ]; do
+  group=${rest%%|*}
+  case "$rest" in *"|"*) rest=${rest#*|} ;; *) rest= ;; esac
+  h=$(printf '%s\n' "$group" | sed -nE 's/.* for ([0-9]+) hours?$/\1/p')
+  for m in $(printf '%s\n' "$group" | sed -nE 's/^every (.*) minutes for .*/\1/p' | sed 's/ or / /g'); do
+    PAIRS="$PAIRS $m:$h"
+  done
+done
+# A number above every number in the list, so neither the decision value nor
+# the wait pair built from it is one the plugin has had.
+NEW=$(( $(printf '%s\n' "$LIST" | grep -oE '[0-9]+' | sort -n | tail -1) + 1 ))
+NEW_WAIT="$NEW:2"
+
+# set_list <decisions> <pairs>: rewrites the head's list in $R's LOOP.md.
+set_list() {
+  local text p
+  text="every ${1// / or } minutes for the decision check"
+  for p in $2; do text="$text, every ${p%%:*} minutes for $(hours_text "${p#*:}")"; done
+  text=$(printf '%s\n' "$text" | sed 's/\(for [0-9]* hours*\), every /\1, or every /g')
+  edit "$LOOP" "s/ has had: .* for the wait\\. / has had: $text, for the wait. /"
+}
+# without <pair> <pairs>: the pairs less that one.
+without() {
+  local p out=
+  for p in $2; do [ "$p" = "$1" ] || out="$out $p"; done
+  echo "$out"
+}
+wait_text() { echo "every ${1%%:*} minutes for $(hours_text "${1#*:}")"; }
+
 # 1. No change: passes against its own base.
 repo same
 expect "an unchanged head passes against its base" "$(validate "$(base_sha)")" 0
 
 # 2. The base's decision default isn't in the head's list.
 repo decision
-edit "$GOAL" 's/(decision is open .*\*\*default:\*\* every )[0-9]+ minutes$/\17 minutes/'
-commit "decision default 7"
+edit "$GOAL" "s/(decision is open .*\\*\\*default:\\*\\* every )$D minutes\$/\\1$NEW minutes/"
+commit "decision default $NEW"
 b=$(base_sha)
-edit "$GOAL" 's/(decision is open .*\*\*default:\*\* every )7 minutes$/\15 minutes/'
+edit "$GOAL" "s/(decision is open .*\\*\\*default:\\*\\* every )$NEW minutes\$/\\1$D minutes/"
 expect "a base default missing from the list fails" "$(validate "$b")" 1
-expect "  and names it" "$(has 'should include every 7 minutes for the decision check')" yes
+expect "  and names it" "$(has "should include every $NEW minutes for the decision check")" yes
 
 # 3. A head that drops a value the base's list held.
 repo dropped
+set_list "$DECISIONS" "$PAIRS $NEW_WAIT"
+commit "add a wait value to the list"
 b=$(base_sha)
-edit "$LOOP" 's/every 20 or 10 minutes for 8 hours/every 10 minutes for 8 hours/'
+set_list "$DECISIONS" "$PAIRS"
 expect "a value dropped from the base's list fails" "$(validate "$b")" 1
-expect "  and names it" "$(has 'should include every 20 minutes for 8 hours for the wait')" yes
+expect "  and names it" "$(has "should include $(wait_text "$NEW_WAIT") for the wait")" yes
 git -C "$R" branch -q -m main trunk
 expect "  and passes with no base to compare with" "$(validate)" 0
 expect "  saying the base checks were skipped" "$(has 'no base ref given and no origin/main or main to compare with')" yes
 
 # 4. With no base ref, it compares with where HEAD meets main.
 repo nobase
+set_list "$DECISIONS" "$PAIRS $NEW_WAIT"
+commit "add a wait value to the list"
 gitc -C "$R" checkout -q -b topic
-edit "$LOOP" 's/every 20 or 10 minutes for 8 hours/every 10 minutes for 8 hours/'
+set_list "$DECISIONS" "$PAIRS"
 expect "no base ref compares with main's merge base" "$(validate)" 1
 expect "  and says which base it used" "$(has "comparing with $(cd "$R" && git rev-parse --short main), where HEAD meets main")" yes
-expect "  and names the dropped value" "$(has 'should include every 20 minutes for 8 hours for the wait')" yes
+expect "  and names the dropped value" "$(has "should include $(wait_text "$NEW_WAIT") for the wait")" yes
 
-# 5. A wait default change. The head moves every file to 15 minutes for 2 hours.
+# 5. A wait default change: the head moves every file from the current wait
+# default to a new one.
 change_wait() {
-  edit "$GOAL" 's/(\*\*default:\*\* every )10 minutes, for 1 hour$/\115 minutes, for 2 hours/'
-  edit "$LOOP" 's/every 10 minutes for 1 hour after the wait began/every 15 minutes for 2 hours after the wait began/'
-  edit "$README" 's/every 10 minutes for 1 hour/every 15 minutes for 2 hours/g'
-  edit "$README" 's/1-hour wait takes about 12 turns/2-hour wait takes about 24 turns/'
+  local old_m=${WAIT%%:*} old_h new_m=${NEW_WAIT%%:*} new_h=${NEW_WAIT#*:} sleeps
+  old_h=$(hours_text "${WAIT#*:}")
+  new_h=$(hours_text "$new_h")
+  sleeps=$(( (new_m + 9) / 10 ))
+  edit "$GOAL" "s/(\\*\\*default:\\*\\* every )$old_m minutes, for $old_h\$/\\1$new_m minutes, for $new_h/"
+  edit "$LOOP" "s/every $old_m minutes for $old_h after the wait began/every $new_m minutes for $new_h after the wait began/"
+  edit "$README" "s/every $old_m minutes for $old_h/every $new_m minutes for $new_h/g"
+  edit "$README" "s/[0-9]+-hour wait takes about [0-9]+ turns/${NEW_WAIT#*:}-hour wait takes about $(( ${NEW_WAIT#*:} * 60 * (sleeps + 1) / new_m )) turns/"
 }
 repo wait_kept
 b=$(base_sha)
 change_wait
-edit "$LOOP" 's/or every 10 minutes for 1 hour, for the wait/or every 10 minutes for 1 hour, or every 15 minutes for 2 hours, for the wait/'
+set_list "$DECISIONS" "$PAIRS $NEW_WAIT"
 expect "a wait default change that keeps the outgoing pair passes" "$(validate "$b")" 0
 repo wait_replaced
 b=$(base_sha)
 change_wait
-edit "$LOOP" 's/or every 10 minutes for 1 hour, for the wait/or every 15 minutes for 2 hours, for the wait/'
+set_list "$DECISIONS" "$(without "$WAIT" "$PAIRS") $NEW_WAIT"
 expect "a wait default change that replaces the outgoing pair fails" "$(validate "$b")" 1
-expect "  and names it" "$(has 'should include every 10 minutes for 1 hour for the wait')" yes
+expect "  and names it" "$(has "should include $(wait_text "$WAIT") for the wait")" yes
 expect "  and nothing else" "$(grep -c '^error:' "$T/out")" 1
 
 # 6. A base whose list can't be read is skipped with a note.
