@@ -1,0 +1,12 @@
+{
+  "name": "orca-schema-check",
+  "private": true,
+  "description": "Checks the agent loop's Orca change feed query against a pinned copy of Orca's GraphQL schema",
+  "type": "module",
+  "scripts": {
+    "check": "node check.mjs"
+  },
+  "dependencies": {
+    "graphql": "17.1.0"
+  }
+}

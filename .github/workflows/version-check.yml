@@ -44,6 +44,18 @@ jobs:
           git config --global user.email ci@example.com
           plugins/agent-loop/harness/tests/run.sh
 
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: tests/orca-schema/.node-version
+          cache: npm
+          cache-dependency-path: tests/orca-schema/package-lock.json
+
+      - name: Orca change feed query against Orca's pinned schema
+        working-directory: tests/orca-schema
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run check
+
       - name: Cold-review tests
         run: plugins/cold-review/tests/run.sh
 
