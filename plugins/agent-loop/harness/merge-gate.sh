@@ -314,7 +314,7 @@ if verdict=$("$HARNESS_DIR/review-verdict.sh" "$number" "$DIR" "$repo" 2>&1); th
     if { [ -n "$loop_review_running" ] || [ -n "$stale" ]; } && [ -n "$recent" ]; then
       fail "Check \"loop-review\" is $loop_review_failing on the PR, but its job hasn't finished on the latest review, which clears the PR's current changes. Run the gate again in a minute."
     elif [ -n "$loop_review_running" ]; then
-      fail "Check \"loop-review\" is $loop_review_failing on the PR, and its job, queued or running, hasn't finished on the latest review, which clears its current changes, in 10 minutes. The human re-runs or cancels the loop-review job and checks the repo's runners, or checks the repo's loop-review workflow against agent-loop's templates/ci/loop-review.yml; it's a gate file the loop can't change."
+      fail "Check \"loop-review\" is $loop_review_failing on the PR, and its job has been queued or running for more than 10 minutes since the latest review, which clears its current changes. The human re-runs or cancels the loop-review job and checks the repo's runners, or checks the repo's loop-review workflow against agent-loop's templates/ci/loop-review.yml; it's a gate file the loop can't change."
     elif [ -n "$stale" ]; then
       fail "Check \"loop-review\" is $loop_review_failing on the PR from before the latest review, which clears its current changes, and its job hasn't run on that review in 10 minutes. The human re-runs the loop-review job, or checks the repo's loop-review workflow against agent-loop's templates/ci/loop-review.yml; it's a gate file the loop can't change."
     else
