@@ -1806,7 +1806,7 @@ if [ "$code" = 0 ] && [ "$out" = 'answers changed after 0m
 [{"number":12,"stateReason":"COMPLETED"}]' ] && [ "$reads" = 3 ]; then ok; else bad "wait-answers: keeps reading while nothing changes, then prints the new result (exit $code, $reads reads)" "$out"; fi
 waita '[]' 0 --seen '[]'
 if [ "$code" = 3 ] && [ "$out" = "answers unchanged after 0m" ] && [ "$reads" = 1 ]; then ok; else bad "wait-answers: the time runs out with nothing new (exit $code, $reads reads)" "$out"; fi
-# A decision the parent is still applying stays listed: only a different list wakes it.
+# A decision the parent is still applying stays listed: only a new entry wakes it.
 waita '12
 12
 12 14' 60 --seen '12
@@ -1822,6 +1822,24 @@ fail
 if [ "$code" = 0 ] && [ "$reads" = 4 ]; then ok; else bad "wait-answers: a failed read is tried again (exit $code, $reads reads)" "$out"; fi
 waita 'fail' 60 --seen '[]'
 if [ "$code" = 2 ] && printf '%s' "$out" | grep -q 'failed three times in a row: HTTP 502' && [ "$reads" = 3 ]; then ok; else bad "wait-answers: a read that fails three times in a row exits 2 (exit $code, $reads reads)" "$out"; fi
+# Only an entry --seen lacks wakes the parent: a JSON read is compared by
+# value, so a retyped --seen or a decision a round marked read dropping out
+# doesn't wake it, but a new decision or a new state does.
+waita '[{"stateReason":"COMPLETED","number":12}]
+[]
+[{"number":14,"stateReason":"COMPLETED"}]' 60 --seen '[{"number": 12, "stateReason": "COMPLETED"}]'
+if [ "$code" = 0 ] && [ "$out" = 'answers changed after 0m
+[{"number":14,"stateReason":"COMPLETED"}]' ] && [ "$reads" = 3 ]; then ok; else bad "wait-answers: a retyped --seen or an entry dropping out isn't new; a new entry is (exit $code, $reads reads)" "$out"; fi
+waita '[{"number":12,"stateReason":"NOT_PLANNED"}]' 60 --seen '[{"number":12,"stateReason":"COMPLETED"}]'
+if [ "$code" = 0 ] && [ "$reads" = 1 ]; then ok; else bad "wait-answers: an entry whose state changed is new (exit $code, $reads reads)" "$out"; fi
+waita '[]' 0 --seen ''
+if [ "$code" = 3 ]; then ok; else bad "wait-answers: an empty --seen counts as [] against a JSON read (exit $code)" "$out"; fi
+# A read that isn't JSON is compared line by line, backslashes and all.
+waita '12' 0 --seen '12
+14'
+if [ "$code" = 3 ]; then ok; else bad "wait-answers: a line dropping out isn't new (exit $code)" "$out"; fi
+waita 'a\tb' 0 --seen 'a\tb'
+if [ "$code" = 3 ]; then ok; else bad "wait-answers: a line with a backslash matches itself (exit $code)" "$out"; fi
 for args in "" "--seen" "--seen x"; do
   # shellcheck disable=SC2086 # each case is a word list on purpose
   out=$("$HARNESS/wait-answers.sh" $args 2>&1); code=$?
