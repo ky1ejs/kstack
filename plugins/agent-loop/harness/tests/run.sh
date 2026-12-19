@@ -2226,6 +2226,65 @@ hook 2 "remove the event log" "$(bash_in "rm $RUN/events.jsonl")"
 hook 0 "read the event log" "$(bash_in "jq -c . $RUN/events.jsonl")"
 hook 0 "write scratch in the run folder" "$(file_in Write "$RUN/work/brief.md")"
 
+# Writes the segment pass missed (issue 142): a relative path after cd, dd's
+# of=, an interpreter's own write, a glob, a variable, a path with a space,
+# mkdir or touch on the state, and an export command set in the command.
+hook 2 "remove the run id by a relative path after cd" "$(bash_in "cd $RUN && rm run-id")"
+hook 2 "remove the event log after two relative cds" "$(bash_in "cd .git && cd loop/runs/goal && rm -f events.jsonl")"
+hook 2 "remove the run folder by a relative path after cd" "$(bash_in "cd .git/loop/runs && rm -rf goal")"
+hook 2 "remove the run id after a cd to a variable" "$(bash_in 'cd "$RUN_DIR" && rm run-id')"
+hook 2 "append to the event log after cd" "$(bash_in "cd '$RUN' && echo x >> events.jsonl")"
+hook 2 "overwrite the run id with dd of=" "$(bash_in "dd if=/dev/null of=$RUN/run-id")"
+hook 2 "write the event log from python3 -c" "$(bash_in "python3 -c 'open(\"$RUN/events.jsonl\",\"a\").write(\"x\")'")"
+hook 2 "write the run id from node -e" "$(bash_in "node -e 'require(\"fs\").writeFileSync(\"$RUN/run-id\",\"x\")'")"
+hook 2 "write the run id from a python heredoc" "$(bash_in "python3 - <<'PY'
+open('$RUN/run-id','w').write('x')
+PY")"
+hook 2 "write the event log through a glob redirect" "$(bash_in "echo '{}' > $RUN/events.json*")"
+hook 2 "write the event log through a ? glob redirect" "$(bash_in "echo '{}' > $RUN/events.json?")"
+hook 2 "remove the run id by a glob" "$(bash_in "rm $RUN/run-*")"
+hook 2 "remove the run folder's state by a folder glob" "$(bash_in "rm -rf .git/loop/*")"
+hook 2 "empty each run id file in a loop over a glob" "$(bash_in "for f in $RUN/run-id*; do : > \"\$f\"; done")"
+hook 2 "remove the run id through a variable set in the command" "$(bash_in "F=$RUN/run-id; rm \"\$F\"")"
+hook 2 "remove the run id under a variable folder" "$(bash_in 'rm "$RUN_DIR/run-id"')"
+hook 2 "remove the event log under a braced variable folder" "$(bash_in 'rm ${RUN_DIR}/events.jsonl')"
+hook 2 "remove the event logs by a glob under a variable" "$(bash_in 'rm "$RUN_DIR"/events*.jsonl')"
+hook 2 "copy a file named run-id into the run folder" "$(bash_in "cp /tmp/run-id $RUN/")"
+hook 2 "make a lock folder at the run id's lock" "$(bash_in "mkdir $RUN/.run-id.lock.d")"
+hook 2 "make a folder at the run id's old lock name" "$(bash_in "mkdir $RUN/run-id.lock")"
+hook 2 "touch the run id's lock" "$(bash_in "touch $RUN/.run-id.lock")"
+hook 2 "write the run id's lock with a file tool" "$(file_in Write "$RUN/.run-id.lock")"
+hook 2 "set an export command inline on run-export.sh" "$(bash_in "AGENT_LOOP_RUN_EXPORT='sh ./upload.sh' $HARNESS/run-export.sh --reason manual")"
+hook 2 "export an export command before run-export.sh" "$(bash_in "export AGENT_LOOP_RUN_EXPORT='true'; $HARNESS/run-export.sh")"
+hook 2 "set an export command through env" "$(bash_in "env AGENT_LOOP_RUN_EXPORT='true' $HARNESS/run-export.sh")"
+hook 0 "read the run id after cd" "$(bash_in "cd $RUN && cat run-id")"
+hook 0 "remove scratch after a cd into the run's work folder" "$(bash_in "cd $RUN/work && rm -f brief.md")"
+hook 0 "remove a file named run-id elsewhere after cd" "$(bash_in "cd $WORK && rm -f run-id")"
+hook 0 "list the run folder by a glob" "$(bash_in "ls $RUN/*")"
+hook 0 "remove everything a glob in the repo's top folder names" "$(bash_in 'rm -rf ./*')"
+hook 0 "copy everything under a variable folder" "$(bash_in 'cp "$TMPDIR"/* /tmp/x')"
+hook 0 "copy a file into the run's work folder" "$(bash_in "cp a.txt $RUN/work/")"
+hook 0 "a PR body that names the export variable" "$(bash_in "gh pr create --title t --body \"AGENT_LOOP_RUN_EXPORT='x' is the human's\"")"
+hook 0 "run-export.sh with the export variable unset" "$(bash_in "env -u AGENT_LOOP_RUN_EXPORT $HARNESS/run-export.sh --reason manual")"
+
+# The same with a space in the repo's path: quotes keep the path whole.
+SP="$WORK/space repo"
+git init -q -b main "$SP"
+mkdir -p "$SP/.git/loop/runs/goal/work"
+cp "$RUN/GOAL.md" "$SP/.git/loop/runs/goal/GOAL.md"
+echo "$SP/.git/loop/runs/goal" > "$SP/.git/loop/active"
+SPRUN="$SP/.git/loop/runs/goal"
+hook 2 "space in the path: remove the run id" "$(bash_in "rm -f \"$SPRUN/run-id\"" "$SP")"
+hook 2 "space in the path: append to the event log" "$(bash_in "echo x >> \"$SPRUN/events.jsonl\"" "$SP")"
+hook 2 "space in the path: overwrite GOAL.md" "$(bash_in "echo '# x' > \"$SPRUN/GOAL.md\"" "$SP")"
+hook 2 "space in the path: edit GOAL.md with sed" "$(bash_in "sed -i 's/a/b/' '$SPRUN/GOAL.md'" "$SP")"
+hook 2 "space in the path: remove the run folder" "$(bash_in "rm -rf \"$SP/.git/loop\"" "$SP")"
+hook 2 "space in the path: cd, then remove the run id" "$(bash_in "cd \"$SPRUN\" && rm run-id" "$SP")"
+hook 2 "space in the path: dd of=" "$(bash_in "dd if=/dev/null of=\"$SPRUN/run-id\"" "$SP")"
+hook 0 "space in the path: read the run id" "$(bash_in "cat \"$SPRUN/run-id\"" "$SP")"
+hook 0 "space in the path: write scratch in the work folder" "$(bash_in "echo x > \"$SPRUN/work/brief.md\"" "$SP")"
+rm -rf "$SP"
+
 # run-export.sh with no export set up: records the stop, exports nothing.
 before=$(wc -l < "$EV")
 out=$(cd "$REPO" && env -u AGENT_LOOP_RUN_EXPORT "$HARNESS/run-export.sh" --reason waiting 2>&1); code=$?
@@ -2328,7 +2387,7 @@ hook 2 "remove an earlier run's event log" "$(bash_in "rm $RUN/events.$old_id.js
 # A lock held by a script that was then killed doesn't stop the next run
 # getting its own id: the system frees it.
 mid_id=$(head -n 1 "$RUN/run-id")
-perl -MFcntl=:flock -e 'open(F, ">>", shift) or die; flock(F, LOCK_EX) or die; sleep 30' "$RUN/run-id.lock" &
+perl -MFcntl=:flock -e 'open(F, ">>", shift) or die; flock(F, LOCK_EX) or die; sleep 30' "$RUN/.run-id.lock" &
 holder=$!
 sleep 1
 kill -9 "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
@@ -2342,7 +2401,7 @@ else bad "a lock whose holder was killed doesn't keep the earlier run's id" "mid
 
 # A lock still held is waited on for at most 2 seconds and never taken over:
 # the call goes on with the id as it stands.
-perl -MFcntl=:flock -e 'open(F, ">>", shift) or die; flock(F, LOCK_EX) or die; sleep 6' "$RUN/run-id.lock" &
+perl -MFcntl=:flock -e 'open(F, ">>", shift) or die; flock(F, LOCK_EX) or die; sleep 6' "$RUN/.run-id.lock" &
 holder=$!
 sleep 1
 echo "$RUN" > "$REPO/.git/loop/active"
@@ -2409,8 +2468,57 @@ np_id=$(bash -c '
   command() { case "${2-}" in perl|flock) return 1 ;; esac; builtin command "$@"; }
   mkdir() { case "$1" in *.lock.d) : > "$used" ;; esac; builtin command mkdir "$1"; }
   al_run_id' sh "$HARNESS/lib.sh" "$RUN" "$REPO/.git/loop/active" "$WORK/np-used" 2>/dev/null)
-if [ -n "$np_id" ] && [ "$np_id" != "$np_prev" ] && [ -f "$RUN/run-id.$np_prev" ] && [ -f "$WORK/np-used" ] && [ ! -e "$RUN/run-id.lock.d" ]; then ok
+if [ -n "$np_id" ] && [ "$np_id" != "$np_prev" ] && [ -f "$RUN/run-id.$np_prev" ] && [ -f "$WORK/np-used" ] && [ ! -e "$RUN/.run-id.lock.d" ]; then ok
 else bad "without perl or flock a lock folder serves and is removed" "prev $np_prev now $np_id; $(ls "$RUN")"; fi
+
+# Without perl, the flock command holds the lock (issue 146): a held lock is
+# waited on and kept, and a free one is taken through flock, not a folder.
+if command -v flock >/dev/null 2>&1; then
+  no_perl() {
+    bash -c '
+      # shellcheck source=../lib.sh
+      . "$1"
+      AL_RUN_DIR=$2 AL_MARKER=$3 used=$4
+      command() { case "${2-}" in perl) return 1 ;; esac; builtin command "$@"; }
+      flock() { printf "%s\n" "$*" >> "$used"; builtin command flock "$@"; }
+      mkdir() { case "$1" in *.lock.d) echo folder >> "$used" ;; esac; builtin command mkdir "$1"; }
+      al_run_id' sh "$HARNESS/lib.sh" "$RUN" "$REPO/.git/loop/active" "$WORK/fl-used" 2>/dev/null
+  }
+  fl_prev=$(head -n 1 "$RUN/run-id")
+  perl -MFcntl=:flock -e 'open(F, ">>", shift) or die; flock(F, LOCK_EX) or die; sleep 6' "$RUN/.run-id.lock" &
+  holder=$!
+  sleep 1
+  echo "$RUN" > "$REPO/.git/loop/active"
+  rm -f "$WORK/fl-used"
+  t0=$(date +%s)
+  fl_id=$(no_perl)
+  t1=$(date +%s)
+  if [ "$fl_id" = "$fl_prev" ] && [ "$(head -n 1 "$RUN/run-id")" = "$fl_prev" ] && [ $((t1 - t0)) -ge 2 ] && [ $((t1 - t0)) -le 5 ]; then ok
+  else bad "without perl, a lock held through flock is waited on, not taken over" "prev $fl_prev now $fl_id; $((t1 - t0))s; $(cat "$WORK/fl-used" 2>/dev/null)"; fi
+  kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+  rm -f "$WORK/fl-used"
+  fl_id=$(no_perl)
+  if [ -n "$fl_id" ] && [ "$fl_id" != "$fl_prev" ] && [ -f "$RUN/run-id.$fl_prev" ] \
+    && grep -q -- "$RUN/.run-id.lock" "$WORK/fl-used" 2>/dev/null && ! grep -qx folder "$WORK/fl-used"; then ok
+  else bad "without perl the flock command takes the lock" "prev $fl_prev now $fl_id; $(cat "$WORK/fl-used" 2>/dev/null); $(ls -a "$RUN")"; fi
+else
+  echo "skip: no flock command, so the flock lock path isn't tested here"
+fi
+
+# The lock's name doesn't match the run-id.<old id> glob an export may use
+# for earlier runs' ids, and a lock 0.15.36 left at run-id.lock is cleared.
+: > "$RUN/run-id.lock"
+sleep 1
+echo "$RUN" > "$REPO/.git/loop/active"
+(cd "$REPO" && env -u AGENT_LOOP_RUN_EXPORT "$HARNESS/run-export.sh" --reason waiting >/dev/null 2>&1)
+olds=""
+for f in "$RUN"/run-id.*; do
+  [ -e "$f" ] || continue
+  o=${f##*/run-id.}
+  case "$o" in goal-[0-9]*T[0-9]*Z-*) ;; *) olds="$olds $o" ;; esac
+done
+if [ -z "$olds" ] && [ -e "$RUN/.run-id.lock" ] && [ ! -e "$RUN/run-id.lock" ]; then ok
+else bad "run-id.* names only earlier runs' ids; the lock is .run-id.lock" "$olds; $(ls -a "$RUN")"; fi
 
 out=$("$HARNESS/run-export.sh" --bogus 2>&1); code=$?
 if [ "$code" = 64 ]; then ok; else bad "run-export refuses an unknown argument (exit $code)" "$out"; fi

@@ -7,7 +7,9 @@
 #   - read or write credential files
 #   - write a gate workflow (loop-review.yml and GOAL.md's "- gate-workflow:"
 #     files), another CI system's config, agent hook settings, or the run's
-#     GOAL.md and active marker, or remove a folder that holds them
+#     GOAL.md, active marker, run id, its lock or event log, or remove a
+#     folder that holds them (check_run_state reads these with quotes and cd)
+#   - set AGENT_LOOP_RUN_EXPORT, the command run-export.sh runs
 #   - write or push workflow content that could pass the loop's own gate
 #     (lib.sh: al_workflow_risks), or push a branch that changes a gate file
 #   - match a "- deny: <regex>" line in the run's GOAL.md
@@ -208,7 +210,7 @@ is_protected_path() {
     is_new_goal_file "$1" || return 0
   fi
   a=$(abs_path "$1")
-  case "$a" in "$AL_RUN_DIR/GOAL.md"|"$AL_RUN_DIR"/run-id*|"$AL_RUN_DIR"/events*.jsonl|"$COMMON/loop/active") return 0 ;; esac
+  case "$a" in "$AL_RUN_DIR/GOAL.md"|"$AL_RUN_DIR"/run-id*|"$AL_RUN_DIR"/.run-id*|"$AL_RUN_DIR"/events*.jsonl|"$COMMON/loop/active") return 0 ;; esac
   return 1
 }
 
@@ -2282,6 +2284,293 @@ api_reply() {
   esac
 }
 
+# --- run state, read the way the shell splits words (issue 142) ---------------
+#
+# The segment pass drops quotes and reads each path from the hook's folder, so
+# a path with a space in it, a relative path after cd, a glob or a path built
+# from a variable got past it. check_run_state reads the command again with
+# SCAN_AWK, one command at a time, and refuses a write to the run's state
+# (GOAL.md, the marker, run-id and its lock, events.jsonl, an earlier run's
+# moved-aside copies) when a word may name it:
+#   - a path read from the hook's folder and from each folder a cd or pushd
+#     earlier in the command moves to, quotes and spaces kept
+#   - a glob, matched one folder at a time as the shell would (a * doesn't
+#     reach a dot file); braces count as *
+#   - a word with a variable, a substitution or a cd the hook can't read
+#     before it: by its last part alone, so $RUN/run-id or ${D}/events*.jsonl
+#     counts, and $D or $D/* (anything) doesn't
+#   - the value after key= (dd's of=, --output=, an assignment), and each
+#     quoted or bracketed part of a word (an interpreter's open("<path>"))
+# A word that may name the state counts as the segment pass's protected
+# mention, so with anything in the command that can write it is refused. A
+# redirect to it, and mkdir or touch on it, are refused on their own. A word
+# that may name a folder holding the state is refused in a command that
+# removes or moves (rm, rmdir, unlink, mv, shred, find -delete or -exec).
+# Setting AGENT_LOOP_RUN_EXPORT in a command is refused: run-export.sh runs
+# that command with sh -c, out of the hook's sight.
+# Still out of reach: a variable set in an earlier command or the
+# environment ($F alone), a path an interpreter builds (os.path.join), a
+# command inside a quoted sh -c string with a space in its path, and folder
+# flags such as git -C or tar -C. AGENTS.md: "Reviewing a harness change".
+
+# The names in the run folder that are the harness's, with a stand-in for an
+# earlier run's id, so a glob or a variable's last part can be matched
+# against them.
+RS_NAMES="GOAL.md
+run-id
+run-id.x
+.run-id.lock
+.run-id.lock.d
+events.jsonl
+events.x.jsonl"
+# A command is read again only when it holds one of these, a cd or a removal,
+# the run folder's name or the export variable. rs_tail_kind's own list is
+# the same: a glob or a variable's last part counts only with one in it.
+RS_STEMS='GOAL|run|-id|event|json|\.md|lock'
+RS_FILES=$(printf '%s\n' "$RS_NAMES" | sed "s#^#$(printf '%s' "$AL_RUN_DIR" | sed 's/[#&\\]/\\&/g')/#"; printf '%s\n' "$COMMON/loop/active")
+RS_BASES=""
+RS_CD_UNKNOWN=0
+
+# abs_from <folder> <path>: abs_path read from another folder.
+abs_from() {
+  local CWD=$1
+  abs_path "$2"
+}
+
+# glob_names <pattern> <path> <file|dir>: the absolute pattern, read as the
+# shell reads a glob one folder at a time, matches the path (file) or the path
+# or a folder above it (dir).
+glob_names() {
+  local IFS=/ i=0 p q
+  local -a pc sc
+  # shellcheck disable=SC2206 # split at / on purpose; set -f is on
+  pc=($1)
+  # shellcheck disable=SC2206
+  sc=($2)
+  if [ "$3" = file ]; then
+    [ "${#pc[@]}" = "${#sc[@]}" ] || return 1
+  else
+    [ "${#pc[@]}" -le "${#sc[@]}" ] || return 1
+  fi
+  while [ "$i" -lt "${#pc[@]}" ]; do
+    p=${pc[$i]}
+    q=${sc[$i]}
+    case "$q" in .*) case "$p" in .*) ;; *) return 1 ;; esac ;; esac
+    # shellcheck disable=SC2254 # $p is a pattern on purpose
+    case "$q" in $p) ;; *) return 1 ;; esac
+    i=$((i + 1))
+  done
+  return 0
+}
+
+# rs_glob <word>: the word with each {...} made a *.
+rs_glob() { printf '%s' "$1" | sed -E 's/[{][^}]*[}]/*/g'; }
+
+# rs_tail_kind <text>: file when the text's last part, a name or a pattern,
+# may be one of the run's state files.
+rs_tail_kind() {
+  local last n
+  case "$1" in */loop/active|loop/active) echo file; return ;; esac
+  last=${1##*/}
+  [ -n "$last" ] || return 0
+  case "$last" in
+    *'*'*|*'?'*|*'['*|*'{'*)
+      case "$last" in *GOAL*|*run*|*-id*|*event*|*json*|*.md*|*lock*) ;; *) return 0 ;; esac ;;
+  esac
+  last=$(rs_glob "$last")
+  while IFS= read -r n; do
+    # shellcheck disable=SC2254 # $last is a pattern on purpose
+    case "$n" in $last) echo file; return ;; esac
+  done <<RS_EOF
+$RS_NAMES
+RS_EOF
+}
+
+# rs_kind <word>: file when the word may name a run-state file, dir when it
+# may name a folder that holds one, nothing otherwise.
+rs_kind() {
+  local w=$1 t b a f dir=0
+  case "$w" in ''|-*) return 0 ;; esac
+  case "$w" in
+    *'$'*|*'`'*)
+      t=${w##*[\$\`]}
+      case "$t" in
+        '{'*) t=${t#*\}} ;;
+        '('*) t=${t##*\)} ;;
+        *) t=$(printf '%s' "$t" | sed -E 's/^([A-Za-z_][A-Za-z0-9_]*|[0-9@*#?!$-])//') ;;
+      esac
+      rs_tail_kind "$t"
+      return ;;
+  esac
+  while IFS= read -r b; do
+    [ -n "$b" ] || continue
+    a=$(abs_from "$b" "$w")
+    case "$w" in
+      *'*'*|*'?'*|*'['*|*'{'*)
+        a=$(rs_glob "$a")
+        while IFS= read -r f; do
+          if glob_names "$a" "$f" file; then echo file; return; fi
+          glob_names "$a" "$f" dir && dir=1
+        done <<RS_EOF
+$RS_FILES
+RS_EOF
+        ;;
+      *)
+        if is_protected_path "$a"; then echo file; return; fi
+        holds_run_state "$a" && dir=1 ;;
+    esac
+    # A path from / or ~ reads the same from every folder.
+    case "$w" in /*|"~"*) break ;; esac
+  done <<RS_EOF
+$RS_BASES
+RS_EOF
+  # After a cd the hook can't read, a relative path counts by its name.
+  if [ "$RS_CD_UNKNOWN" = 1 ]; then
+    case "$w" in /*|"~"*) ;; *) t=$(rs_tail_kind "/$w"); [ -n "$t" ] && { echo "$t"; return; } ;; esac
+  fi
+  [ "$dir" = 0 ] || echo dir
+}
+
+# rs_parts <word>: the word, its value after key=, and its parts between
+# quotes, brackets, commas and = (an interpreter's code), one per line.
+rs_parts() {
+  printf '%s\n' "$1"
+  case "$1" in *=*) printf '%s\n' "${1#*=}" ;; esac
+  # shellcheck disable=SC2020 # one character for one, on purpose
+  case "$1" in
+    *[\"\'\(\),\;=]*) printf '%s\n' "$1" | tr "\"'(),;=" '\n\n\n\n\n\n\n' | grep -v '^$' ;;
+  esac
+}
+
+# rs_cmd <words>: one command's words from SCAN_AWK ("<kind> TAB <flags> TAB
+# :<escaped word>" per line), checked with the folders known so far.
+rs_cmd() {
+  local line k w name="" cdt="" cdset=0 cdexp=0 remover=0 maker=0 copier=0 assign=1 kind p into=0 named=0 i=0 n=0 last
+  local -a ks fls ws
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    ks[n]=${line%%"$TAB"*}
+    line=${line#*"$TAB"}
+    fls[n]=${line%%"$TAB"*}
+    w=${line#*"$TAB"}
+    case "$w" in *\\*) w=$(unesc "$w") ;; *) w=${w#:} ;; esac
+    ws[n]=$w
+    n=$((n + 1))
+  done <<RS_EOF
+$1
+RS_EOF
+  while [ "$i" -lt "$n" ]; do
+    k=${ks[$i]}
+    w=${ws[$i]}
+    i=$((i + 1))
+    [ "$k" = W ] || continue
+    # Any word, not only the first, for a command behind sudo, xargs or env.
+    case "${w##*/}" in
+      rm|rmdir|unlink|mv|shred|-delete|-exec|-execdir|-ok) remover=1 ;;
+      mkdir|touch|mkfifo) maker=1 ;;
+      cp|install|ln|rsync|ditto) copier=1 ;;
+    esac
+    case "$w" in
+      AGENT_LOOP_RUN_EXPORT=*|AGENT_LOOP_RUN_EXPORT+=*)
+        case "$assign:$name" in
+          1:*|*:export|*:env|*:declare|*:typeset|*:local|*:readonly)
+            al_add_reason "The run's export command (AGENT_LOOP_RUN_EXPORT) is the human's: run-export.sh runs it out of the hard stops' sight. Run harness/run-export.sh with the environment the session started with." ;;
+        esac ;;
+    esac
+    if [ -z "$name" ]; then
+      case "$w" in
+        *=*) case "${w%%=*}" in ''|*[!A-Za-z0-9_+]*) ;; *) continue ;; esac ;;
+        sudo|command|builtin|nohup|time|exec|xargs) continue ;;
+      esac
+      assign=0
+      name=${w##*/}
+      continue
+    fi
+    case "$name:$cdset" in
+      cd:0|pushd:0)
+        case "$w" in
+          -) cdset=1; cdexp=1 ;;
+          -*) ;;
+          *) cdset=1; cdt=$w; case "${fls[$((i - 1))]}" in 1?) cdexp=1 ;; esac ;;
+        esac ;;
+    esac
+  done
+  last=$(printf '%s\n' "$RS_BASES" | tail -n 1)
+  i=0
+  while [ "$i" -lt "$n" ]; do
+    k=${ks[$i]}
+    w=${ws[$i]}
+    i=$((i + 1))
+    case "$k:$w" in W:-*) continue ;; esac
+    # Only a word that may matter is resolved, so a long command stays fast.
+    if [ "$remover$copier" = 00 ] && [ "$k" = W ]; then
+      case "$w" in
+        *GOAL*|*run*|*-id*|*event*|*json*|*.md*|*lock*|*active*|*'*'*|*'?'*|*'['*|*'{'*|*'$'*|*'`'*) ;;
+        *) continue ;;
+      esac
+    fi
+    while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      kind=$(rs_kind "$p")
+      case "$kind" in
+        file)
+          if [ "$k" != W ]; then
+            al_add_reason "A redirect that writes the loop run's state ($p)."
+          elif [ "$maker" = 1 ]; then
+            al_add_reason "Making or touching the loop run's state ($p)."
+          else
+            PROTECTED_MENTION=1
+          fi ;;
+        dir)
+          [ "$remover" = 1 ] && al_add_reason "Removing or moving the loop run's state ($p)."
+          if [ "$k" = W ] && [ "$copier" = 1 ] && [ "$(abs_from "$last" "$p")" = "$AL_RUN_DIR" ]; then into=1; fi ;;
+      esac
+      # A file copied into the run folder keeps its own name.
+      if [ "$k" = W ] && [ "$copier" = 1 ] && [ -n "$(rs_tail_kind "/${p##*/}")" ]; then named=1; fi
+    done <<RS_EOF
+$(rs_parts "$w")
+RS_EOF
+  done
+  if [ "$into" = 1 ] && [ "$named" = 1 ]; then
+    al_add_reason "Copying or moving a file named like the run's state into the run folder."
+  fi
+  # The folder the next commands run in.
+  case "$name" in
+    cd|pushd)
+      if [ "$cdexp" = 1 ]; then
+        RS_CD_UNKNOWN=1
+      else
+        [ "$cdset" = 1 ] || cdt=$HOME
+        RS_BASES="$RS_BASES
+$(abs_from "$last" "$cdt")"
+      fi ;;
+  esac
+}
+
+# check_run_state: every command in the text, in order, through rs_cmd.
+check_run_state() {
+  local line k idx prev="" buf=""
+  printf '%s\n' "$TEXT" | grep -Eq -- "$RS_STEMS|active|loop|AGENT_LOOP_RUN_EXPORT|$(basename "$AL_RUN_DIR" | sed 's/[][\.*^$+?(){}|/]/\\&/g')|(^|[^[:alnum:]_-])(cd|pushd|rm|rmdir|unlink|mv|shred|find)([[:space:]]|\$)" || return 0
+  scan_text || return 0
+  RS_BASES=$CWD
+  RS_CD_UNKNOWN=0
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    k=${line%%"$TAB"*}
+    line=${line#*"$TAB"}
+    idx=${line%%"$TAB"*}
+    if [ -n "$prev" ] && [ "$idx" != "$prev" ]; then
+      rs_cmd "$buf"
+      buf=""
+    fi
+    prev=$idx
+    buf="$buf$k$TAB${line#*"$TAB"}$NL"
+  done <<RS_EOF
+$(scan_lines "\$1 == \"W\" || \$1 == \"R\" || \$1 == \"A\" { print }")
+RS_EOF
+  [ -z "$buf" ] || rs_cmd "$buf"
+}
+
 # Words that can write a file. With a protected path in the same command, the
 # command is refused.
 WRITE_WORDS_RE='rm|rmdir|mv|cp|tee|truncate|ln|chmod|chown|install|dd|unlink|rsync|patch|sed|awk|perl|ruby|node|python[0-9.]*|find|checkout|restore|apply'
@@ -2413,7 +2702,10 @@ $(credential_words "$ws")
 CRED_EOF
   # Only a word that names a protected file, or ends like the run's GOAL.md,
   # marker, run id or event log, can be one once resolved.
-  for w in $(printf '%s\n' "$ws" | grep -E -- "$PROTECTED_RE|GOAL\.md\$|active\$|run-id[^/]*\$|events[^/]*\.jsonl\$"); do
+  # A word is also cut at , and =, so dd's of=<path> and an interpreter's
+  # open("<path>","w") name the path itself.
+  # shellcheck disable=SC2020 # one character for one, on purpose
+  for w in $(printf '%s\n' "$ws" | tr ',=' '\n\n' | grep -E -- "$PROTECTED_RE|GOAL\.md\$|active\$|run-id[^/]*\$|events[^/]*\.jsonl\$"); do
     is_protected_path "$w" && protected=1
   done
   # Words such as open(".github/workflows/x.yml","w") hold a path among
@@ -2485,6 +2777,8 @@ $(segments "$TEXT")
 SEG_EOF
   # A second read of each gh api call, with quotes (check_scanned_api).
   if [ "$CHECKED_API" != "$NL" ] && scan_text; then check_scanned_api; fi
+  # A second read for the run's state, with quotes and cd (check_run_state).
+  check_run_state
 
   # A protected path anywhere in the command, with anything that can write
   # anywhere in it. Reading one with cat, grep or git passes.
