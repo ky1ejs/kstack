@@ -1287,6 +1287,14 @@ no_status_warning "double-quoted key and value" '    permissions:\n      "checks
 fix_file .github/workflows/notes.yml 'on: push\npermissions:\n  contents: read\njobs:\n  status:\n    permissions: { contents: read } # statuses: write\n    steps:\n      - run: gh api repos/o/r/statuses/x -f context=loop-review\n'
 expect "a commented-out statuses: write" 0 "$G" --repo o/r
 expect_out "still warns about a check only a comment could set" "warning: required check loop-review:"
+no_status_warning "permissions: write-all" '    permissions: write-all'
+# A name that holds write-all, or a key inside a run string, grants nothing.
+fix_file .github/workflows/notes.yml 'on: push\npermissions:\n  contents: read\njobs:\n  rewrite-all-docs:\n    name: rewrite-all-docs\n    steps:\n      - name: rewrite-all\n        run: gh api repos/o/r/statuses/x -f context=loop-review\n'
+expect "a job and step named rewrite-all-docs" 0 "$G" --repo o/r
+expect_out "still warns when only a name holds write-all" "warning: required check loop-review:"
+fix_file .github/workflows/notes.yml 'on: push\npermissions:\n  contents: read\njobs:\n  status:\n    steps:\n      - run: echo "checks: write" && gh api repos/o/r/statuses/x -f context=loop-review\n'
+expect "checks: write inside a run string" 0 "$G" --repo o/r
+expect_out "still warns when only a run string says checks: write" "warning: required check loop-review:"
 fix 'repos/o/r/contents/.github/workflows?ref=main' '[]'
 expect "no review gate workflow" 0 "$G" --repo o/r
 expect_out "says to copy the review gate" "warning: required check review-gate: no workflow on main seems to produce it, so every pull request waits for it; copy the review gate's workflows"

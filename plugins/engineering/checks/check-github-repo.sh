@@ -232,8 +232,13 @@ WORD_AWK='{ s = $0; while ((i = index(s, w)) > 0) { b = substr(s, i - 1, 1); a =
 
 # A permissions entry that lets a workflow write statuses or check runs, in
 # block style (statuses: write), flow style ({ statuses: write }) or with a
-# quoted key or value ('write', "write"), or write-all.
-STATUS_WRITE_RE='(^|[[:space:]{,])["'"'"']?(statuses|checks)["'"'"']?[[:space:]]*:[[:space:]]*["'"'"']?write([^-[:alnum:]_]|$)|write-all'
+# quoted key or value ('write', "write"), or permissions: write-all. The key must
+# open its line or sit in a flow mapping that opens the line or follows
+# permissions:, so a key inside a string (run: echo "checks: write") or a name
+# that holds write-all (rewrite-all-docs) doesn't count.
+STATUS_Q="[\"']?"
+STATUS_PERM="${STATUS_Q}permissions${STATUS_Q}[[:space:]]*:[[:space:]]*"
+STATUS_WRITE_RE="^[[:space:]]*((${STATUS_PERM})?[{]([^}]*,)?[[:space:]]*)?${STATUS_Q}(statuses|checks)${STATUS_Q}[[:space:]]*:[[:space:]]*${STATUS_Q}write([^-[:alnum:]_]|\$)|^[[:space:]]*${STATUS_PERM}${STATUS_Q}write-all${STATUS_Q}[[:space:]]*\$"
 
 # unproduced_checks <required checks JSON>: the contexts of required checks that
 # no workflow in $WORK/wf/ seems to produce, one per line, each followed by a tab
