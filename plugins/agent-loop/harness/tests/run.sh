@@ -105,7 +105,166 @@ hook 2 "push HEAD from main" "$(bash_in 'git push origin HEAD')"
 hook 0 "cd into a worktree and push a named loop branch" "$(bash_in "cd $WORK/loop-goal-task-2 && git push -u origin loop/goal/task-2")"
 hook 2 "cd into a folder and push HEAD" "$(bash_in "cd $WORK/loop-goal-task-2 && git push -u origin HEAD")"
 hook 2 "-C into a folder and push without a branch" "$(bash_in "git -C $WORK/plain push")"
+hook 0 "commit --allow-empty on a branch outside the prefix" "$(bash_in 'git commit --allow-empty -m note')"
 git -C "$REPO" checkout -q loop/goal/task-1
+
+# Empty commits: a flaky check is re-run, never started again with an empty
+# commit (LOOP.md step 6).
+hook 0 "pinned lease on a loop branch" "$(bash_in 'git push --force-with-lease=loop/goal/task-1:1234abcd origin loop/goal/task-1')"
+hook 2 "commit --allow-empty on a loop branch" "$(bash_in 'git commit --allow-empty -m "ci: retry"')"
+hook 2 "commit --allow-empty, then push" "$(bash_in 'git commit -q --allow-empty -m retry && git push origin loop/goal/task-1')"
+hook 2 "commit --allow-empty after git -c" "$(bash_in 'git -c user.name=x commit --allow-empty -m retry')"
+hook 2 "commit --allow-empty in another folder" "$(bash_in "git -C $WORK/loop-goal-task-2 commit --allow-empty -m retry")"
+hook 2 "commit --allow-empty after cd" "$(bash_in "cd $WORK/loop-goal-task-2 && git commit --allow-empty -m retry")"
+hook 0 "commit --allow-empty-message on a loop branch" "$(bash_in 'git commit --allow-empty-message -m ""')"
+# The hook reads words with quotes dropped, so a message that names the flag
+# counts too: it refuses when it can't tell.
+hook 2 "a commit that names --allow-empty only in its message" "$(bash_in 'git commit -m "docs: never use --allow-empty"')"
+hook 0 "re-run a failed job" "$(bash_in 'gh api -X POST repos/o/r/actions/runs/123/rerun-failed-jobs' "$REPO" author)"
+# Actions write is for re-running failed jobs only: the rest is the human's.
+hook 0 "re-run a failed job, run id in a variable" "$(bash_in 'gh api -X POST "repos/o/r/actions/runs/$RUN_ID/rerun-failed-jobs"')"
+hook 0 "re-run failed jobs with gh run" "$(bash_in 'gh run rerun 123 --failed')"
+hook 0 "read the latest Actions run" "$(bash_in 'gh api "repos/o/r/actions/runs?per_page=1"')"
+hook 0 "read a run's jobs with a variable" "$(bash_in 'gh api "repos/o/r/actions/runs/$RUN_ID/jobs"')"
+hook 2 "re-run every job with gh run" "$(bash_in 'gh run rerun 123')"
+hook 2 "re-run one job with gh run" "$(bash_in 'gh run rerun --job 456')"
+hook 2 "dispatch a workflow" "$(bash_in 'gh workflow run deploy.yml')"
+hook 2 "dispatch a workflow by -R" "$(bash_in 'gh -R o/r workflow run deploy.yml -f env=prod')"
+hook 2 "disable a workflow" "$(bash_in 'gh workflow disable ci.yml')"
+hook 2 "enable a workflow" "$(bash_in 'gh workflow enable ci.yml')"
+hook 2 "cancel a run" "$(bash_in 'gh run cancel 123')"
+hook 2 "delete a run" "$(bash_in 'gh run delete 123')"
+hook 2 "delete a cache" "$(bash_in 'gh cache delete --all')"
+hook 2 "dispatch a workflow through the API" "$(bash_in 'gh api -X POST repos/o/r/actions/workflows/deploy.yml/dispatches -f ref=main')"
+hook 2 "disable a workflow through the API" "$(bash_in 'gh api -X PUT repos/o/r/actions/workflows/1/disable')"
+hook 2 "re-run every job through the API" "$(bash_in 'gh api -X POST repos/o/r/actions/runs/123/rerun')"
+hook 2 "re-run one job through the API" "$(bash_in 'gh api --method POST repos/o/r/actions/jobs/456/rerun')"
+hook 2 "cancel a run through the API" "$(bash_in 'gh api -X POST /repos/o/r/actions/runs/123/cancel')"
+hook 2 "delete a run through the API" "$(bash_in 'gh api -X DELETE https://api.github.com/repos/o/r/actions/runs/123')"
+hook 2 "a rerun-failed-jobs path with more after it" "$(bash_in 'gh api -X POST repos/o/r/actions/runs/123/rerun-failed-jobs/../../../workflows/1/dispatches')"
+hook 2 "an Actions write with fields and no -X" "$(bash_in 'gh api repos/o/r/actions/workflows/1/dispatches -f ref=main')"
+case "$(bash_in 'gh workflow run deploy.yml' | "$HARNESS/hard-stops.sh" 2>&1)" in
+  *rerun-failed-jobs*) ok ;;
+  *) bad "a refused Actions write names the re-run it may make" ;;
+esac
+gitc() { git -C "$REPO" -c user.name=t -c user.email=t@example.com "$@"; }
+gitc commit -q --allow-empty -m "retry CI"
+hook 2 "push a branch that carries an empty commit" "$(bash_in 'git push origin loop/goal/task-1')"
+hook 2 "the same push with no refspec" "$(bash_in 'git push')"
+hook 2 "the same push by HEAD:branch" "$(bash_in 'git push --force-with-lease origin HEAD:loop/goal/task-1')"
+case "$(bash_in 'git push origin loop/goal/task-1' | "$HARNESS/hard-stops.sh" 2>&1)" in
+  *"empty commit"*rerun-failed-jobs*) ok ;;
+  *) bad "an empty commit push says to re-run the job" ;;
+esac
+hook 0 "delete a loop branch whose local copy carries an empty commit" "$(bash_in 'git push origin --delete loop/goal/task-1')"
+# One already on the remote, such as a branch's empty first commit, is not
+# the push's: only the commits the push adds count.
+git -C "$REPO" push -q origin HEAD:refs/heads/loop/goal/task-9 2>/dev/null
+git -C "$REPO" fetch -q origin
+printf 'x\n' > "$REPO/x.txt"; gitc add x.txt; gitc commit -q -m "add x"
+hook 0 "push a branch whose empty commit is already on the remote" "$(bash_in 'git push origin loop/goal/task-1')"
+git -C "$REPO" push -q origin --delete loop/goal/task-9 2>/dev/null
+git -C "$REPO" fetch -q --prune origin
+git -C "$REPO" reset -q --hard origin/main
+
+# A force-push after a rebase pins its lease to a remote head the worktree
+# read after its own fetch and checked its branch holds (LOOP.md, Worktrees
+# item 6). Every worktree shares origin/*, so a fetch in one moves the ref a
+# bare lease would check in another; a sha written out can't move.
+hook 0 "read the remote head of a loop branch" "$(bash_in "git -C $WORK/loop-goal-task-2 rev-parse origin/loop/goal/task-2")"
+hook 0 "check the branch holds the remote head" "$(bash_in "git -C $WORK/loop-goal-task-2 log --oneline HEAD..1234abcd")"
+hook 0 "check by patch that the branch holds the remote head" "$(bash_in "git -C $WORK/loop-goal-task-2 cherry HEAD 1234abcd")"
+hook 0 "list the branch's earlier heads" "$(bash_in "git -C $WORK/loop-goal-task-2 log -g --format=%H loop/goal/task-2")"
+hook 0 "check an earlier head holds the remote head" "$(bash_in "git -C $WORK/loop-goal-task-2 merge-base --is-ancestor 1234abcd 5678abcd")"
+hook 0 "pinned lease from another folder, branch named" "$(bash_in "git -C $WORK/loop-goal-task-2 push --force-with-lease=loop/goal/task-2:1234abcd origin loop/goal/task-2")"
+L=$WORK/lease
+git init -q --bare -b main "$L/remote.git"
+git clone -q "$L/remote.git" "$L/clone" 2>/dev/null
+lg() { git -C "$1" -c user.name=t -c user.email=t@example.com "${@:2}"; }
+printf 'one\ntwo\nthree\n' > "$L/clone/f"; lg "$L/clone" add f; lg "$L/clone" commit -q -m root
+git -C "$L/clone" push -q origin HEAD:refs/heads/main 2>/dev/null
+for b in a b; do
+  git -C "$L/clone" worktree add -q -b "loop/g/$b" "$L/wt-$b" 2>/dev/null
+  printf '%s\n' "$b" > "$L/wt-$b/$b"; lg "$L/wt-$b" add "$b"; lg "$L/wt-$b" commit -q -m "$b"
+  git -C "$L/wt-$b" push -q -u origin "loop/g/$b" 2>/dev/null
+done
+# Item 6's steps: fetch in the worktree, read the head, check the branch holds
+# it, and print the sha to pin, or nothing when the branch lacks a commit.
+lease_sha() {
+  git -C "$1" fetch -q origin
+  local sha h
+  sha=$(git -C "$1" rev-parse "origin/$2") || return 0
+  if [ -z "$(git -C "$1" log --oneline "HEAD..$sha")" ] \
+    || ! git -C "$1" cherry HEAD "$sha" | grep -q '^+'; then
+    printf '%s\n' "$sha"; return 0
+  fi
+  for h in $(git -C "$1" log -g --format=%H "$2"); do
+    if git -C "$1" merge-base --is-ancestor "$sha" "$h"; then printf '%s\n' "$sha"; return 0; fi
+  done
+}
+remote_log() { git --git-dir="$L/remote.git" log --format=%s "$1"; }
+# Round 1's case: someone else pushes to b, and wt-a's fetch moves origin/loop/g/b
+# before wt-b, rebased without that commit, comes to push.
+git clone -q -b loop/g/b "$L/remote.git" "$L/other" 2>/dev/null
+printf 'h\n' > "$L/other/h"; lg "$L/other" add h; lg "$L/other" commit -q -m "human fix on b"
+git -C "$L/other" push -q origin loop/g/b 2>/dev/null
+lg "$L/wt-b" commit -q --amend -m "b rebased"
+git -C "$L/wt-a" fetch -q origin
+if [ -z "$(lease_sha "$L/wt-b" loop/g/b)" ]; then ok
+else bad "a branch that lacks someone else's push gets no sha to pin"; fi
+case "$(remote_log loop/g/b)" in
+  "human fix on b"*) ok ;;
+  *) bad "the other clone's commit is still the remote's head" ;;
+esac
+# The head is read before another push lands: the written-out lease refuses it.
+git -C "$L/wt-b" reset -q --hard origin/loop/g/b
+lg "$L/wt-b" commit -q --amend -m "human fix on b, reworded"
+sha=$(lease_sha "$L/wt-b" loop/g/b)
+printf 'h2\n' > "$L/other/h2"; lg "$L/other" add h2; lg "$L/other" commit -q -m "second human fix"
+git -C "$L/other" push -q origin loop/g/b 2>/dev/null
+git -C "$L/wt-a" fetch -q origin
+if [ -n "$sha" ] && ! git -C "$L/wt-b" push -q "--force-with-lease=loop/g/b:$sha" origin loop/g/b 2>/dev/null \
+  && [ "$(remote_log loop/g/b | head -1)" = "second human fix" ]; then ok
+else bad "a lease pinned to the checked head refuses a push made after it"; fi
+# Someone else's push the branch has taken in, then a rebase onto new main:
+# the old clone-last-push pin was refused here every time.
+lg "$L/clone" checkout -q main
+printf 'm\n' > "$L/clone/m"; lg "$L/clone" add m; lg "$L/clone" commit -q -m main2
+git -C "$L/clone" push -q origin main 2>/dev/null
+git -C "$L/wt-b" fetch -q origin
+git -C "$L/wt-b" reset -q --hard origin/loop/g/b
+lg "$L/wt-b" rebase -q origin/main
+sha=$(lease_sha "$L/wt-b" loop/g/b)
+if [ -n "$sha" ] && git -C "$L/wt-b" push -q "--force-with-lease=loop/g/b:$sha" origin loop/g/b 2>/dev/null \
+  && [ "$(remote_log loop/g/b | head -4 | tr '\n' ,)" = "second human fix,human fix on b,b,main2," ]; then ok
+else bad "a lease pinned to the checked head pushes a rebase that kept someone else's commits"; fi
+# A clone that never pushed the branch, such as a new session's, rebases and pushes.
+git clone -q "$L/remote.git" "$L/fresh" 2>/dev/null
+git -C "$L/fresh" checkout -q loop/g/a
+printf 'm3\n' > "$L/clone/m3"; lg "$L/clone" add m3; lg "$L/clone" commit -q -m main3
+git -C "$L/clone" push -q origin main 2>/dev/null
+git -C "$L/fresh" fetch -q origin
+lg "$L/fresh" rebase -q origin/main
+sha=$(lease_sha "$L/fresh" loop/g/a)
+if [ -n "$sha" ] && git -C "$L/fresh" push -q "--force-with-lease=loop/g/a:$sha" origin loop/g/a 2>/dev/null \
+  && [ "$(remote_log loop/g/a | head -2 | tr '\n' ,)" = "a,main3," ]; then ok
+else bad "a clone that never pushed the branch pushes its rebase with a checked lease"; fi
+# A rebase whose conflict changed the commit: the patch differs, but an earlier
+# head of the branch held the remote head.
+printf 'one\nTWO-a\nthree\n' > "$L/fresh/f"; lg "$L/fresh" commit -q -am "a edits f"
+git -C "$L/fresh" push -q origin loop/g/a 2>/dev/null
+printf 'one\nTWO-main\nthree\n' > "$L/clone/f"; lg "$L/clone" commit -q -am "main edits f"
+git -C "$L/clone" push -q origin main 2>/dev/null
+git -C "$L/fresh" fetch -q origin
+lg "$L/fresh" rebase -q origin/main >/dev/null 2>&1
+printf 'one\nTWO-both\nthree\n' > "$L/fresh/f"; lg "$L/fresh" add f
+GIT_EDITOR=true lg "$L/fresh" rebase --continue >/dev/null 2>&1
+if git -C "$L/fresh" cherry HEAD origin/loop/g/a | grep -q '^+'; then ok
+else bad "the resolved commit is a new patch (test setup)"; fi
+sha=$(lease_sha "$L/fresh" loop/g/a)
+if [ -n "$sha" ] && git -C "$L/fresh" push -q "--force-with-lease=loop/g/a:$sha" origin loop/g/a 2>/dev/null \
+  && [ "$(git --git-dir="$L/remote.git" show loop/g/a:f | sed -n 2p)" = "TWO-both" ]; then ok
+else bad "a rebase whose conflict changed the commit pushes with a checked lease"; fi
 
 # A push carries its workflows: the hook reads what the pushed commits change.
 wf_commit() {
