@@ -2327,21 +2327,52 @@ check_api_call() {
   fi
 }
 
-# CHECKED_API: the "<method> <endpoint>" pairs check_gh_api checked, one per
-# line, so check_scanned_api skips a call the segment pass already read right.
+# CHECKED_API: the calls check_gh_api checked, one per line, as
+# "<method> <endpoint>" and the fields api_fields reads, so check_scanned_api
+# skips a call the segment pass already read right.
 NL='
 '
 CHECKED_API=$NL
+# api_fields <segment>: the fields and --input of the gh api call in the
+# segment, in order, as " f:key=value", " F:key=value" and " I:path", each
+# value to its first space: the part of CHECKED_API's key that tells two
+# calls with the same method and endpoint apart.
+api_fields() {
+  local w seen=0 kind="" skip=0 out=""
+  for w in $(words "$1"); do
+    if [ "$seen" = 0 ]; then [ "$w" = api ] && seen=1; continue; fi
+    if [ -n "$kind" ]; then out="$out $kind:$w"; kind=""; continue; fi
+    if [ "$skip" = 1 ]; then skip=0; continue; fi
+    case "$w" in
+      -f|--raw-field) kind=f ;;
+      -F|--field) kind=F ;;
+      --input) kind=I ;;
+      --raw-field=*) out="$out f:${w#--raw-field=}" ;;
+      --field=*) out="$out F:${w#--field=}" ;;
+      --input=*) out="$out I:${w#--input=}" ;;
+      -f*) out="$out f:${w#-f}" ;;
+      -F*) out="$out F:${w#-F}" ;;
+      -H|--header|-q|--jq|-t|--template|-p|--preview|--hostname|--cache|-X|--method) skip=1 ;;
+    esac
+  done
+  printf '%s' "$out"
+}
+
 # check_scanned_api: the segment pass reads gh api's words with quotes
 # dropped, so a quoted header value (-H 'X: y') or one that reads as a flag
 # (-H 'Y: -X GET') can stand in for the endpoint or the method (issue 104).
 # Each gh api call SCAN_AWK reads gets the checks again with the endpoint and
 # method gh takes: the first N word, cut at ?, and the last M value, else POST
 # with a field or --input, else GET. The words check_gh_api reads for itself
-# (branch=, --input) come from that call's W and F lines.
+# (branch=, --input) come from that call's W and F lines. A call is skipped
+# only when the segment pass checked one with the same method, endpoint and
+# fields (api_fields; each value to its first space, ; & | ( ) backtick,
+# < or >, where the segment pass cuts it), so a call hidden by a quoted
+# assignment (X='a gh pr' gh api ...) isn't skipped for a plain call to the
+# same endpoint beside it (PR 211 review).
 # shellcheck disable=SC2016 # awk conditions, not shell
 check_scanned_api() {
-  local c ep m seg
+  local c ep m seg key
   while IFS=$TAB read -r c ep; do
     [ -n "$c" ] || continue
     ep=$(unesc "$ep"); ep=${ep%%\?*}; ep=${ep#/}
@@ -2349,7 +2380,12 @@ check_scanned_api() {
     if [ -z "$m" ]; then
       if [ -n "$(scan_lines "\$1 == \"F\" && \$2 == \"$c\"")" ]; then m=POST; else m=GET; fi
     fi
-    case "$CHECKED_API" in *"$NL$m $ep$NL"*) continue ;; esac
+    key=$(scan_lines "$SCAN_UNESC"'
+      $1 == "F" && $2 == "'"$c"'" {
+        v = unesc(substr($8, 2)); sub(/[[:space:];&|()`<>].*/, "", v)
+        printf " %s:%s", $3, (($3 == "I") ? "" : unesc(substr($7, 2)) "=") v
+      }')
+    case "$CHECKED_API" in *"$NL$m $ep$key$NL"*) continue ;; esac
     seg=$(printf '%b' "$(scan_lines "\$2 == \"$c\" && \$1 == \"W\" { printf \"%s \", substr(\$4, 2) }
       \$2 == \"$c\" && \$1 == \"F\" && \$3 == \"I\" { printf \"--input %s \", substr(\$8, 2) }
       \$2 == \"$c\" && \$1 == \"F\" && \$3 != \"I\" { printf \"-%s %s=%s \", \$3, substr(\$7, 2), substr(\$8, 2) }")")
@@ -2360,36 +2396,44 @@ SCANNED_EOF
 }
 
 # CHECKED_GH: the gh subcommands ("pr merge", "api") check_gh checked, one per
-# line, so check_scanned_gh skips a command the segment pass already read.
+# line. check_scanned_gh skips a gh api call only when the segment pass
+# checked one, since check_scanned_api then reads each call again.
 CHECKED_GH=$NL
-# SAW_GH: a segment has gh, or a path to it, as a word.
-SAW_GH=0
 # check_scanned_gh: the segment pass reads gh's subcommand with quotes
 # dropped, so a quoted assignment before gh (X='a gh pr' gh api ...) reads as
 # gh pr gh and none of gh's checks run (issue 202). Each command SCAN_AWK reads
-# as running gh straight (gh, or a path to it, after NAME=value words and the
-# shell's own words, as runs_gh reads it) whose subcommand the segment pass
-# didn't check gets check_gh with its words from gh on, quotes kept as the
-# shell splits them, then its gh api fields.
+# with gh, or a path to it, as a word (not a NAME=value word) gets check_gh:
+# its words before gh, each with its spaces, < and > made _ so a quoted
+# word there can't read as gh or a subcommand (command, env, exec, time and
+# xargs stay in view), then its words from gh on, quotes kept as the shell
+# splits them, with its gh fields in their place. A command is checked again
+# even when the segment pass checked the same subcommand (gh run rerun 5
+# --failed; X='a gh pr' gh run rerun 6, PR 211 review), since reasons and
+# merges are counted once; only gh api calls are left to check_scanned_api,
+# which reads each with its own method and endpoint, when the segment pass
+# checked one. Run whether or not the segment pass saw gh, so a word the
+# shell decodes to gh ($'gh') counts too.
 # shellcheck disable=SC2016 # awk program, not shell
 check_scanned_gh() {
   local seg
   while IFS= read -r seg; do
     [ -n "$seg" ] || continue
-    case "$CHECKED_GH" in *"$NL$(gh_sub "$seg")$NL"*) continue ;; esac
+    case "$(gh_sub "$seg")" in
+      api|"api "*) case "$CHECKED_GH" in *"${NL}api$NL"*|*"${NL}api "*) continue ;; esac ;;
+    esac
     check_gh "$seg"
   done <<SCANNED_GH_EOF
 $(scan_lines "$SCAN_UNESC"'
-    $1 == "W" && !($2 in gh) {
+    ($1 == "W" || $1 == "F") && !($2 in seen) { seen[$2] = 1; o[++n] = $2 }
+    $1 == "W" && !g[$2] {
       v = unesc(substr($4, 2))
-      if (v == "" || v ~ /^(!|[{]|if|then|else|elif|do|while|until)$/ || v ~ /^[A-Za-z_][A-Za-z0-9_]*[+]?=/) next
-      gh[$2] = (v == "gh" || v ~ /\/gh$/)
-      if (gh[$2]) { o[++n] = $2; w[$2] = v }
-      next
+      if ((v == "gh" || v ~ /\/gh$/) && v !~ /^[A-Za-z_][A-Za-z0-9_]*[+]?=/) g[$2] = 1
+      else gsub(/[[:space:]<>]/, "_", v)
+      w[$2] = w[$2] " " v; next
     }
-    $1 == "W" && ($2 in gh) && gh[$2] { w[$2] = w[$2] " " unesc(substr($4, 2)) }
-    $1 == "F" && ($2 in gh) && gh[$2] { f[$2] = f[$2] (($3 == "I") ? " --input " unesc(substr($8, 2)) : " -" $3 " " unesc(substr($7, 2)) "=" unesc(substr($8, 2))) }
-    END { for (k = 1; k <= n; k++) print w[o[k]] f[o[k]] }')
+    $1 == "W" { w[$2] = w[$2] " " unesc(substr($4, 2)) }
+    $1 == "F" && g[$2] { w[$2] = w[$2] (($3 == "I") ? " --input " unesc(substr($8, 2)) : " -" $3 " " unesc(substr($7, 2)) "=" unesc(substr($8, 2))) }
+    END { for (k = 1; k <= n; k++) if (g[o[k]]) print substr(w[o[k]], 2) }')
 SCANNED_GH_EOF
 }
 
@@ -2707,14 +2751,17 @@ cmd_heads() {
 # BASH_CMDS other than to read them ($PATH, ${PATH}): PATH=/tmp/x gh ...,
 # export PATH=..., read PATH, BASH_CMDS[gh]=... Read with quotes out, so
 # eval 'hash -p ...' counts, but not in what a gh command only sends
-# (gh_args_cut), and from the scan's words with $'...' decoded.
+# (gh_args_cut), and from the scan's words with $'...' decoded. hash or
+# enable with a word the shell builds ($ or a backtick) counts too, since
+# it may hold the -p or -f (set -- -p ...; hash "$@", PR 211 review).
 picks_gh() {
   local w seen=0
   for w in $(words "$1"); do gh_word "$w" && { seen=1; break; }; done
   [ "$seen" = 1 ] && [ "$w" != gh ] && return 0
   # shellcheck disable=SC2016 # a regex, not shell
   { gh_args_cut | tr -d "\"'\\\\"; scan_cmd_words; } | grep -Eq '(^|[^A-Za-z0-9_${])(PATH|BASH_CMDS)([^A-Za-z0-9_]|$)' && return 0
-  cmd_heads | grep -Eq '^(hash( [^ ]*)* -[A-Za-z]*p|enable( [^ ]*)* -[A-Za-z]*f)'
+  # shellcheck disable=SC2016 # a regex, not shell
+  cmd_heads | grep -Eq '^(hash( [^ ]*)* -[A-Za-z]*p|enable( [^ ]*)* -[A-Za-z]*f|(hash|enable)( [^ ]*)* [^ ]*[$`])'
 }
 
 check_gh_api() {
@@ -2722,7 +2769,7 @@ check_gh_api() {
   gh_api_parts "$seg"
   if [ $# -ge 3 ]; then API_METHOD=$2; API_ENDPOINT=$3; fi
   ep=$API_ENDPOINT
-  CHECKED_API="$CHECKED_API$API_METHOD $ep$NL"
+  CHECKED_API="$CHECKED_API$API_METHOD $ep$(api_fields "$seg")$NL"
   # A GraphQL call or a thread reply never reads as GET unless an escape or a
   # substitution hides its fields, such as --input, from the text. Another
   # call reads as GET unless bash may pass gh words the hook didn't read
@@ -2816,7 +2863,7 @@ check_gh_api() {
       fi
       # So can a gh other than the one PATH finds (issue 202).
       if picks_gh "$seg"; then
-        al_add_reason "A file write through the API in a command that may run a gh other than the one on PATH: gh run by a path (./gh, /tmp/x/gh), hash -p, enable -f, or a change to PATH or BASH_CMDS (PATH=/tmp/x gh ..., export PATH=...), which can change the words gh gets, such as --input. A command that only names PATH, such as a commit message, counts too. Run the write in a command of its own, with plain gh: gh api -X PUT <path> -F content=@<file.b64> -f message=<message> -f branch=<branch>."
+        al_add_reason "A file write through the API in a command that may run a gh other than the one on PATH: gh run by a path (./gh, /tmp/x/gh), hash -p, enable -f, hash or enable with a word the shell builds, or a change to PATH or BASH_CMDS (PATH=/tmp/x gh ..., export PATH=...), which can change the words gh gets, such as --input. A command that only names PATH, such as a commit message, counts too. Run the write in a command of its own, with plain gh: gh api -X PUT <path> -F content=@<file.b64> -f message=<message> -f branch=<branch>."
         return
       fi
       # eval, bash -c and sh -c read gh's words again, and xargs adds its
@@ -3861,7 +3908,7 @@ CRED_EOF
   if [ "$IS_REVIEWER" = 1 ] && has_word '(.*/)?resolve-thread\.sh' "$ws"; then
     al_add_reason "The cold reviewer only comments: no resolved threads (resolve-thread.sh)."
   fi
-  if has_word 'gh|.*/gh' "$ws"; then SAW_GH=1; check_gh "$seg"; fi
+  if has_word 'gh|.*/gh' "$ws"; then check_gh "$seg"; fi
 }
 
 if [ -n "$CMD" ]; then
@@ -3881,7 +3928,7 @@ $(segments "$TEXT")
 SEG_EOF
   # A second read of each gh command, with quotes (check_scanned_gh), and of
   # each gh api call (check_scanned_api).
-  if [ "$SAW_GH" = 1 ] && scan_text; then check_scanned_gh; fi
+  if scan_text; then check_scanned_gh; fi
   if [ "$CHECKED_API" != "$NL" ] && scan_text; then check_scanned_api; fi
   # A second read for the run's state, with quotes and cd (check_run_state).
   check_run_state
