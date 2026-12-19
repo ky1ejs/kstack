@@ -32,10 +32,6 @@ HOST="${BASH_REMATCH[1]}"
 OWNER="${BASH_REMATCH[2]}"
 REPO="${BASH_REMATCH[3]}"
 NUM="${BASH_REMATCH[4]}"
-# gh reads its repo from GH_REPO before the folder it runs in, which in a
-# worktree or a clone with other remotes can be another repo, or pick a token
-# that can't reach this one. Name the PR's repo unless the caller set one.
-export GH_REPO="${GH_REPO:-$HOST/$OWNER/$REPO}"
 
 command -v gh >/dev/null 2>&1 || die "gh CLI is not installed"
 command -v jq >/dev/null 2>&1 || die "jq is not installed"
@@ -51,6 +47,9 @@ graphql() {
     echo "GraphQL call to $HOST was refused or failed; nothing was resolved:" >&2
     cat "$TMP/err" >&2
     jq -r '.errors[]?.message // empty' "$out" 2>/dev/null >&2 || true
+    if grep -qi 'not accessible' "$TMP/err" "$out" 2>/dev/null; then
+      echo "The token gh uses for $HOST can't reach $OWNER/$REPO or lacks the permission to resolve its threads. Check it with 'gh auth status --hostname $HOST'." >&2
+    fi
     exit 3
   fi
 }

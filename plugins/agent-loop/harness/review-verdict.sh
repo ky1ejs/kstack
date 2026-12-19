@@ -45,7 +45,6 @@ cd "$DIR" || exit 1
 al_find_run_dir "$DIR" || true
 REVIEWER=$(al_setting reviewer-login "")
 
-al_gh_repo "${REPO_ARG:-$PR}"
 args=()
 [ "$PR" = CURRENT ] || args+=("$PR")
 [ -z "$REPO_ARG" ] || args+=(--repo "$REPO_ARG")
@@ -61,7 +60,6 @@ base=$(printf '%s' "$info" | jq -r '.baseRefName')
 host=$(printf '%s' "$url" | sed -E 's#^https?://([^/]+)/.*#\1#')
 repo=$(printf '%s' "$url" | sed -E 's#^https?://[^/]+/([^/]+/[^/]+)/pull/.*#\1#')
 api() { gh api --hostname "$host" "$@"; }
-al_gh_repo "$host/$repo"
 
 if ! reviews=$(api --paginate "repos/$repo/pulls/$number/reviews?per_page=100" 2>&1 | jq -s 'add // []' 2>/dev/null); then
   echo "review-verdict: couldn't read PR $number's reviews" >&2

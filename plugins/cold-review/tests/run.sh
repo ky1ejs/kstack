@@ -312,23 +312,16 @@ cp -R "$GH_FIXTURE_DIR" "$NOFORK"
 jq '.head.repo = null' "$GH_FIXTURE_DIR/pr.json" >"$NOFORK/pr.json"
 expect "fetch-pr.sh gives a null headRepo when the fork is gone" "$(GH_FIXTURE_DIR="$NOFORK" bash "$SKILL/fetch-pr.sh" "$URL" 2>/dev/null | jq -c '.pr.headRepo')" null
 
-# Every script that calls gh names the PR's repo in GH_REPO, so gh doesn't
-# take it from the folder it runs in, and keeps one the caller set.
-gh_repos() { sort -u "$T/env.log" | tr '\n' ' ' | sed 's/ $//'; }
+# A token that can't reach the repo, or lacks a permission, fails with
+# "Resource not accessible": the error points at the token, which GH_REPO
+# doesn't choose (gh takes it by host), not at the folder.
+says_auth_status() { grep -q "gh auth status --hostname github.acme-corp.com" && echo yes || echo no; }
 for script in fetch-pr.sh review-threads.sh; do
-  : >"$T/env.log"
-  GH_ENV_LOG="$T/env.log" bash "$SKILL/$script" "$URL" >/dev/null 2>&1
-  expect "$script sets GH_REPO from the PR URL" "$(gh_repos)" github.acme-corp.com/acme/relay
-  : >"$T/env.log"
-  GH_ENV_LOG="$T/env.log" GH_REPO=ghe.example.com/other/repo bash "$SKILL/$script" "$URL" >/dev/null 2>&1
-  expect "$script keeps a GH_REPO the caller set" "$(gh_repos)" ghe.example.com/other/repo
+  expect "$script names gh auth status when the token is refused" "$(GH_TOKEN_DENIED=1 bash "$SKILL/$script" "$URL" 2>&1 >/dev/null | says_auth_status)" yes
 done
-: >"$T/env.log"
-GH_ENV_LOG="$T/env.log" bash "$BUILD" "$URL" "$T/findings.json" "$T/summary.md" "$T/env-review.json" "$HEAD_SHA" >/dev/null 2>&1
-expect "build-review.sh sets GH_REPO from the PR URL" "$(gh_repos)" github.acme-corp.com/acme/relay
-: >"$T/env.log"
-GH_ENV_LOG="$T/env.log" GH_RESOLVE_LOG=/dev/null bash "$SKILL/resolve-thread.sh" "$URL" 5002 >/dev/null 2>&1
-expect "resolve-thread.sh sets GH_REPO from the PR URL" "$(gh_repos)" github.acme-corp.com/acme/relay
+expect "build-review.sh names gh auth status when the token is refused" "$(GH_TOKEN_DENIED=1 bash "$BUILD" "$URL" "$T/findings.json" "$T/summary.md" "$T/denied-review.json" "$HEAD_SHA" 2>&1 >/dev/null | says_auth_status)" yes
+expect "resolve-thread.sh names gh auth status when the token is refused" "$(GH_TOKEN_DENIED=1 GH_RESOLVE_LOG=/dev/null bash "$SKILL/resolve-thread.sh" "$URL" 5002 2>&1 >/dev/null | says_auth_status)" yes
+expect "resolve-thread.sh exits 3 when the token is refused" "$(GH_TOKEN_DENIED=1 GH_RESOLVE_LOG=/dev/null bash "$SKILL/resolve-thread.sh" "$URL" 5002 >/dev/null 2>&1; echo $?)" 3
 
 # resolve-thread.sh: resolves by the thread's first comment.
 export GH_RESOLVE_LOG="$T/resolved.log"

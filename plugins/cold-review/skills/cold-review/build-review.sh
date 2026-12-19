@@ -64,10 +64,6 @@ HOST="${BASH_REMATCH[1]}"
 OWNER="${BASH_REMATCH[2]}"
 REPO="${BASH_REMATCH[3]}"
 NUM="${BASH_REMATCH[4]}"
-# gh reads its repo from GH_REPO before the folder it runs in, which in a
-# worktree or a clone with other remotes can be another repo, or pick a token
-# that can't reach this one. Name the PR's repo unless the caller set one.
-export GH_REPO="${GH_REPO:-$HOST/$OWNER/$REPO}"
 
 command -v gh >/dev/null 2>&1 || die "gh CLI is not installed"
 command -v jq >/dev/null 2>&1 || die "jq is not installed"
@@ -102,7 +98,7 @@ findings=$(jq -e '[.[] | .side = ((.side // "RIGHT") | ascii_upcase) | .line = (
 # No `gh auth status` check: it can report "not signed in" where a token in
 # the environment works. The first call's failure says enough.
 head_sha=$(api "repos/$OWNER/$REPO/pulls/$NUM" --jq '.head.sha') \
-  || die "could not read PR #$NUM on $HOST. If gh isn't signed in there, run 'gh auth login --hostname $HOST'."
+  || die "could not read PR #$NUM on $HOST. If gh isn't signed in there, run 'gh auth login --hostname $HOST'. If it says \"Resource not accessible\", the token gh uses for $HOST can't reach $OWNER/$REPO or lacks a permission: check it with 'gh auth status --hostname $HOST'."
 if [[ "$head_sha" != "$EXPECTED_SHA" ]]; then
   die "the PR's head is now $head_sha, not the $EXPECTED_SHA you reviewed. Review the new commits, then build again."
 fi

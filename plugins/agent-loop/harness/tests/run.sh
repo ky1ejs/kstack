@@ -1366,7 +1366,6 @@ jq_out() {
     jq -r "($expr) | if type == \"string\" then . elif type == \"null\" then \"\" else tojson end" "$f" || return 1
   done
 }
-[ -z "${FAKE_GH_ENV_LOG:-}" ] || printf '%s\n' "${GH_REPO:-}" >> "$FAKE_GH_ENV_LOG"
 # changes-<sha> files hold a commit's changes against the base (head: changes-abc).
 case "$*" in
   # A re-read of mergeability answers from mergeable-again when it exists.
@@ -1910,27 +1909,6 @@ if [ "$code" = 0 ] && printf '%s\n' "$now" | grep -Eqx '[0-9]{4}-[0-9]{2}-[0-9]{
 if [ "$(printf '%s\n' "$now" | wc -l | tr -d ' ')" = 1 ]; then ok; else bad "loop-now: prints one line" "$now"; fi
 "$HARNESS/loop-now.sh" extra >/dev/null 2>&1; code=$?
 if [ "$code" = 64 ]; then ok; else bad "loop-now: refuses an argument (exit $code, want 64)"; fi
-
-# --- GH_REPO: scripts that know the PR's repo name it to gh -----------------------------------
-
-# gh_repo_seen <description> <want> <command...>: the GH_REPO values the fake gh saw, empty ones
-# (calls made before the script knew the repo) left out.
-gh_repo_seen() {
-  local desc=$1 want=$2 got
-  shift 2
-  : > "$WORK/gh-env.log"
-  FAKE_GH_ENV_LOG="$WORK/gh-env.log" PATH="$FAKE/bin:$PATH" "$@" >/dev/null 2>&1
-  got=$(grep . "$WORK/gh-env.log" | sort -u | tr '\n' ' ' | sed 's/ $//')
-  if [ "$got" = "$want" ]; then ok; else bad "$desc" "got '$got', want '$want'"; fi
-}
-good_state
-gh_repo_seen "merge-gate: GH_REPO from the PR's URL once read" github.com/o/r "$HARNESS/merge-gate.sh" 7 "$REPO"
-gh_repo_seen "merge-gate: GH_REPO from the repo argument" ghe.example.com/o/r "$HARNESS/merge-gate.sh" 7 "$REPO" ghe.example.com/o/r
-gh_repo_seen "merge-gate: GH_REPO the caller set stays" x/y env GH_REPO=x/y "$HARNESS/merge-gate.sh" 7 "$REPO" o/r
-gh_repo_seen "review-verdict: GH_REPO from the PR's URL once read" github.com/o/r "$HARNESS/review-verdict.sh" 7 "$REPO"
-gh_repo_seen "review-verdict: GH_REPO from a PR URL argument" ghe.example.com/a/b "$HARNESS/review-verdict.sh" https://ghe.example.com/a/b/pull/7 "$REPO"
-gh_repo_seen "wait-checks: GH_REPO from the repo argument" o/r env AGENT_LOOP_CHECKS_INTERVAL=0 AGENT_LOOP_CHECKS_TIMEOUT=5 "$HARNESS/wait-checks.sh" 7 "$REPO" o/r
-gh_repo_seen "wait-checks: a bare PR number sets no GH_REPO" "" env AGENT_LOOP_CHECKS_INTERVAL=0 AGENT_LOOP_CHECKS_TIMEOUT=5 "$HARNESS/wait-checks.sh" 7 "$REPO"
 
 # --- wait-checks.sh: waits for one PR's CI, then exits -----------------------------------------
 

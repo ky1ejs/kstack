@@ -72,7 +72,6 @@ fail() {
 "
 }
 
-al_gh_repo "${REPO_ARG:-$PR}"
 pr_args=()
 [ "$PR" = CURRENT ] || pr_args+=("$PR")
 [ -z "$REPO_ARG" ] || pr_args+=(--repo "$REPO_ARG")
@@ -92,7 +91,6 @@ repo=$(printf '%s' "$url" | sed -E 's#^https?://[^/]+/([^/]+/[^/]+)/pull/.*#\1#'
 owner=${repo%%/*}
 name=${repo#*/}
 api() { gh api --hostname "$host" "$@"; }
-al_gh_repo "$host/$repo"
 
 [ "$(printf '%s' "$info" | jq -r '.state')" = OPEN ] || fail "PR $number isn't open."
 [ "$(printf '%s' "$info" | jq -r '.isDraft')" = false ] || fail "PR $number is a draft."
