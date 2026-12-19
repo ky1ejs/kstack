@@ -163,7 +163,7 @@ jq -n -L "$JQ_LIB" \
              elif test("^\\s*\\*\\*non-blocking\\*\\*") then "non-blocking"
              else null end;
   def sweep_mark: (split("\n")[0] | test("·\\s*sweep\\s*$"));
-  def never_swept: (split("\n")[0] | test("·\\s*(correctness|async|concurrency|resources?|security)\\s*(·|$)"; "i"));
+  def never_swept: (split("\n")[0] | test("·[^·]*?\\b(correctness|async|concurrency|resources?|security)(\\s|/|·|$)"; "i"));
   def edited: try (((.updated_at | fromdateiso8601) - (.created_at | fromdateiso8601)) > 60) catch true;
   {
     pr: {host: $host, owner: $owner, repo: $repo, number: $number},

@@ -273,18 +273,22 @@ jq '. + [
   {"id": 5707, "pull_request_review_id": 777001, "in_reply_to_id": null, "path": "src/notifier.ts", "line": 36, "body": "**non-blocking** · Security · sweep", "user": {"login": "reviewer-bot"}, "created_at": "2026-04-10T12:00:00Z", "updated_at": "2026-04-10T12:00:01Z"},
   {"id": 5708, "pull_request_review_id": 777001, "in_reply_to_id": null, "path": "src/notifier.ts", "line": 37, "body": "**non-blocking** · docs · sweep", "user": {"login": "reviewer-bot"}, "created_at": "2026-04-10T12:00:00Z", "updated_at": "2026-04-10T14:30:00Z"},
   {"id": 5709, "pull_request_review_id": 777001, "in_reply_to_id": null, "path": "src/notifier.ts", "line": 38, "body": "**non-blocking** · docs · sweep", "user": {"login": "reviewer-bot"}},
-  {"id": 5710, "pull_request_review_id": 777001, "in_reply_to_id": null, "path": "src/notifier.ts", "line": 39, "body": "**non-blocking** · resources-docs · sweep", "user": {"login": "reviewer-bot"}, "created_at": "2026-04-10T12:00:00Z", "updated_at": "2026-04-10T12:00:01Z"}
+  {"id": 5710, "pull_request_review_id": 777001, "in_reply_to_id": null, "path": "src/notifier.ts", "line": 39, "body": "**non-blocking** · resources-docs · sweep", "user": {"login": "reviewer-bot"}, "created_at": "2026-04-10T12:00:00Z", "updated_at": "2026-04-10T12:00:01Z"},
+  {"id": 5711, "pull_request_review_id": 777001, "in_reply_to_id": null, "path": "src/notifier.ts", "line": 40, "body": "**non-blocking** · async and concurrency · sweep", "user": {"login": "reviewer-bot"}, "created_at": "2026-04-10T12:00:00Z", "updated_at": "2026-04-10T12:00:01Z"},
+  {"id": 5712, "pull_request_review_id": 777001, "in_reply_to_id": null, "path": "src/notifier.ts", "line": 41, "body": "**non-blocking** · async/concurrency · sweep", "user": {"login": "reviewer-bot"}, "created_at": "2026-04-10T12:00:00Z", "updated_at": "2026-04-10T12:00:01Z"},
+  {"id": 5713, "pull_request_review_id": 777001, "in_reply_to_id": null, "path": "src/notifier.ts", "line": 42, "body": "**non-blocking** · resource leak · sweep", "user": {"login": "reviewer-bot"}, "created_at": "2026-04-10T12:00:00Z", "updated_at": "2026-04-10T12:00:01Z"}
 ]' "$GH_FIXTURE_DIR/comments.json" >"$SWEEP/comments.json"
 expect "sweep is set only on a marked non-blocking finding" \
   "$(GH_FIXTURE_DIR="$SWEEP" bash "$THREADS" "$URL" 2>/dev/null | jq -c '[.threads[] | select(.commentId <= 5705) | {(.commentId | tostring): .sweep}] | add')" \
   '{"5001":false,"5002":false,"5701":true,"5702":false,"5703":false,"5705":false}'
 # REVIEW.md never marks these categories, and an edit could add the mark, since
 # the reviewer and the author often share an account. A comment with no times
-# can't be shown unedited. A category word that is only part of another
-# category name ("resources-docs") isn't one of the four.
+# can't be shown unedited. A category word counts anywhere in the category
+# part ("async and concurrency", "resource leak"), but not when it is only part
+# of another word ("resources-docs").
 expect "sweep ignores the mark on a never-swept category, an edited comment or one with no times" \
   "$(GH_FIXTURE_DIR="$SWEEP" bash "$THREADS" "$URL" 2>/dev/null | jq -c '[.threads[] | select(.commentId > 5705) | {(.commentId | tostring): .sweep}] | add')" \
-  '{"5706":false,"5707":false,"5708":false,"5709":false,"5710":true}'
+  '{"5706":false,"5707":false,"5708":false,"5709":false,"5710":true,"5711":false,"5712":false,"5713":false}'
 
 # Timestamps: a re-label newer than the newest cold review came from a reviewer
 # that posted no review (REVIEW.md posts re-labels before the review), which is
