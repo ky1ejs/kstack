@@ -123,7 +123,7 @@ edit "$GOAL" "s/(decision is open .*\\*\\*default:\\*\\* every )$NEW minutes\$/\
 expect "a base default missing from the list fails" "$(validate "$b")" 1
 expect "  and names it" "$(has "should include every $NEW minutes for the decision check")" yes
 
-# 3. A head that drops a value the base's list held.
+# 3. A head that drops a wait or decision value the base's list held.
 repo dropped
 set_list "$DECISIONS" "$PAIRS $NEW_WAIT"
 commit "add a wait value to the list"
@@ -134,6 +134,13 @@ expect "  and names it" "$(has "should include $(wait_text "$NEW_WAIT") for the 
 git -C "$R" branch -q -m main trunk
 expect "  and passes with no base to compare with" "$(validate)" 0
 expect "  saying the base checks were skipped" "$(has 'no base ref given and no origin/main or main to compare with')" yes
+repo dropped_decision
+set_list "$DECISIONS $NEW" "$PAIRS"
+commit "add a decision value to the list"
+b=$(base_sha)
+set_list "$DECISIONS" "$PAIRS"
+expect "a decision value dropped from the base's list fails" "$(validate "$b")" 1
+expect "  and names it" "$(has "should include every $NEW minutes for the decision check")" yes
 
 # 4. With no base ref, it compares with where HEAD meets main.
 repo nobase
