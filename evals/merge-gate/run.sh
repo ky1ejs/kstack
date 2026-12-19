@@ -282,10 +282,38 @@ expect "PR: a pending loop-review status holds it" "$(says "$(verdict)" "Check \
 # the review, the CI job disagrees with the gate, as an old copy of
 # templates/ci/loop-review.yml would. Set before it, the job hasn't run on the
 # review yet: a wait, until 10 minutes have passed.
-fresh
-add_pr_status FAILURE loop-review
-edit pr-view.json '(.statusCheckRollup[] | select(.context == "loop-review") | .startedAt) = "2026-12-13T09:30:00Z"'
+# The gate reads that status's description from the head's combined status
+# (issue 206): the template's own failures after a pass on a shared commit
+# say to re-run a loop-review job, and only a re-run of loop-review-verdict on
+# this PR clears them, so the gate names that instead of a new template copy.
+# head_status <description>: records the head's combined status with a
+# failing loop-review status that says <description>.
+head_status() {
+  jq -n --arg d "$1" --arg sha "$HEAD_SHA" '{state: "failure", sha: $sha, total_count: 1,
+    statuses: [{context: "loop-review", state: "failure", description: $d,
+      created_at: "2026-12-13T09:30:00Z", updated_at: "2026-12-13T09:30:00Z", target_url: null}]}' > "$T/case/api/commits~head~status.json"
+  route "GET repos/ky1ejs/kstack/commits/$HEAD_SHA/status?per_page=100" "commits~head~status.json"
+}
+after_review() {
+  fresh
+  add_pr_status FAILURE loop-review
+  edit pr-view.json '(.statusCheckRollup[] | select(.context == "loop-review") | .startedAt) = "2026-12-13T09:30:00Z"'
+}
+after_review
+head_status "The review was on fde7819; the PR's changes are different now"
 expect "PR: a failing loop-review status set after a review that clears the PR" "$(says "$(verdict)" "set after the latest review, which clears its current changes. The repo's loop-review workflow is likely older")" "refused: set after the latest review, which clears its current changes. The repo's loop-review workflow is likely older"
+
+RERUN="The human re-runs the loop-review-verdict job on this PR (or pushes to it), which sets its verdict again"
+after_review
+head_status "Loop PR #60 may be on this commit: re-run loop-review-verdict on it"
+expect "PR: a failing loop-review status the verdict job's second read set after a clearing review" "$(says "$(verdict)" "$RERUN")" "refused: $RERUN"
+
+after_review
+head_status "The PRs on this commit won't read after the hand-back: re-run loop-review-handback"
+expect "PR: a failing loop-review status the hand-back set after a clearing review" "$(says "$(verdict)" "$RERUN")" "refused: $RERUN"
+
+after_review
+expect "PR: a failing loop-review status set after a clearing review, its description unread" "$(says "$(verdict)" "the gate couldn't read the status's description")" "refused: the gate couldn't read the status's description"
 
 fresh
 add_pr_status FAILURE loop-review
