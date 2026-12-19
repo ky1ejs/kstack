@@ -573,19 +573,43 @@ gh_api_parts() {
 }
 
 # MATCH_AWK: closer(s, n, j), the index in s of the ) or } that closes the
-# ( or { at j, read the way the shell reads a $( ) or ${ }: a quote, a
-# backslash, a backtick pair, a comment or a nested $( ) or ${ } hides the
-# parentheses and braces in it. 0 when it is never closed. tick(s, n, j): the
-# index of the backtick that closes the one at j, 0 when none does.
+# ( or { at j, read the way the shell reads a $( ) or ${ }: a quote (with
+# $'...' and its backslash escapes), a backslash, a backtick pair, a comment,
+# a heredoc's body or a nested $( ) or ${ } hides the parentheses and braces
+# in it, and in a $( ) a case pattern's ) doesn't close it. 0 when it is never
+# closed. tick(s, n, j): the index of the backtick (or ') that closes the one
+# at j, past backslash escapes, 0 when none does.
 # shellcheck disable=SC2016 # awk program, not shell
 MATCH_AWK='
-function tick(s, n, j) {
-  j++
-  while (j <= n && substr(s, j, 1) != "`") { if (substr(s, j, 1) == "\\") j++; j++ }
+function tick(s, n, j,   q) {
+  q = substr(s, j, 1); j++
+  while (j <= n && substr(s, j, 1) != q) { if (substr(s, j, 1) == "\\") j++; j++ }
   return j > n ? 0 : j
 }
-function closer(s, n, j,   op, cl, depth, dq, ch, k, b) {
+# kw: the word at j is w, standing alone.
+function kw(s, n, j, w,   e) {
+  if (substr(s, j, length(w)) != w) return 0
+  if (j > 1 && substr(s, j - 1, 1) !~ /[ \t\n;&|()]/) return 0
+  e = j + length(w)
+  return e > n || substr(s, e, 1) ~ /[ \t\n;&|()]/
+}
+# cmdpos: the word at j starts a command (b is the opening parenthesis);
+# after the ) of a case pattern too, when cs is set.
+function cmdpos(s, j, b, cs,   k, e, c) {
+  k = j - 1
+  while (k > b && substr(s, k, 1) ~ /[ \t]/) k--
+  if (k <= b) return 1
+  c = substr(s, k, 1)
+  if (c ~ /[;&|(\n]/ || (c == ")" && cs)) return 1
+  e = k
+  while (k > b && substr(s, k, 1) !~ /[ \t\n;&|()]/) k--
+  return substr(s, k + 1, e - k) ~ /^(then|do|else|elif|[{]|!|time)$/
+}
+function closer(s, n, j,   op, cl, depth, dq, ch, k, b, ar, nh, hl, hd, cs, cm, cd, ps, w, e, line) {
   op = substr(s, j, 1); cl = (op == "(") ? ")" : "}"; depth = 0; dq = 0; b = j
+  # $(( )) is arithmetic: a << there is a shift, and there is no case.
+  ar = (op == "(" && substr(s, j + 1, 1) == "(")
+  nh = 0; cs = 0; ps = 0
   while (j <= n) {
     ch = substr(s, j, 1)
     if (ch == "\\") { j += 2; continue }
@@ -595,6 +619,7 @@ function closer(s, n, j,   op, cl, depth, dq, ch, k, b) {
     }
     if (dq) { if (ch == "\"") dq = 0; j++; continue }
     if (ch == "\"") { dq = 1; j++; continue }
+    if (ch == "$" && substr(s, j + 1, 1) == "\047") { j = tick(s, n, j + 1); if (!j) return 0; j++; continue }
     if (ch == "\047") {
       k = index(substr(s, j + 1), "\047"); if (!k) return 0
       j += k + 1; continue
@@ -602,6 +627,59 @@ function closer(s, n, j,   op, cl, depth, dq, ch, k, b) {
     if (ch == "#" && op == "(" && j > b + 1 && substr(s, j - 1, 1) ~ /[ \t\n;&|(]/) {
       k = index(substr(s, j), "\n"); if (!k) return 0
       j += k - 1; continue
+    }
+    if (op == "(" && !ar) {
+      # A heredoc: note its delimiter, and at the end of the line skip its
+      # body, up to the delimiter alone on a line.
+      if (ch == "<" && substr(s, j + 1, 1) == "<") {
+        if (substr(s, j + 2, 1) == "<") { j += 3; continue }
+        j += 2; nh++; hd[nh] = 0
+        if (substr(s, j, 1) == "-") { hd[nh] = 1; j++ }
+        while (substr(s, j, 1) == " " || substr(s, j, 1) == "\t") j++
+        w = ""
+        while (j <= n) {
+          ch = substr(s, j, 1)
+          if (ch ~ /[ \t\n;&|<>()]/) break
+          if (ch == "\\") { w = w substr(s, j + 1, 1); j += 2; continue }
+          if (ch == "\047" || ch == "\"") {
+            k = index(substr(s, j + 1), ch); if (!k) return 0
+            w = w substr(s, j + 1, k - 1); j += k + 1; continue
+          }
+          w = w ch; j++
+        }
+        hl[nh] = w; continue
+      }
+      if (ch == "\n" && nh) {
+        j++
+        for (k = 1; k <= nh; k++) {
+          do {
+            if (j > n) return 0
+            e = index(substr(s, j), "\n")
+            line = e ? substr(s, j, e - 1) : substr(s, j)
+            j = e ? j + e : n + 1
+            if (hd[k]) sub(/^\t+/, "", line)
+          } while (line != hl[k])
+        }
+        nh = 0; continue
+      }
+      # case: from in, each pattern up to its ) (after an optional (), then
+      # its commands up to ;; ;& or ;;&, until esac.
+      if (cs && cm[cs] == "p" && ps) {
+        if (ch == " " || ch == "\t" || ch == "\n") { j++; continue }
+        if (kw(s, n, j, "esac")) { cs--; j += 4; continue }
+        ps = 0
+        if (ch == "(") { j++; continue }
+      }
+      if (cs && cm[cs] == "p" && ch == ")" && depth == cd[cs]) { cm[cs] = "b"; j++; continue }
+      if (cs && cm[cs] == "b") {
+        if (ch == ";" && (substr(s, j + 1, 1) == ";" || substr(s, j + 1, 1) == "&")) {
+          j += 2; if (substr(s, j, 1) == "&") j++
+          cm[cs] = "p"; ps = 1; continue
+        }
+        if (kw(s, n, j, "esac") && cmdpos(s, j, b, cs)) { cs--; j += 4; continue }
+      }
+      if (cs && cm[cs] == "w" && kw(s, n, j, "in")) { cm[cs] = "p"; ps = 1; j += 2; continue }
+      if (kw(s, n, j, "case") && cmdpos(s, j, b, cs)) { cs++; cm[cs] = "w"; cd[cs] = depth; j += 4; continue }
     }
     if (ch == op) depth++
     else if (ch == cl) { depth--; if (depth == 0) return j }
@@ -724,6 +802,17 @@ function readword(   ch, nx, q, m) {
       }
       if (ch == "\047") { q = 1; W_quoted = 1; i++; continue }
       if (ch == "\"") { q = 2; W_quoted = 1; i++; continue }
+      # $'...': a quote with backslash escapes, each kept as the character
+      # after its backslash.
+      if (ch == "$" && substr(s, i + 1, 1) == "\047") {
+        W_quoted = 1; i += 2
+        while (i <= n && substr(s, i, 1) != "\047") {
+          if (substr(s, i, 1) == "\\") i++
+          W_val = W_val substr(s, i, 1); W_uq = W_uq "q"; i++
+        }
+        if (i > n) return 0
+        i++; continue
+      }
       if (ch == "$" || ch == "`") { W_exp = 1; m = length(W_val); if (!subst()) return 0; W_uq = W_uq substr(W_val, m + 1); continue }
       if (ch == "*" || ch == "?" || ch == "[" || ch == "{") W_exp = 1
       W_val = W_val ch; W_uq = W_uq ch; i++; continue
@@ -2653,7 +2742,8 @@ rs_parts() {
 
 # rs_subst <word>: the text inside each $( ) and backtick pair in the word,
 # one per line (newlines inside kept as \n, read back with unesc). A $( )
-# ends where the shell ends it (MATCH_AWK), so a quoted ) inside doesn't.
+# ends where the shell ends it (MATCH_AWK), so a ) in a quote, a heredoc or a
+# case pattern inside doesn't.
 rs_subst() {
   # shellcheck disable=SC2016 # awk program, not shell
   RS_W=$1 LC_ALL=C awk "$MATCH_AWK"'BEGIN {

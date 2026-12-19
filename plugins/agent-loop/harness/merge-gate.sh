@@ -316,15 +316,18 @@ if verdict=$("$HARNESS_DIR/review-verdict.sh" "$number" "$DIR" "$repo" 2>&1); th
     # a job still queued or running, is waiting on it, for a while. Past 10
     # minutes from the review, with no run or a run that hasn't finished (a
     # runner outage, or a run the host leaves queued), or with a status set
-    # after the review, only the human can fix the job.
+    # after the review, only the human can fix the job. A status set after the
+    # review shows the job did run on it, so a run still going then gets the
+    # older-workflow reason, not the stuck-job one. The gate knows only that the
+    # run is going now, not since when (each review event starts a new run).
     stale=
     if [ -z "$loop_review_at" ] || [ -z "$reviewed_at" ] || [[ "$loop_review_at" < "$reviewed_at" ]]; then stale=1; fi
     recent=
     if jq -en --arg t "$reviewed_at" '(now - ($t | fromdateiso8601)) < 600' > /dev/null 2>&1; then recent=1; fi
     if { [ -n "$loop_review_running" ] || [ -n "$stale" ]; } && [ -n "$recent" ]; then
       fail "Check \"loop-review\" is $loop_review_failing on the PR, but its job hasn't finished on the latest review, which clears the PR's current changes. Run the gate again in a minute."
-    elif [ -n "$loop_review_running" ]; then
-      fail "Check \"loop-review\" is $loop_review_failing on the PR, and its job has been queued or running for more than 10 minutes since the latest review, which clears its current changes. The human re-runs or cancels the loop-review job and checks the repo's runners, or checks the repo's loop-review workflow against agent-loop's templates/ci/loop-review.yml; it's a gate file the loop can't change."
+    elif [ -n "$loop_review_running" ] && [ -n "$stale" ]; then
+      fail "Check \"loop-review\" is $loop_review_failing on the PR from before the latest review, and its job is still queued or running, more than 10 minutes after that review, which clears its current changes. The human re-runs or cancels the loop-review job and checks the repo's runners, or checks the repo's loop-review workflow against agent-loop's templates/ci/loop-review.yml; it's a gate file the loop can't change."
     elif [ -n "$stale" ]; then
       fail "Check \"loop-review\" is $loop_review_failing on the PR from before the latest review, which clears its current changes, and its job hasn't run on that review in 10 minutes. The human re-runs the loop-review job, or checks the repo's loop-review workflow against agent-loop's templates/ci/loop-review.yml; it's a gate file the loop can't change."
     else
