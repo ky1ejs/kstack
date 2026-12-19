@@ -167,51 +167,104 @@ git -C "$REPO" push -q origin --delete loop/goal/task-9 2>/dev/null
 git -C "$REPO" fetch -q --prune origin
 git -C "$REPO" reset -q --hard origin/main
 
-# A force-push after a rebase pins its lease to the clone's own last push to
-# the branch (LOOP.md, Worktrees item 6), read from the remote-tracking ref's
-# log. Every worktree shares origin/*, so a fetch in one moves the ref a bare
-# lease, or a pin read from the ref, would check in another.
-hook 0 "read the clone's last push to a loop branch" "$(bash_in "git -C $WORK/loop-goal-task-2 log -g -1 --format=%H --grep-reflog=update.by.push origin/loop/goal/task-2")"
+# A force-push after a rebase pins its lease to a remote head the worktree
+# read after its own fetch and checked its branch holds (LOOP.md, Worktrees
+# item 6). Every worktree shares origin/*, so a fetch in one moves the ref a
+# bare lease would check in another; a sha written out can't move.
+hook 0 "read the remote head of a loop branch" "$(bash_in "git -C $WORK/loop-goal-task-2 rev-parse origin/loop/goal/task-2")"
+hook 0 "check the branch holds the remote head" "$(bash_in "git -C $WORK/loop-goal-task-2 log --oneline HEAD..1234abcd")"
+hook 0 "check by patch that the branch holds the remote head" "$(bash_in "git -C $WORK/loop-goal-task-2 cherry HEAD 1234abcd")"
+hook 0 "list the branch's earlier heads" "$(bash_in "git -C $WORK/loop-goal-task-2 log -g --format=%H loop/goal/task-2")"
+hook 0 "check an earlier head holds the remote head" "$(bash_in "git -C $WORK/loop-goal-task-2 merge-base --is-ancestor 1234abcd 5678abcd")"
 hook 0 "pinned lease from another folder, branch named" "$(bash_in "git -C $WORK/loop-goal-task-2 push --force-with-lease=loop/goal/task-2:1234abcd origin loop/goal/task-2")"
 L=$WORK/lease
-git init -q --bare "$L/remote.git"
+git init -q --bare -b main "$L/remote.git"
 git clone -q "$L/remote.git" "$L/clone" 2>/dev/null
 lg() { git -C "$1" -c user.name=t -c user.email=t@example.com "${@:2}"; }
-lg "$L/clone" commit -q --allow-empty -m root
+printf 'one\ntwo\nthree\n' > "$L/clone/f"; lg "$L/clone" add f; lg "$L/clone" commit -q -m root
 git -C "$L/clone" push -q origin HEAD:refs/heads/main 2>/dev/null
 for b in a b; do
   git -C "$L/clone" worktree add -q -b "loop/g/$b" "$L/wt-$b" 2>/dev/null
   printf '%s\n' "$b" > "$L/wt-$b/$b"; lg "$L/wt-$b" add "$b"; lg "$L/wt-$b" commit -q -m "$b"
   git -C "$L/wt-$b" push -q -u origin "loop/g/$b" 2>/dev/null
 done
-B_PUSHED=$(git -C "$L/wt-b" rev-parse HEAD)
-lease_pin() { git -C "$1" log -g -1 --format=%H --grep-reflog=update.by.push "origin/$2"; }
+# Item 6's steps: fetch in the worktree, read the head, check the branch holds
+# it, and print the sha to pin, or nothing when the branch lacks a commit.
+lease_sha() {
+  git -C "$1" fetch -q origin
+  local sha h
+  sha=$(git -C "$1" rev-parse "origin/$2") || return 0
+  if [ -z "$(git -C "$1" log --oneline "HEAD..$sha")" ] \
+    || ! git -C "$1" cherry HEAD "$sha" | grep -q '^+'; then
+    printf '%s\n' "$sha"; return 0
+  fi
+  for h in $(git -C "$1" log -g --format=%H "$2"); do
+    if git -C "$1" merge-base --is-ancestor "$sha" "$h"; then printf '%s\n' "$sha"; return 0; fi
+  done
+}
+remote_log() { git --git-dir="$L/remote.git" log --format=%s "$1"; }
+# Round 1's case: someone else pushes to b, and wt-a's fetch moves origin/loop/g/b
+# before wt-b, rebased without that commit, comes to push.
 git clone -q -b loop/g/b "$L/remote.git" "$L/other" 2>/dev/null
 printf 'h\n' > "$L/other/h"; lg "$L/other" add h; lg "$L/other" commit -q -m "human fix on b"
 git -C "$L/other" push -q origin loop/g/b 2>/dev/null
 lg "$L/wt-b" commit -q --amend -m "b rebased"
-# Item 6 handles wt-a first: its fetch moves origin/loop/g/b for wt-b too.
 git -C "$L/wt-a" fetch -q origin
-pin=$(lease_pin "$L/wt-b" loop/g/b)
-if [ "$pin" = "$B_PUSHED" ]; then ok; else bad "the lease pin is the clone's last push, not the fetched ref ($pin)"; fi
-git -C "$L/wt-b" fetch -q origin
-if git -C "$L/wt-b" push -q "--force-with-lease=loop/g/b:$pin" origin loop/g/b 2>/dev/null; then
-  bad "a pinned lease replaced a push made from another clone"
-else ok; fi
-case "$(git --git-dir="$L/remote.git" log --format=%s loop/g/b)" in
+if [ -z "$(lease_sha "$L/wt-b" loop/g/b)" ]; then ok
+else bad "a branch that lacks someone else's push gets no sha to pin"; fi
+case "$(remote_log loop/g/b)" in
   "human fix on b"*) ok ;;
   *) bad "the other clone's commit is still the remote's head" ;;
 esac
-# With nobody else pushing, the pinned lease takes the rebased branch.
-lg "$L/wt-a" commit -q --amend -m "a rebased"
+# The head is read before another push lands: the written-out lease refuses it.
+git -C "$L/wt-b" reset -q --hard origin/loop/g/b
+lg "$L/wt-b" commit -q --amend -m "human fix on b, reworded"
+sha=$(lease_sha "$L/wt-b" loop/g/b)
+printf 'h2\n' > "$L/other/h2"; lg "$L/other" add h2; lg "$L/other" commit -q -m "second human fix"
+git -C "$L/other" push -q origin loop/g/b 2>/dev/null
+git -C "$L/wt-a" fetch -q origin
+if [ -n "$sha" ] && ! git -C "$L/wt-b" push -q "--force-with-lease=loop/g/b:$sha" origin loop/g/b 2>/dev/null \
+  && [ "$(remote_log loop/g/b | head -1)" = "second human fix" ]; then ok
+else bad "a lease pinned to the checked head refuses a push made after it"; fi
+# Someone else's push the branch has taken in, then a rebase onto new main:
+# the old clone-last-push pin was refused here every time.
+lg "$L/clone" checkout -q main
+printf 'm\n' > "$L/clone/m"; lg "$L/clone" add m; lg "$L/clone" commit -q -m main2
+git -C "$L/clone" push -q origin main 2>/dev/null
 git -C "$L/wt-b" fetch -q origin
-pin=$(lease_pin "$L/wt-a" loop/g/a)
-if git -C "$L/wt-a" push -q "--force-with-lease=loop/g/a:$pin" origin loop/g/a 2>/dev/null \
-  && [ "$(git --git-dir="$L/remote.git" log -1 --format=%s loop/g/a)" = "a rebased" ]; then ok
-else bad "a pinned lease pushes a rebased branch nobody else pushed to"; fi
-# A clone that never pushed the branch has no pin to read.
-git clone -q -b loop/g/a "$L/remote.git" "$L/fresh" 2>/dev/null
-if [ -z "$(lease_pin "$L/fresh" loop/g/a)" ]; then ok; else bad "a clone that never pushed the branch reads no pin"; fi
+git -C "$L/wt-b" reset -q --hard origin/loop/g/b
+lg "$L/wt-b" rebase -q origin/main
+sha=$(lease_sha "$L/wt-b" loop/g/b)
+if [ -n "$sha" ] && git -C "$L/wt-b" push -q "--force-with-lease=loop/g/b:$sha" origin loop/g/b 2>/dev/null \
+  && [ "$(remote_log loop/g/b | head -4 | tr '\n' ,)" = "second human fix,human fix on b,b,main2," ]; then ok
+else bad "a lease pinned to the checked head pushes a rebase that kept someone else's commits"; fi
+# A clone that never pushed the branch, such as a new session's, rebases and pushes.
+git clone -q "$L/remote.git" "$L/fresh" 2>/dev/null
+git -C "$L/fresh" checkout -q loop/g/a
+printf 'm3\n' > "$L/clone/m3"; lg "$L/clone" add m3; lg "$L/clone" commit -q -m main3
+git -C "$L/clone" push -q origin main 2>/dev/null
+git -C "$L/fresh" fetch -q origin
+lg "$L/fresh" rebase -q origin/main
+sha=$(lease_sha "$L/fresh" loop/g/a)
+if [ -n "$sha" ] && git -C "$L/fresh" push -q "--force-with-lease=loop/g/a:$sha" origin loop/g/a 2>/dev/null \
+  && [ "$(remote_log loop/g/a | head -2 | tr '\n' ,)" = "a,main3," ]; then ok
+else bad "a clone that never pushed the branch pushes its rebase with a checked lease"; fi
+# A rebase whose conflict changed the commit: the patch differs, but an earlier
+# head of the branch held the remote head.
+printf 'one\nTWO-a\nthree\n' > "$L/fresh/f"; lg "$L/fresh" commit -q -am "a edits f"
+git -C "$L/fresh" push -q origin loop/g/a 2>/dev/null
+printf 'one\nTWO-main\nthree\n' > "$L/clone/f"; lg "$L/clone" commit -q -am "main edits f"
+git -C "$L/clone" push -q origin main 2>/dev/null
+git -C "$L/fresh" fetch -q origin
+lg "$L/fresh" rebase -q origin/main >/dev/null 2>&1
+printf 'one\nTWO-both\nthree\n' > "$L/fresh/f"; lg "$L/fresh" add f
+GIT_EDITOR=true lg "$L/fresh" rebase --continue >/dev/null 2>&1
+if git -C "$L/fresh" cherry HEAD origin/loop/g/a | grep -q '^+'; then ok
+else bad "the resolved commit is a new patch (test setup)"; fi
+sha=$(lease_sha "$L/fresh" loop/g/a)
+if [ -n "$sha" ] && git -C "$L/fresh" push -q "--force-with-lease=loop/g/a:$sha" origin loop/g/a 2>/dev/null \
+  && [ "$(git --git-dir="$L/remote.git" show loop/g/a:f | sed -n 2p)" = "TWO-both" ]; then ok
+else bad "a rebase whose conflict changed the commit pushes with a checked lease"; fi
 
 # A push carries its workflows: the hook reads what the pushed commits change.
 wf_commit() {
