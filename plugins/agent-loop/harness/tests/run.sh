@@ -2585,6 +2585,29 @@ hook 2 "API file write under an unquoted eval" "$(bash_in "eval gh api -X PUT re
 hook 2 "API file write in a heredoc fed to bash, beside a plain write" "$(bash_in "$pw; bash <<'EOF'
 gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\$X
 EOF" "$REPO" author)"
+# Issue 188: the segment pass drops quotes, so a plain write with a quoted
+# -H or -q value holding a space reads there as a call to another endpoint.
+# The two passes aren't matched by endpoint, so such a decoy doesn't cover a
+# hidden write, and a gh function or alias can't add words to a plain one.
+for dec in "-H 'Accept: x'" "-q '.a .b'"; do
+  dw="gh api -X PUT $dec repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/goal/task-1"
+  hook_says "API file write in bash -c after a plain write with a $dec decoy" "isn't its own command starting with gh" "$(bash_in "X='x --input b.json'; $dw; bash -c 'cd .; gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\$1' _ \"\$X\"" "$REPO" author)"
+  hook_says "API file write in a heredoc fed to bash after a plain write with a $dec decoy" "isn't its own command starting with gh" "$(bash_in "$dw; X='x --input b.json' bash <<'EOF'
+gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\$X
+EOF" "$REPO" author)"
+  hook 0 "plain API file write with a $dec value" "$(bash_in "$dw" "$REPO" author)"
+  hook 0 "plain API file write with a $dec value beside a plain write" "$(bash_in "$dw && $pw" "$REPO" author)"
+done
+hook_says "API file write in bash -c after a gh pr command with api in its words" "isn't its own command starting with gh" "$(bash_in "X='x --input b.json'; gh pr view 3 api repos/o/r/contents/a.txt; bash -c 'cd .; gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\$1' _ \"\$X\"" "$REPO" author)"
+hook_says "API file write after a gh function that adds --input" "defines a gh function or alias" "$(bash_in "gh() { command gh \"\$@\" --input b.json; }; $pw" "$REPO" author)"
+hook_says "API file write after a gh function with the function keyword" "defines a gh function or alias" "$(bash_in "function gh { command gh \"\$@\" --input b.json; }
+$pw" "$REPO" author)"
+hook_says "API file write after a gh function defined under eval" "defines a gh function or alias" "$(bash_in "eval 'gh () { command gh \"\$@\" --input b.json; }'; $pw" "$REPO" author)"
+hook_says "API file write after a gh alias that adds --input" "defines a gh function or alias" "$(bash_in "shopt -s expand_aliases; alias gh='gh --input b.json'
+$pw" "$REPO" author)"
+hook_says "API file write after a quoted gh alias" "defines a gh function or alias" "$(bash_in "shopt -s expand_aliases; alias 'gh=gh --input b.json'
+$pw" "$REPO" author)"
+hook 0 "API file write after a function that runs gh, not named gh" "$(bash_in "my-gh() { :; }; $pw" "$REPO" author)"
 hook_says "API file write run by xargs" "isn't its own command starting with gh" "$(bash_in "echo --input body.json | xargs $pw" "$REPO" author)"
 hook 0 "two plain API file writes to the same path" "$(bash_in "$pw && $pw" "$REPO" author)"
 hook 0 "API file write with an environment assignment before gh" "$(bash_in "GH_DEBUG=1 $pw" "$REPO" author)"

@@ -2490,44 +2490,68 @@ RG_EOF
   return 1
 }
 
-# CONTENTS_SEG_EPS: the endpoint of each gh api call the segment pass reads
-# (segments, gh_api_parts), one a line, filled on the first contents write.
-CONTENTS_SEG_EPS=""
-CONTENTS_SEG_READ=0
-# contents_call_hidden <endpoint> <segment>: 0 when this gh api call may not
-# run with the words the hook reads, decided for each call (PR 176 review):
+# CONTENTS_SEG_N: how many segments the segment pass (segments, gh_sub)
+# reads as a gh api call, any endpoint, counted on the first contents write.
+CONTENTS_SEG_N=-1
+# scan_gh_api_n: how many commands SCAN_AWK reads run gh api straight from
+# their first word: past NAME=value assignments and the shell's own words
+# that run the next one as it is (as runs_gh reads them), gh or a path to
+# it, then api as the next word.
+# shellcheck disable=SC2016 # awk program, not shell
+scan_gh_api_n() {
+  scan_lines '$1 == "W" {
+      c = $2; v = substr($4, 2)
+      if (!(c in st)) st[c] = 0
+      if (st[c] == 0) {
+        if (v == "" || v ~ /^(!|[{]|if|then|else|elif|do|while|until)$/ || v ~ /^[A-Za-z_][A-Za-z0-9_]*[+]?=/) next
+        st[c] = (v == "gh" || v ~ /\/gh$/) ? 1 : 3
+      } else if (st[c] == 1) { st[c] = (v == "api") ? 2 : 3; if (st[c] == 2) n++ }
+    }
+    END { print n + 0 }'
+}
+# contents_call_hidden <endpoint> <segment>: 0 when a gh api call in this
+# command may not run with the words the hook reads (PR 176 review):
 #   - its segment doesn't start with gh (eval, bash -c, sh -c, xargs...), or
-#   - the segment pass finds more calls for this endpoint than the scan finds
-#     run straight from a command's first word: one sits in a quoted word
-#     (bash -c 'cd x; gh api ...') or a heredoc fed to a shell, where the
-#     scan can't see it even when a plain call to the same endpoint sits
-#     beside it.
+#   - the segment pass reads more gh api calls, to any endpoint, than the
+#     scan finds run straight from a command's first word: one sits in a
+#     quoted word (bash -c 'cd x; gh api ...') or a heredoc fed to a shell,
+#     where the scan can't see it. The two passes aren't matched by endpoint,
+#     since they read it differently: the segment pass drops quotes, so a
+#     plain write with -H 'Accept: x' or -q '.a .b' reads as endpoint x or
+#     .b there and could stand in for a hidden write to the scan's endpoint
+#     (issue 188). Then every contents write in the command is refused.
 # When the scan fails, only the first test runs; contents_call_expands then
 # counts any $ or backtick.
-# shellcheck disable=SC2016 # awk conditions, not shell
 contents_call_hidden() {
-  local s c n_seg=0 n_scan=0 e
+  local s
   runs_gh "$(words "$2")" || return 0
   scan_text || return 1
-  if [ "$CONTENTS_SEG_READ" = 0 ]; then
-    CONTENTS_SEG_READ=1
+  if [ "$CONTENTS_SEG_N" = -1 ]; then
+    CONTENTS_SEG_N=0
     while IFS= read -r s; do
       [ -n "$s" ] || continue
-      case "$(gh_sub "$s")" in api|"api "*) ;; *) continue ;; esac
-      CONTENTS_SEG_EPS="$CONTENTS_SEG_EPS$(gh_api_parts "$s"; printf '%s' "$API_ENDPOINT")$NL"
+      case "$(gh_sub "$s")" in api|"api "*) CONTENTS_SEG_N=$((CONTENTS_SEG_N + 1)) ;; esac
     done <<CS_EOF
 $(segments "$TEXT")
 CS_EOF
   fi
-  while IFS= read -r e; do
-    [ "$e" = "$1" ] && n_seg=$((n_seg + 1))
-  done <<CE_EOF
-$CONTENTS_SEG_EPS
-CE_EOF
-  for c in $(ep_cmds "$1"); do
-    runs_gh "$(scan_lines "\$1 == \"W\" && \$2 == \"$c\" { print \$4 }" | while IFS= read -r s; do unesc "$s"; printf '\n'; done)" && n_scan=$((n_scan + 1))
-  done
-  [ "$n_seg" -gt "$n_scan" ]
+  [ "$CONTENTS_SEG_N" -gt "$(scan_gh_api_n)" ]
+}
+
+# defines_gh: the command defines a shell function or an alias named gh (or
+# a path to it), which can change the words gh gets, such as adding --input,
+# with no $ in the call itself (issue 188). Read with quotes and backslashes
+# out, so eval 'gh() { ...; }' and alias 'gh=...' count too.
+defines_gh() {
+  local s
+  # shellcheck disable=SC2016 # a regex, not shell
+  printf '%s\n' "$TEXT" | tr -d "\"'\\\\" | grep -Eq '(^|[^A-Za-z0-9_.-])([^[:space:];&|()<>`]*/)?gh[[:space:]]*[(][[:space:]]*[)]|(^|[^A-Za-z0-9_])function[[:space:]]+([^[:space:];&|()<>`]*/)?gh([^A-Za-z0-9_.-]|$)' && return 0
+  while IFS= read -r s; do
+    has_word alias "$(words "$s")" && has_word '([^ ]*/)?gh=.*' "$(words "$s")" && return 0
+  done <<DG_EOF
+$(segments "$TEXT")
+DG_EOF
+  return 1
 }
 
 check_gh_api() {
@@ -2621,10 +2645,16 @@ check_gh_api() {
         al_add_reason "A file write through the API from --input names its branch in the body, which the hard stops can't read. Send the fields instead: -F content=@<file.b64> -f message=<message> -f branch=<branch>."
         return
       fi
+      # A gh function or alias defined in the command can add --input to
+      # a call that reads as plain (issue 188).
+      if defines_gh; then
+        al_add_reason "A file write through the API in a command that defines a gh function or alias, which can change the words gh gets, such as --input. Run the write in a command of its own: gh api -X PUT <path> -F content=@<file.b64> -f message=<message> -f branch=<branch>."
+        return
+      fi
       # eval, bash -c and sh -c read gh's words again, and xargs adds its
       # input to them, so a call run that way, or one hidden in a quoted
-      # word beside a plain call to the same path, can pass --input <file>
-      # with no $ the next check reads (PR 176 review).
+      # word or a heredoc beside a plain call, can pass --input <file> with
+      # no $ the next check reads (PR 176 review, issue 188).
       if contents_call_hidden "$ep" "$seg"; then
         al_add_reason "A file write through the API that isn't its own command starting with gh (it runs under eval, bash -c, sh -c, xargs or the like, or sits in a quoted word), so the words gh gets, such as --input, aren't the ones the hard stops read. Run it on its own: gh api -X PUT <path> -F content=@<file.b64> -f message=<message> -f branch=<branch>."
         return
