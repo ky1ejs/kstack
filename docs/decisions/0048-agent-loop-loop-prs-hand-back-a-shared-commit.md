@@ -11,8 +11,10 @@ With `LOOP_BRANCH_PREFIX` set, `templates/ci/loop-review.yml` sets no status for
 ## Choice
 
 - The workflow also runs on `pull_request` `closed`.
-- A run for a closed PR, whatever event started it, never sets a status on its own head, since that commit may be another PR's now. When the closed PR is the loop's, it lists the open PRs on its head commit, itself left out. When none of them is the loop's and at least one remains, it sets the same passing status those PRs would have set themselves. When the list or the status write fails, the job fails with an error naming the commit.
-- A loop PR's `synchronize` run does the same for the commit it left, the event's `before`, then sets its new head's status as before. A failure there only warns, since the run's own job is the new head's status.
+- A run for a closed PR, whatever event started it, never sets a status on its own head in the `loop-review-verdict` job, since that commit may be another PR's now.
+- A second job, `loop-review-handback`, runs only on a PR's `closed` and `synchronize` events, and only acts for a loop PR. It lists the open PRs on the commit the PR left, itself left out: its head commit when it closed, or the event's `before` on a push. When none of them is the loop's and at least one remains, it sets the same passing status those PRs would have set themselves. When the list or the status write fails, the job fails with an error naming the commit, and a re-run of it tries again from the same event.
+- The per-PR concurrency group, with `cancel-in-progress`, moves from the workflow to the `loop-review-verdict` job. The hand-back job is in no group, so no later event cancels it: not a second push, not the `closed` run, and not the review events that follow every push, since each reply on a review thread is a submitted review (PR 180 review).
+- The merge gate and `wait-checks.sh` leave `loop-review-handback` out of CI, as they leave out `loop-review-verdict`: it is skipped on most events and writes only to a commit the PR left.
 - With the prefix variable unset or empty, nothing is handed back: every PR is gated by its own runs, as before.
 
 ## Reason
@@ -23,11 +25,13 @@ With `LOOP_BRANCH_PREFIX` set, `templates/ci/loop-review.yml` sets no status for
 
 ## Trade-offs
 
-- The per-PR concurrency group cancels a run when the next one starts. A second push to a loop PR soon after the first can cancel the run that would hand back the first commit, and the next run hands back only the commit it left. A loop PR's `closed` run can cancel its in-flight run the same way. The held PR then waits for a re-run of its job or a push, as before this record.
+- The hand-back has its own job, so the verdict job's script and the hand-back's both define which branches are the loop's and how to list the PRs on a commit. The harness checks the two definitions match, and checks the workflow's events, the hand-back's event fields and which job is in the concurrency group, since running the steps alone can't.
+- Each PR's push and close adds a `loop-review-handback` check run to its head, skipped on other events. The merge gate leaves it out, but a person reading the PR's checks sees one more.
+- Two hand-back runs can run at once, one per commit a loop PR left, and each writes only the passing status to its own commit, so they can't undo each other. A hand-back and a held PR's own verdict run can both write to the same commit; both write the same passing status.
 - The hand-back reads GitHub's list of PRs on a commit. If that list lags and still shows the loop PR on the commit it left, the loop PR is left out by number, but another loop PR shown there still holds the commit, which fails closed.
 - Repos keep the old behaviour until they copy the template again.
 
 ## What would reopen it
 
-- A held PR seen waiting after a loop PR closed or moved, with no cancelled run to explain it.
+- A held PR seen waiting after a loop PR closed or moved, with no failed `loop-review-handback` run to explain it.
 - A repo host event that runs on every PR whose head commit's statuses change, which would let the held PR re-check itself.

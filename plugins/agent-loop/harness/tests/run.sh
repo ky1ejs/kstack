@@ -1765,6 +1765,11 @@ good_state; echo '{"check_runs":[{"name":"build","status":"completed","conclusio
 good_state; echo ci/external > "$FAKE/main-status"; gate 1 "main commit status red"
 good_state; jq '.statusCheckRollup=[{"__typename":"CheckRun","name":"loop-review-verdict","status":"COMPLETED","conclusion":"SUCCESS"},{"__typename":"StatusContext","context":"loop-review","state":"SUCCESS"}]' "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"; gate 1 "only the loop-review checks ran"
 good_state; jq '.statusCheckRollup += [{"__typename":"CheckRun","name":"loop-review-verdict","status":"COMPLETED","conclusion":"CANCELLED"}]' "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"; gate 0 "a cancelled loop-review-verdict run doesn't block"
+# PR 180 review: the hand-back job writes only to a commit the PR left, and is
+# skipped on most events, so it neither counts as CI nor holds the PR.
+good_state; jq '.statusCheckRollup=[{"__typename":"CheckRun","name":"loop-review-handback","status":"COMPLETED","conclusion":"SKIPPED"},{"__typename":"CheckRun","name":"loop-review-verdict","status":"COMPLETED","conclusion":"SUCCESS"},{"__typename":"StatusContext","context":"loop-review","state":"SUCCESS"}]' "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"; gate 1 "only the loop-review checks and the hand-back job ran"
+good_state; jq '.statusCheckRollup += [{"__typename":"CheckRun","name":"loop-review-handback","status":"COMPLETED","conclusion":"FAILURE"}]' "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"; gate 0 "a failed loop-review-handback run doesn't block"
+good_state; jq '.statusCheckRollup += [{"__typename":"CheckRun","name":"loop-review-handback","status":"IN_PROGRESS"}]' "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"; gate 0 "a running loop-review-handback run doesn't hold the PR"
 good_state; echo '{"check_runs":[{"name":"lint","status":"completed","conclusion":"failure"}]}' > "$FAKE/main-runs-2.json"; gate 1 "main red on a check run past the first page"
 good_state; echo ci/external > "$FAKE/main-status-2"; gate 1 "main red on a commit status past the first page"
 good_state; echo ci/external > "$FAKE/main-status"; jq '. + {labels:[{name:"main-fix"}]}' "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"; gate 1 "main commit status red, main-fix PR never ran that status"
@@ -2100,8 +2105,14 @@ if [ "$code" = 64 ]; then ok; else bad "loop-now: refuses an argument (exit $cod
 
 LR=$WORK/lr
 mkdir -p "$LR/bin"
-awk '/^        run: \|$/ {on = 1; next} on && /^          / {sub(/^          /, ""); print; next} on && NF {exit}' \
-  "$HARNESS/../templates/ci/loop-review.yml" > "$LR/step.sh"
+# lstep <n>: the workflow's nth run step, the verdict job's first, then the
+# hand-back job's.
+lstep() {
+  awk -v n="$1" '/^        run: \|$/ {c++; if (c == n) on = 1; next} on && /^          / {sub(/^          /, ""); print; next} on && NF {exit}' \
+    "$HARNESS/../templates/ci/loop-review.yml"
+}
+lstep 1 > "$LR/step.sh"
+lstep 2 > "$LR/handback.sh"
 cat > "$LR/bin/gh" <<'GH'
 #!/usr/bin/env bash
 case "$*" in
@@ -2127,17 +2138,16 @@ esac
 GH
 chmod +x "$LR/bin/gh"
 # lrun <expected state, or "none" for no status> <description> <head branch> [prefix, or "-" for unset] [media branch variable]
-# The event's action and old head commit come from LR_ACTION and LR_BEFORE.
-# Leaves the step's output in LR_OUT and its exit code in LR_CODE.
-LR_ACTION=opened; LR_BEFORE=
+# Runs the verdict job's step. Leaves its output in LR_OUT and its exit code
+# in LR_CODE.
 lrun() {
   local want=$1 desc=$2 got
   printf '%s' "$3" > "$LR/ref"
   rm -f "$LR/status" "$LR"/status-*
   if [ "${4:--}" = - ]; then
-    LR_OUT=$(env -u PREFIX LR_DIR="$LR" PATH="$LR/bin:$PATH" GH_TOKEN=x REPO=o/r PR=7 ACTION="$LR_ACTION" BEFORE="$LR_BEFORE" REVIEWER='' MEDIA="${5:-}" bash "$LR/step.sh" 2>&1)
+    LR_OUT=$(env -u PREFIX LR_DIR="$LR" PATH="$LR/bin:$PATH" GH_TOKEN=x REPO=o/r PR=7 REVIEWER='' MEDIA="${5:-}" bash "$LR/step.sh" 2>&1)
   else
-    LR_OUT=$(LR_DIR="$LR" PATH="$LR/bin:$PATH" GH_TOKEN=x REPO=o/r PR=7 ACTION="$LR_ACTION" BEFORE="$LR_BEFORE" REVIEWER='' PREFIX="$4" MEDIA="${5:-}" bash "$LR/step.sh" 2>&1)
+    LR_OUT=$(LR_DIR="$LR" PATH="$LR/bin:$PATH" GH_TOKEN=x REPO=o/r PR=7 REVIEWER='' PREFIX="$4" MEDIA="${5:-}" bash "$LR/step.sh" 2>&1)
   fi
   LR_CODE=$?
   if [ "$want" = none ]; then
@@ -2191,68 +2201,112 @@ lrun success "a loop branch with a clearing review on its head passes" loop/goal
 lrun success "with no prefix variable, a clearing review still passes" feature/x
 echo '[{"submitted_at":"2026-12-02T00:00:00Z","commit_id":"abc","user":{"login":"bot"},"body":"<!-- loop-review: {\"verdict\": \"changes needed\", \"blocking\": 1, \"nonblocking\": 0} -->"}]' > "$LR/reviews.json"
 lrun failure "a loop branch with blocking findings is gated" loop/goal/task-1 loop/
-# Issue 166: a loop PR that leaves a commit, by closing or by a push, hands it
-# back to the PRs it held there, and a closed PR sets no status of its own.
-# lold <description>: a status-old file was set to success for the PRs held on
-# commit "old". lnoold <description>: none was set there.
-lold() { if grep -qx 'state=success' "$LR/status-old" 2>/dev/null && grep -qx 'context=loop-review' "$LR/status-old"; then ok; else bad "loop-review.yml: $1 (want success on the old commit)" "$(cat "$LR/status-old" 2>/dev/null; echo "$LR_OUT")"; fi; }
-lnoold() { if [ ! -e "$LR/status-old" ]; then ok; else bad "loop-review.yml: $1 (a status was set on the old commit, want none)" "$(cat "$LR/status-old"; echo "$LR_OUT")"; fi; }
-echo closed > "$LR/state"; LR_ACTION=closed
+# Issue 166: a closed PR's verdict step sets no status of its own, whatever
+# event started it, and touches no other commit.
+echo closed > "$LR/state"
 printf '5 feature/y\n' > "$LR/shared"
-lrun success "a closed loop PR passes the non-loop PR it held on its head commit" loop/goal/task-1 loop/
-if [ "$LR_CODE" = 0 ] && printf '%s' "$LR_OUT" | grep -q 'success on commit abc, which this PR left when it closed, for PR #5' \
-  && grep -q 'description=Not a loop branch (no loop/ prefix)' "$LR/status"; then ok; else bad "loop-review.yml: a closed loop PR names the PR it passed and says why (exit $LR_CODE)" "$LR_OUT"; fi
-printf '5 feature/y\n6 loop-media\n' > "$LR/shared"
-lrun none "a closed loop PR leaves the status while another loop PR is on the commit" loop/goal/task-1 loop/
-if [ "$LR_CODE" = 0 ] && printf '%s' "$LR_OUT" | grep -q 'Loop PR #6 is still on commit abc'; then ok; else bad "loop-review.yml: a closed loop PR names the loop PR still on the commit (exit $LR_CODE)" "$LR_OUT"; fi
-rm -f "$LR/shared"
-lrun none "a closed loop PR alone on its commit sets no status" loop/goal/task-1 loop/
+lrun none "a closed loop PR's verdict step sets no status" loop/goal/task-1 loop/
 if [ "$LR_CODE" = 0 ] && printf '%s' "$LR_OUT" | grep -q 'PR #7 is closed'; then ok; else bad "loop-review.yml: a closed PR exits 0 and says why (exit $LR_CODE)" "$LR_OUT"; fi
 lrun none "a closed non-loop PR sets no status of its own" feature/x loop/
 printf '9 loop/goal/task-1\n' > "$LR/shared"
 lrun none "a closed non-loop PR leaves the loop PR's status on a shared commit" feature/x loop/
-rm -f "$LR/shared"
 lrun none "with no prefix variable, a closed PR sets no status" loop/goal/task-1
+rm -f "$LR/shared" "$LR/state"
+# Issue 166, PR 180 review: the hand-back job hands the commit a loop PR left,
+# by closing or by a push, back to the PRs it held there. It is its own job,
+# so the review events that follow a push can't cancel it.
+# lhand <commit whose status to check, or "none"> <description> <action> <head branch> [prefix, or "-" for unset] [before]
+# Runs the hand-back job's step on head commit abc. Leaves its output in
+# LR_OUT and its exit code in LR_CODE; "none" wants no status on any commit.
+lhand() {
+  local want=$1 desc=$2 f
+  rm -f "$LR/status" "$LR"/status-*
+  if [ "${5:--}" = - ]; then
+    LR_OUT=$(env -u PREFIX LR_DIR="$LR" PATH="$LR/bin:$PATH" GH_TOKEN=x REPO=o/r PR=7 ACTION="$3" BEFORE="${6:-}" SHA=abc REF="$4" MEDIA='' bash "$LR/handback.sh" 2>&1)
+  else
+    LR_OUT=$(LR_DIR="$LR" PATH="$LR/bin:$PATH" GH_TOKEN=x REPO=o/r PR=7 ACTION="$3" BEFORE="${6:-}" SHA=abc REF="$4" PREFIX="$5" MEDIA='' bash "$LR/handback.sh" 2>&1)
+  fi
+  LR_CODE=$?
+  if [ "$want" = none ]; then
+    if [ ! -e "$LR/status" ] && [ ! -e "$LR/status-old" ]; then ok; else bad "loop-review.yml hand-back: $desc (a status was set, want none)" "$(cat "$LR"/status* 2>/dev/null; echo "$LR_OUT")"; fi
+    return
+  fi
+  [ "$want" = abc ] && f=status || f=status-$want
+  if grep -qx 'state=success' "$LR/$f" 2>/dev/null && grep -qx 'context=loop-review' "$LR/$f" \
+    && grep -q 'description=Not a loop branch (no loop/ prefix)' "$LR/$f"; then ok; else bad "loop-review.yml hand-back: $desc (want success on commit $want)" "$(cat "$LR/$f" 2>/dev/null; echo "$LR_OUT")"; fi
+  if [ "$want" = abc ] && [ -e "$LR/status-old" ]; then bad "loop-review.yml hand-back: $desc (a status was set on the event's old commit too)" "$LR_OUT"; fi
+  if [ "$want" != abc ] && [ -e "$LR/status" ]; then bad "loop-review.yml hand-back: $desc (a status was set on the new head too)" "$LR_OUT"; fi
+}
+if [ -s "$LR/handback.sh" ] && grep -q 'statuses/\$old' "$LR/handback.sh"; then ok; else bad "loop-review.yml: the test finds the hand-back job's run step" "$(cat "$LR/handback.sh")"; fi
+# The two steps define the same loop branch and PR list, or one could count a
+# PR as the loop's that the other doesn't.
+lhelpers() { awk '/^(loop_branch|open_prs_on)\(\) \{$/ {on = 1} on {print} on && /^\}$/ {on = 0}' "$1"; }
+if [ -n "$(lhelpers "$LR/step.sh")" ] && [ "$(lhelpers "$LR/step.sh")" = "$(lhelpers "$LR/handback.sh")" ]; then ok; else bad "loop-review.yml: the verdict and hand-back steps define loop_branch and open_prs_on the same way" "$(lhelpers "$LR/step.sh"; echo ---; lhelpers "$LR/handback.sh")"; fi
+# Closing.
+printf '5 feature/y\n' > "$LR/shared"
+lhand abc "a closed loop PR passes the non-loop PR it held on its head commit" closed loop/goal/task-1 loop/
+if [ "$LR_CODE" = 0 ] && printf '%s' "$LR_OUT" | grep -q 'success on commit abc, which this PR left when it closed, for PR #5'; then ok; else bad "loop-review.yml hand-back: a closed loop PR names the PR it passed (exit $LR_CODE)" "$LR_OUT"; fi
+lhand abc "a closed media branch PR passes the PR it held" closed loop-media loop/
+printf '5 feature/y\n6 loop-media\n' > "$LR/shared"
+lhand none "a closed loop PR leaves the status while another loop PR is on the commit" closed loop/goal/task-1 loop/
+if [ "$LR_CODE" = 0 ] && printf '%s' "$LR_OUT" | grep -q 'Loop PR #6 is still on commit abc'; then ok; else bad "loop-review.yml hand-back: a closed loop PR names the loop PR still on the commit (exit $LR_CODE)" "$LR_OUT"; fi
+rm -f "$LR/shared"
+lhand none "a closed loop PR alone on its commit sets no status" closed loop/goal/task-1 loop/
+if [ "$LR_CODE" = 0 ]; then ok; else bad "loop-review.yml hand-back: a closed loop PR alone on its commit exits 0 (exit $LR_CODE)" "$LR_OUT"; fi
+printf '9 loop/goal/task-1\n5 feature/y\n' > "$LR/shared"
+lhand none "a closed non-loop PR hands nothing back" closed feature/x loop/
+lhand none "with no prefix variable, a closed PR hands nothing back" closed loop/goal/task-1
+lhand none "with an empty prefix variable, a closed PR hands nothing back" closed loop/goal/task-1 ""
+rm -f "$LR/shared"
 touch "$LR/shared-fails"
-lrun none "a closed loop PR that can't read the PRs on its commit sets no status" loop/goal/task-1 loop/
-if [ "$LR_CODE" != 0 ] && printf '%s' "$LR_OUT" | grep -q "::error::Can't read the open PRs on commit abc"; then ok; else bad "loop-review.yml: a closed loop PR that can't read the PRs on its commit fails the job (exit $LR_CODE)" "$LR_OUT"; fi
+lhand none "a closed loop PR that can't read the PRs on its commit sets no status" closed loop/goal/task-1 loop/
+if [ "$LR_CODE" != 0 ] && printf '%s' "$LR_OUT" | grep -q "::error::Can't read the open PRs on commit abc"; then ok; else bad "loop-review.yml hand-back: an unreadable PR list on closing fails the job (exit $LR_CODE)" "$LR_OUT"; fi
 rm -f "$LR/shared-fails"
 printf '5 feature/y\n' > "$LR/shared"; touch "$LR/fail-status"
-lrun none "a closed loop PR whose status write fails sets none" loop/goal/task-1 loop/
-if [ "$LR_CODE" != 0 ] && printf '%s' "$LR_OUT" | grep -q "::error::Can't set the loop-review status on commit abc"; then ok; else bad "loop-review.yml: a failed status write on closing fails the job (exit $LR_CODE)" "$LR_OUT"; fi
-rm -f "$LR/fail-status"
-# A review event on a closed loop PR hands the commit back too, and can't put
-# a failure from its blocking review back on it.
-LR_ACTION=dismissed
-lrun success "a review event on a closed loop PR passes the PR it held, whatever its review says" loop/goal/task-1 loop/
-rm -f "$LR/shared" "$LR/state"
+lhand none "a closed loop PR whose status write fails sets none" closed loop/goal/task-1 loop/
+if [ "$LR_CODE" != 0 ] && printf '%s' "$LR_OUT" | grep -q "::error::Can't set the loop-review status on commit abc"; then ok; else bad "loop-review.yml hand-back: a failed status write on closing fails the job (exit $LR_CODE)" "$LR_OUT"; fi
+rm -f "$LR/fail-status" "$LR/shared"
 # A push: the loop PR's old head is the event's "before" commit.
-LR_ACTION=synchronize; LR_BEFORE=old
 printf '5 feature/y\n' > "$LR/shared-old"
-lrun failure "a pushed loop PR still gets its own status on the new head" loop/goal/task-1 loop/
-lold "a pushed loop PR passes the non-loop PR it held on its old head"
-if printf '%s' "$LR_OUT" | grep -q 'success on commit old, which this PR left for a new commit, for PR #5'; then ok; else bad "loop-review.yml: a pushed loop PR names the PR it passed on its old head" "$LR_OUT"; fi
+lhand old "a pushed loop PR passes the non-loop PR it held on its old head" synchronize loop/goal/task-1 loop/ old
+if [ "$LR_CODE" = 0 ] && printf '%s' "$LR_OUT" | grep -q 'success on commit old, which this PR left for a new commit, for PR #5'; then ok; else bad "loop-review.yml hand-back: a pushed loop PR names the PR it passed on its old head (exit $LR_CODE)" "$LR_OUT"; fi
 printf '5 feature/y\n9 loop/goal/task-2\n' > "$LR/shared-old"
-lrun failure "a pushed loop PR sharing its old head with another loop PR gets its own status" loop/goal/task-1 loop/
-lnoold "a pushed loop PR leaves its old head's status while another loop PR is on it"
+lhand none "a pushed loop PR leaves its old head's status while another loop PR is on it" synchronize loop/goal/task-1 loop/ old
 printf '5 feature/y\n' > "$LR/shared-old"
-lrun success "a pushed non-loop PR passes as before" feature/x loop/
-lnoold "a pushed non-loop PR doesn't touch its old head"
-lrun failure "with no prefix variable, a pushed PR is gated" loop/goal/task-1
-lnoold "with no prefix variable, a push hands no commit back"
+lhand none "a pushed non-loop PR doesn't touch its old head" synchronize feature/x loop/ old
+lhand none "with no prefix variable, a push hands no commit back" synchronize loop/goal/task-1 - old
 touch "$LR/shared-old-fails"
-lrun failure "a pushed loop PR that can't read its old head's PRs still gets its own status" loop/goal/task-1 loop/
-lnoold "a pushed loop PR that can't read its old head's PRs sets nothing there"
-if [ "$LR_CODE" = 0 ] && printf '%s' "$LR_OUT" | grep -q "::warning::Can't read the open PRs on commit old"; then ok; else bad "loop-review.yml: an unreadable old head only warns on a push (exit $LR_CODE)" "$LR_OUT"; fi
+lhand none "a pushed loop PR that can't read its old head's PRs sets nothing there" synchronize loop/goal/task-1 loop/ old
+if [ "$LR_CODE" != 0 ] && printf '%s' "$LR_OUT" | grep -q "::error::Can't read the open PRs on commit old"; then ok; else bad "loop-review.yml hand-back: an unreadable old head fails the hand-back job (exit $LR_CODE)" "$LR_OUT"; fi
 rm -f "$LR/shared-old-fails"
-LR_BEFORE=abc; printf '5 feature/y\n' > "$LR/shared"
-lrun failure "a push event whose old head is the current head hands nothing back" loop/goal/task-1 loop/
-if ! printf '%s' "$LR_OUT" | grep -q 'success on commit'; then ok; else bad "loop-review.yml: a push event whose old head is the current head hands nothing back" "$LR_OUT"; fi
+touch "$LR/fail-status-old"
+lhand none "a pushed loop PR whose status write on its old head fails sets none" synchronize loop/goal/task-1 loop/ old
+if [ "$LR_CODE" != 0 ] && printf '%s' "$LR_OUT" | grep -q "::error::Can't set the loop-review status on commit old"; then ok; else bad "loop-review.yml hand-back: a failed status write on a push fails the hand-back job (exit $LR_CODE)" "$LR_OUT"; fi
+rm -f "$LR/fail-status-old"
+printf '5 feature/y\n' > "$LR/shared"
+lhand none "a push event whose old head is the current head hands nothing back" synchronize loop/goal/task-1 loop/ abc
+lhand none "a push event with no old head hands nothing back" synchronize loop/goal/task-1 loop/
 rm -f "$LR/shared"
-LR_ACTION=submitted; LR_BEFORE=old
-lrun failure "a review event hands no old head back" loop/goal/task-1 loop/
-lnoold "a review event doesn't touch the event's old head"
-rm -f "$LR/shared-old"; LR_ACTION=opened; LR_BEFORE=
+lhand none "a review event hands no old head back" submitted loop/goal/task-1 loop/ old
+lhand none "an opened event hands nothing back" opened loop/goal/task-1 loop/ old
+rm -f "$LR/shared-old"
+# The wiring the steps can't test: the events that start the workflow, the
+# hand-back job's event fields and condition, and the concurrency group that
+# only the verdict job is in (PR 180 review).
+LRY=$HARNESS/../templates/ci/loop-review.yml
+lyaml() { if grep -qxF -- "$2" "$LRY"; then ok; else bad "loop-review.yml: $1" "want the line: $2"; fi; }
+lyaml "pull_request runs on closed and synchronize" '    types: [opened, synchronize, reopened, closed]'
+lyaml "the hand-back step reads the event's action" '          ACTION: ${{ github.event.action }}'
+lyaml "the hand-back step reads the commit a push left" '          BEFORE: ${{ github.event.before }}'
+lyaml "the hand-back step reads the PR's head commit from the event" '          SHA: ${{ github.event.pull_request.head.sha }}'
+lyaml "the hand-back step reads the PR's head branch from the event" '          REF: ${{ github.event.pull_request.head.ref }}'
+lyaml "the hand-back job runs on a PR's closed and synchronize events" "    if: github.event_name == 'pull_request' && (github.event.action == 'closed' || github.event.action == 'synchronize')"
+lyaml "the hand-back job is named as the merge gate leaves it out" '    name: loop-review-handback'
+lyaml "the verdict job is in the per-PR group" '      group: loop-review-${{ github.event.pull_request.number }}'
+if [ "$(grep -c '^ *concurrency:' "$LRY")" = 1 ] && grep -qx '    concurrency:' "$LRY" \
+  && [ "$(awk '/^  handback:$/ {on = 1} on && /concurrency:/ {print}' "$LRY")" = "" ]; then ok; else bad "loop-review.yml: only the verdict job is in a concurrency group, so nothing cancels a hand-back" "$(grep -n 'concurrency\|^  [a-z]*:$' "$LRY")"; fi
+if [ "$(awk '/^  handback:$/ {on = 1} on && /^      - name: / {n++} END {print n + 0}' "$LRY")" = 1 ] \
+  && awk '/^  handback:$/ {on = 1} on' "$LRY" | grep -qx '        run: |'; then ok; else bad "loop-review.yml: the hand-back job is the one step the test runs as handback.sh" "$(awk '/^  handback:$/ {on = 1} on' "$LRY")"; fi
 
 # --- wait-checks.sh: waits for one PR's CI, then exits -----------------------------------------
 
@@ -2268,6 +2322,10 @@ rollup() { jq --argjson r "$1" '.statusCheckRollup=$r' "$FAKE/pr.json" > "$FAKE/
 good_state; waitc 0 '^checks 7 abc passed 1$' "every check passed; the loop-review status doesn't count"
 good_state; rollup '[{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"SUCCESS"},{"__typename":"StatusContext","context":"loop-review","state":"FAILURE"},{"__typename":"CheckRun","name":"loop-review-verdict","status":"COMPLETED","conclusion":"CANCELLED"}]'
 waitc 0 '^checks 7 abc passed 1$' "a red loop-review and a cancelled verdict job aren't failing CI"
+good_state; rollup '[{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"SUCCESS"},{"__typename":"CheckRun","name":"loop-review-handback","status":"COMPLETED","conclusion":"FAILURE"}]'
+waitc 0 '^checks 7 abc passed 1$' "a failed hand-back job isn't failing CI"
+good_state; rollup '[{"__typename":"CheckRun","name":"loop-review-handback","status":"COMPLETED","conclusion":"SKIPPED"}]'
+waitc 3 '^checks 7 abc waiting 0/0 running after 0m$' "a skipped hand-back job alone isn't CI" 0
 good_state; rollup '[{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"FAILURE"},{"__typename":"CheckRun","name":"lint","status":"IN_PROGRESS"}]'
 waitc 1 '^checks 7 abc failed 1/2: test$' "a failed check ends the wait while another still runs"
 good_state; rollup '[{"__typename":"StatusContext","context":"deploy-preview","state":"ERROR"},{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"TIMED_OUT"}]'

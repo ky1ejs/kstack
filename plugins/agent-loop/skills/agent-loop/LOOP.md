@@ -32,7 +32,7 @@ The goal itself lives in the tracker. Only settings and scratch stay in files. T
 
 When the tracker or the repo host disagrees with your context, they win. When they disagree with each other about a PR or CI, the repo host wins: fix the tracker to match.
 
-In this file, **CI** on a PR means its checks other than the `loop-review` status and the `loop-review-verdict` job that sets it. Both come from `templates/ci/loop-review.yml` and only mirror the latest cold review's verdict: the status fails on every head that no review has cleared yet, and the job's runs can be cancelled as new review events arrive. Read the review itself, as the review cases in step 5 say. Never count a red `loop-review` or a failed or cancelled `loop-review-verdict` as failing CI, toward escalation, or as something for an author to fix.
+In this file, **CI** on a PR means its checks other than the `loop-review` status, the `loop-review-verdict` job that sets it and the `loop-review-handback` job. All three come from `templates/ci/loop-review.yml`. The first two only mirror the latest cold review's verdict: the status fails on every head that no review has cleared yet, and the job's runs can be cancelled as new review events arrive. The hand-back job only passes other PRs on a commit this PR left. Read the review itself, as the review cases in step 5 say. Never count a red `loop-review` or a failed or cancelled `loop-review-verdict` or `loop-review-handback` as failing CI, toward escalation, or as something for an author to fix.
 
 ## Starting a run
 
@@ -245,7 +245,7 @@ Each task gets its own worktree and branch, created from current main as "Worktr
 Use the fast author for small tasks and the strong author for large ones. On every start or resume, read `fast` and `strong` in task state as author tiers. Use the resolved tier mapping for each launch. Size is set at step 2, and the tier only changes by the escalation rule below. Write every brief, and any other prose file, with your file-writing tool, not a shell heredoc: the hard stops read a heredoc's text as commands, so a brief that mentions a push or a workflow can get the whole command refused. The author's brief, saved in `work/<task>/author.brief.md` (scratch: it can be rebuilt from the task), gives it:
 
 - the task, its acceptance criteria, and what is out of scope
-- that a red `loop-review` status, or a failed or cancelled `loop-review-verdict` job, is the review's verdict, not CI it can fix: it clears when a cold review passes the PR
+- that a red `loop-review` status, or a failed or cancelled `loop-review-verdict` job, is the review's verdict, not CI it can fix: it clears when a cold review passes the PR. A failed `loop-review-handback` job isn't CI either: it concerns other PRs on a commit this PR left
 - its worktree and branch, and the build and test commands
 - to commit and push its branch after each working step, so a removed worktree loses little
 - the repo's agent guidance

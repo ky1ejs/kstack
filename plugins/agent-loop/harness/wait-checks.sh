@@ -5,9 +5,9 @@
 # with sleep loops or a watch command: an agent's cached context expires while
 # it waits, and its next step pays to read it all again.
 #
-# CI here means the PR's checks other than the loop-review status and the
-# loop-review-verdict job that sets it, which only mirror the review (LOOP.md:
-# "CI"). It follows the PR's head: a push while it waits makes it wait for the
+# CI here means the PR's checks other than the loop-review status, the
+# loop-review-verdict job that sets it and the loop-review-handback job, which
+# only mirror the review (LOOP.md: "CI"). It follows the PR's head: a push while it waits makes it wait for the
 # new head's checks.
 #
 # It stops as soon as one check has failed, since the PR then needs an author
@@ -89,7 +89,7 @@ while :; do
            then [.context, (.state // "PENDING")]
            else [.name, (if .status == "COMPLETED" then (.conclusion // "NEUTRAL") else (.status // "QUEUED") end)]
            end
-         | select(.[0] != "loop-review" and .[0] != "loop-review-verdict")
+         | select(.[0] != "loop-review" and .[0] != "loop-review-verdict" and .[0] != "loop-review-handback")
          | "\(.[0])\t\(.[1])")' 2>&1); then
     printf 'wait-checks: couldn'\''t parse PR %s: %s\n' "$PR" "$read_out" >&2
     exit 2
