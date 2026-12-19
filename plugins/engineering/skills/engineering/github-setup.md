@@ -116,6 +116,8 @@ Copy into the repo:
 
 In `pr-events.yml`, replace `main` with `DEFAULT_BRANCH`. Replace each `<commit sha>` with the full SHA of the release named in the comment beside it, run the gate's tests in CI (`node --test .github/scripts/review-gate.test.cjs`), and give every workflow top-level `permissions:`. Merge this as a pull request before step 6, since the ruleset requires the `review-gate` status these workflows set.
 
+In the same pull request, add to the repo's agent guidance, such as `AGENTS.md`, that an agent never edits the gate's files and the owner changes them (`github.md`, GitHub Actions, has the wording). From then on the owner makes every change to them.
+
 Keep the `Source:` line at the top of every file you copy here: the plugin's `checks/check-copies.sh` uses it to show when the repo's copy has fallen behind.
 
 In `labeler.yml`, list the repo's own platforms and services in place of the examples. Create each label it names before the next pull request after this one merges, one command per label, with the label's name and the folder it covers:
@@ -190,4 +192,4 @@ gh api -X DELETE repos/OWNER/REPO/branches/DEFAULT_BRANCH/protection
 checks/check-github-repo.sh --repo OWNER/REPO --check build --check test
 ```
 
-It exits 0 when every rule holds. A `warning:` line names a required check that no workflow on the default branch seems to produce, a guess from the workflows' text that doesn't change the exit code: see Replacing a required check above. A rule that still shows as unknown is one only an admin can read: run it signed in as one. Then open a small pull request as an admin and confirm the gate passes and the approver app approves it.
+It exits 0 when every rule holds. A `warning:` line names a required check that no workflow on the default branch seems to produce, a guess from the workflows' text that doesn't change the exit code: see Replacing a required check above. A check that any app may set can come from another service, such as CircleCI or Codecov: if one reports it on pull requests, keep it. A rule that still shows as unknown is one only an admin can read: run it signed in as one. Then open a small pull request as an admin and confirm the gate passes and the approver app approves it.
