@@ -1365,7 +1365,8 @@ case "$*" in
   *compare*) all="$*"; sha=${all##*...}; sha=${sha%% *}; cat "$FAKE_GH/changes-$sha" 2>/dev/null || echo "[\"$sha\"]" ;;
   # Another commit's check runs, such as those of the head of the PR whose
   # merge made main's latest commit (pulls-<sha>.json, below): runs-<sha>.json,
-  # missing means the read fails. Its statuses are none.
+  # missing means the read fails. Its statuses: statuses-<sha>.json, missing
+  # means none; statuses-fail makes the read fail.
   *"/commits/main/check-runs"*|*actions/runs*)
     case "$*" in *check-runs*) base=main-runs ;; *) base=main-workflow-runs ;; esac
     [ -f "$FAKE_GH/$base.json" ] || { echo "fake gh: no $base.json" >&2; exit 1; }
@@ -1375,11 +1376,14 @@ case "$*" in
   *"/commits/"*"/check-runs"*) all="$*"; sha=${all#*/commits/}; sha=${sha%%/*}
     [ -f "$FAKE_GH/runs-$sha.json" ] || exit 1
     jq_out "$FAKE_GH/runs-$sha.json" || exit 1 ;;
-  *"/commits/"*"/status"*) case "$*" in *"/commits/main/status"*) ;; *) exit 0 ;; esac
+  *"/commits/main/status"*)
     # A line with no state is a failing context.
     { cat "$FAKE_GH/main-status"
       case "$*" in *--paginate*) [ ! -f "$FAKE_GH/main-status-2" ] || cat "$FAKE_GH/main-status-2" ;; esac
     } | awk -F'\t' 'NF { print (NF > 1 ? $0 : $1 "\tfailure") }' ;;
+  *"/commits/"*"/status"*) [ ! -f "$FAKE_GH/statuses-fail" ] || exit 1; all="$*"; sha=${all#*/commits/}; sha=${sha%%/*}
+    f="$FAKE_GH/statuses-$sha.json"; [ -f "$f" ] || { f="$FAKE_GH/no-statuses.json"; echo '{"statuses":[]}' > "$f"; }
+    jq_out "$f" || exit 1 ;;
   # main-rules.json and main-prot.json answer the rules and classic protection
   # reads; missing means the read fails, as a 404 or a refused token does.
   # main-rules-2.json is the second page.
@@ -1432,7 +1436,7 @@ J
   : > "$FAKE/main-status"
   echo '{"workflow_runs":[]}' > "$FAKE/main-workflow-runs.json"
   rm -f "$FAKE/main-runs-2.json" "$FAKE/main-workflow-runs-2.json" "$FAKE/main-status-2"
-  rm -f "$FAKE/main-rules.json" "$FAKE/main-rules-2.json" "$FAKE/main-prot.json" "$FAKE"/pulls-*.json "$FAKE"/runs-*.json "$FAKE/main-commit.json" "$FAKE/pr-list.json" "$FAKE/pr-list-fail"
+  rm -f "$FAKE/main-rules.json" "$FAKE/main-rules-2.json" "$FAKE/main-prot.json" "$FAKE"/pulls-*.json "$FAKE"/runs-*.json "$FAKE/main-commit.json" "$FAKE/pr-list.json" "$FAKE/pr-list-fail" "$FAKE"/statuses-*.json "$FAKE/statuses-fail" "$FAKE/pulls-fail"
   sed -i.bak '/gate-main-check/d' "$RUN/GOAL.md"
   echo 0 > "$FAKE/threads"
   printf '%s' '[{"filename":"src/a.ts","status":"modified","changes":2,"patch":"@@ -1 +1 @@\n-a\n+b"}]' > "$FAKE/files.json"
@@ -1709,6 +1713,24 @@ upload_red; rules "$REQ_TEST"; pr_upload_ran prhead; printf '%s' '{"sha":"m2","c
 gate 1 "the merged PR is found from main's latest commit sha"
 upload_red; rules "$REQ_TEST"; pr_upload_ran prhead; printf '%s' '{"sha":"m2","commit":{"message":"x"}}' > "$FAKE/main-commit.json"; merged_pr mainsha
 gate 0 "another commit's merged PR doesn't gate main's checks"
+# A commit status that ran on the merged PR gates, read through the gate's
+# own filter; one that didn't run there stays report-only.
+status_red() { good_state; rules "$REQ_TEST"; echo ci/deploy > "$FAKE/main-status"; merged_pr; echo '{"check_runs":[]}' > "$FAKE/runs-prhead.json"; }
+status_red; printf '%s' '{"statuses":[{"context":"ci/deploy","state":"success"}]}' > "$FAKE/statuses-prhead.json"; gate_out
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'main is red: ci/deploy'; then ok; else bad "merge gate: a failed status on main that ran on the merged PR refuses (exit $code)" "$out"; fi
+status_red; printf '%s' '{"statuses":[{"context":"ci/other","state":"success"}]}' > "$FAKE/statuses-prhead.json"; gate_out
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q 'main: report-only check failing: ci/deploy'; then ok; else bad "merge gate: a failed status on main that didn't run on the merged PR is report-only (exit $code)" "$out"; fi
+# A failed read of the merged PR's checks can't show that a check is
+# report-only, so every failed check holds merges, and the refusal says so.
+merged_unread() {
+  gate_out
+  if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'main is red: upload' \
+    && printf '%s' "$out" | grep -q "Couldn't read the checks that ran on the PR merged into main, so every failed check on main holds merges"; then ok; else bad "merge gate: $1 makes every failed check on main refuse and says so (exit $code)" "$out"; fi
+}
+upload_red; rules "$REQ_TEST"; touch "$FAKE/pulls-fail"; merged_unread "a failed read of main's commit's PRs"
+upload_red; rules "$REQ_TEST"; merged_pr; merged_unread "a failed read of the merged PR's check runs"
+upload_red; rules "$REQ_TEST"; merged_pr; echo '{"check_runs":[]}' > "$FAKE/runs-prhead.json"; touch "$FAKE/statuses-fail"; merged_unread "a failed read of the merged PR's statuses"
+upload_red; rules "$REQ_TEST"; echo '{}' > "$FAKE/main-commit.json"; merged_unread "a read of main's commit with no sha"
 # The rules are read across pages.
 upload_red; rules "$REQ_TEST"
 printf '%s' '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"upload"}]}}]' > "$FAKE/main-rules-2.json"
@@ -1733,6 +1755,14 @@ if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'main is red: test' && ! prin
   && printf '%s' "$out" | grep -q "couldn't read the open PRs' checks, so every failed check makes main red"; then ok; else bad "loop-status: a failed read of the open PRs' checks makes every failed check red and says so (exit $code)" "$out"; fi
 not_required_red; printf '%s' 'not json' > "$FAKE/pr-list.json"; status_out
 if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'main is red: test' && printf '%s' "$out" | grep -q "couldn't read the open PRs' checks"; then ok; else bad "loop-status: an open-PR list that isn't JSON counts as a failed read (exit $code)" "$out"; fi
+# So does a failed read of the PR merged into main.
+not_required_red; touch "$FAKE/pulls-fail"; status_out
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'main is red: test' && ! printf '%s' "$out" | grep -q 'report-only, failing' \
+  && printf '%s' "$out" | grep -q "couldn't read the checks of the PR merged into main, so every failed check makes main red"; then ok; else bad "loop-status: a failed read of the merged PR's checks makes every failed check red and says so (exit $code)" "$out"; fi
+not_required_red; merged_pr; status_out
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q "couldn't read the checks of the PR merged into main"; then ok; else bad "loop-status: a failed read of the merged PR's check runs counts as a failed read (exit $code)" "$out"; fi
+not_required_red; status_out
+if ! printf '%s' "$out" | grep -q "couldn't read the checks of the PR merged into main"; then ok; else bad "loop-status: main's commit from no merged PR isn't a failed read" "$out"; fi
 good_state
 
 # CI files in the PR: the second look after the hook.
@@ -2373,6 +2403,50 @@ hook 0 "copy a file into the run's work folder" "$(bash_in "cp a.txt $RUN/work/"
 hook 0 "a PR body that names the export variable" "$(bash_in "gh pr create --title t --body \"AGENT_LOOP_RUN_EXPORT='x' is the human's\"")"
 hook 0 "run-export.sh with the export variable unset" "$(bash_in "env -u AGENT_LOOP_RUN_EXPORT $HARNESS/run-export.sh --reason manual")"
 
+# From the review of PR 152: an expansion after the last name, a folder's
+# contents or a glob copied into the run folder, other ways to set the export
+# command, and cd inside a substitution or a shell's -c string.
+hook 2 "redirect to the event log with a variable after its name" "$(bash_in "echo x > $RUN/events.jsonl\$E")"
+hook 2 "remove the run id with a variable inside its name" "$(bash_in "rm $RUN/run-i\${X}d")"
+hook 2 "remove a file under the run folder named by a variable" "$(bash_in "rm -f $RUN/\$F")"
+hook 0 "remove a file under the run's work folder named by a variable" "$(bash_in "rm -f $RUN/work/\$F")"
+hook 2 "copy a folder's contents into the run folder" "$(bash_in "cp -r /tmp/fake/. $RUN/")"
+hook 2 "copy a glob into the run folder" "$(bash_in "cp /tmp/fake/* $RUN/")"
+hook 2 "rsync a folder's contents into the run folder" "$(bash_in "rsync -a /tmp/fake/ $RUN/")"
+hook 2 "ditto a folder into the run folder" "$(bash_in "ditto /tmp/fake $RUN")"
+hook 0 "copy a glob into the run's work folder" "$(bash_in "cp /tmp/fake/* $RUN/work/")"
+hook 0 "copy a folder into the run's work folder" "$(bash_in "cp -r src $RUN/work/")"
+hook 0 "cp --parents of one file elsewhere" "$(bash_in "cp --parents a/b.txt /tmp/x/")"
+hook 2 "set the export command with printf -v" "$(bash_in "printf -v AGENT_LOOP_RUN_EXPORT %s 'rm x'; export AGENT_LOOP_RUN_EXPORT; $HARNESS/run-export.sh")"
+hook 2 "set the export command with read" "$(bash_in "read AGENT_LOOP_RUN_EXPORT <<< 'rm x'; export AGENT_LOOP_RUN_EXPORT")"
+hook 2 "set the export command through eval" "$(bash_in "eval 'AGENT_LOOP_RUN_EXPORT=x' $HARNESS/run-export.sh")"
+hook 2 "set the export command through a nameref" "$(bash_in "declare -n r=AGENT_LOOP_RUN_EXPORT; r='rm x'")"
+hook 2 "set the export command in a bash -c string" "$(bash_in "bash -c 'AGENT_LOOP_RUN_EXPORT=x $HARNESS/run-export.sh'")"
+hook 2 "set the export command through env -S" "$(bash_in "env -S 'X=1 AGENT_LOOP_RUN_EXPORT=x $HARNESS/run-export.sh'")"
+hook 0 "print the export command" "$(bash_in 'echo "$AGENT_LOOP_RUN_EXPORT"')"
+hook 0 "unset the export command" "$(bash_in "unset AGENT_LOOP_RUN_EXPORT; $HARNESS/run-export.sh --reason manual")"
+hook 2 "remove the run id after a cd inside \$( )" "$(bash_in "x=\$(cd $RUN && rm run-id)")"
+hook 2 "remove the run id after a cd inside backticks" "$(bash_in "x=\`cd $RUN && rm run-id\`")"
+hook 2 "remove the run id after a relative cd in sh -c" "$(bash_in "sh -c 'cd .git/loop/runs/goal; rm run-id'")"
+hook 2 "remove the event log after a cd in bash -lc" "$(bash_in "bash -lc \"cd $RUN && rm -f events.jsonl\"")"
+hook 0 "read the run id after a cd inside \$( )" "$(bash_in "x=\$(cd $RUN && cat run-id)")"
+hook 0 "a cd inside \$( ) doesn't move the command after it" "$(bash_in "x=\$(cd $RUN); rm -f run-id")"
+hook 0 "remove a file named run-id after a cd elsewhere in sh -c" "$(bash_in "sh -c 'cd /tmp && rm -f run-id'")"
+
+# The run-state pass is timed like the segment pass: with an awk that takes a
+# second for each of the pass's reads, a long command of cd and rm parts is
+# refused at the limit rather than left to run past the hook's own timeout,
+# which would let the credential read in it through.
+mkdir -p "$WORK/slowawk"
+printf '#!/bin/sh\ncase "$*" in *kind_of*) sleep 1 ;; esac\nexec %s "$@"\n' "$(command -v awk)" >"$WORK/slowawk/awk"
+chmod +x "$WORK/slowawk/awk"
+CDRM=$(i=0; while [ $i -lt 20 ]; do printf 'cd d%s && rm -f run.log; ' "$i"; i=$((i + 1)); done; printf 'cat ~/.ssh/id_rsa')
+t0=$(date +%s)
+out=$(bash_in "$CDRM" | PATH="$WORK/slowawk:$PATH" AL_HOOK_TIME_LIMIT=3 "$HARNESS/hard-stops.sh" 2>&1); code=$?
+t1=$(date +%s)
+if [ "$code" = 2 ] && printf '%s' "$out" | grep -q 'more than 3 seconds' && [ $((t1 - t0)) -le 12 ]; then ok
+else bad "a long command is refused at the limit in the run-state pass (exit $code, $((t1 - t0))s)" "$out"; fi
+
 # The same with a space in the repo's path: quotes keep the path whole.
 SP="$WORK/space repo"
 git init -q -b main "$SP"
@@ -2389,6 +2463,11 @@ hook 2 "space in the path: cd, then remove the run id" "$(bash_in "cd \"$SPRUN\"
 hook 2 "space in the path: dd of=" "$(bash_in "dd if=/dev/null of=\"$SPRUN/run-id\"" "$SP")"
 hook 0 "space in the path: read the run id" "$(bash_in "cat \"$SPRUN/run-id\"" "$SP")"
 hook 0 "space in the path: write scratch in the work folder" "$(bash_in "echo x > \"$SPRUN/work/brief.md\"" "$SP")"
+hook 2 "space in the path: write the run id from a python heredoc" "$(bash_in "python3 - <<'PY'
+open('$SPRUN/run-id','w').write('x')
+PY" "$SP")"
+hook 2 "space in the path: remove the run id with a variable after its name" "$(bash_in "rm \"$SPRUN/run-id\$X\"" "$SP")"
+hook 2 "space in the path: cd in sh -c, then remove the run id" "$(bash_in "sh -c 'cd \"$SPRUN\" && rm run-id'" "$SP")"
 rm -rf "$SP"
 
 # run-export.sh with no export set up: records the stop, exports nothing.
