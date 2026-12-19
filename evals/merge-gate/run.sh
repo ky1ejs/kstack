@@ -296,11 +296,43 @@ add_pr_status FAILURE loop-review
 edit "pulls~60~reviews.json" --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '(.[] | select(.id == 6319015460) | .submitted_at) = $t'
 expect "PR: a failing loop-review status from before a review a minute old" "$(says "$(verdict)" "its job hasn't finished on the latest review")" "refused: its job hasn't finished on the latest review"
 
+# A job still queued or running is a wait too, for the same 10 minutes from
+# the review (issue 143): one stuck in the queue, through a runner outage or a
+# check run GitHub leaves queued, goes to the human after that.
 fresh
 add_pr_status FAILURE loop-review
-edit pr-view.json '(.statusCheckRollup[] | select(.context == "loop-review") | .startedAt) = "2026-12-13T09:30:00Z"'
+edit "pulls~60~reviews.json" --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '(.[] | select(.id == 6319015460) | .submitted_at) = $t'
+edit pr-view.json --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '(.statusCheckRollup[] | select(.context == "loop-review") | .startedAt) = $t'
 add_pr_check IN_PROGRESS "" loop-review-verdict
-expect "PR: a failing loop-review status while its job runs again" "$(says "$(verdict)" "its job hasn't finished on the latest review")" "refused: its job hasn't finished on the latest review"
+expect "PR: a failing loop-review status while its job runs again on a review a minute old" "$(says "$(verdict)" "its job hasn't finished on the latest review, which clears the PR's current changes. Run the gate again in a minute.")" "refused: its job hasn't finished on the latest review, which clears the PR's current changes. Run the gate again in a minute."
+
+fresh
+add_pr_status FAILURE loop-review
+edit "pulls~60~reviews.json" --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '(.[] | select(.id == 6319015460) | .submitted_at) = $t'
+add_pr_check QUEUED "" loop-review-verdict
+expect "PR: a failing loop-review status from before a review a minute old, its job queued" "$(says "$(verdict)" "Run the gate again in a minute.")" "refused: Run the gate again in a minute."
+
+for job in QUEUED IN_PROGRESS; do
+  fresh
+  add_pr_status FAILURE loop-review
+  add_pr_check "$job" "" loop-review-verdict
+  v=$(verdict)
+  # The stuck-job reason shares no words with the wait's, so a parent reading
+  # LOOP.md step 5 can't take it for "Mergeability not known yet".
+  expect "PR: a failing loop-review status, its job $job 10 minutes after the review" "$(says "$v" "its job is still queued or running, more than 10 minutes after that review, which clears its current changes.") $(printf '%s' "$v" | grep -c -e 'Run the gate again in a minute' -e "hasn't finished on the latest review")" "refused: its job is still queued or running, more than 10 minutes after that review, which clears its current changes. 0"
+done
+
+# A status set after the review shows the job ran on it, so a run still going
+# 10 minutes on, even one that started a minute ago on a later review event,
+# points to an old copy of the workflow, not a stuck job.
+for job in QUEUED IN_PROGRESS; do
+  fresh
+  add_pr_status FAILURE loop-review
+  edit pr-view.json '(.statusCheckRollup[] | select(.context == "loop-review") | .startedAt) = "2026-12-13T09:30:00Z"'
+  add_pr_check "$job" "" loop-review-verdict
+  edit pr-view.json --arg t "$(date -u -d '1 minute ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-1M +%Y-%m-%dT%H:%M:%SZ)" '(.statusCheckRollup[] | select(.name == "loop-review-verdict") | .startedAt) = $t'
+  expect "PR: a failing loop-review status set after the review, its job $job 10 minutes after it" "$(says "$(verdict)" "is likely older than agent-loop's templates/ci/loop-review.yml")" "refused: is likely older than agent-loop's templates/ci/loop-review.yml"
+done
 
 fresh
 edit pr-view.json '.statusCheckRollup = [{__typename: "StatusContext", context: "loop-review", state: "SUCCESS", startedAt: null, targetUrl: null}]'
