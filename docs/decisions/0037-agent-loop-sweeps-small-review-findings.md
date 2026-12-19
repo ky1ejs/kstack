@@ -1,4 +1,4 @@
-# NNNN: The agent loop sweeps small review findings into one task per goal
+# 0037: The agent loop sweeps small review findings into one task per goal
 
 Date: 2026-12-18
 
