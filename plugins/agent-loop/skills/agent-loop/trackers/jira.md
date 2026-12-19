@@ -36,6 +36,8 @@ Issues of type Task (or the project's usual type) with `parent` set to the epic'
 
 Every comment `LOOP.md` asks for goes on the task. Comments are Markdown, sent or converted as Text format says. Author comments start with the owner ID in brackets, the parent's with `[loop]`.
 
+A comment that carries a time, such as a round or stop comment's first line, reads it from the clock with the agent-loop plugin's `harness/loop-now.sh` in the call that posts it, or in the call right before where the post is a tool call that can't run a command. Never write an estimated time (`LOOP.md`, "Checking").
+
 ## Decisions
 
 A decision is an issue in the same project:

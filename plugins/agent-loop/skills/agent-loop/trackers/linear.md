@@ -32,6 +32,8 @@ A parent issue labelled `goal` and the goal's slug, in the team that owns the re
 
 `commentCreate` with `issueId` and `body` (Markdown). Every comment `LOOP.md` asks for goes on the task. Author comments start with the owner ID in brackets, the parent's with `[loop]`.
 
+A comment that carries a time, such as a round or stop comment's first line, reads it from the clock with the agent-loop plugin's `harness/loop-now.sh` in the call that posts it, or in the call right before where the post is a tool call that can't run a command. Never write an estimated time (`LOOP.md`, "Checking").
+
 ## Decisions
 
 A decision is an issue in the same team:

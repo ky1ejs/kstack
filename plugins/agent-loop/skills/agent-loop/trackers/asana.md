@@ -42,6 +42,8 @@ Tasks in the project, created in the Ready section, tagged with the goal's slug 
 
 `POST /tasks/<gid>/stories` with `text`, or the MCP comment tool. Every comment `LOOP.md` asks for goes on the task. Author comments start with the owner ID in brackets, the parent's with `[loop]`: Asana doesn't mark which comments a bot wrote.
 
+A comment that carries a time, such as a round or stop comment's first line, reads it from the clock with the agent-loop plugin's `harness/loop-now.sh` in the call that posts it, or in the call right before where the post is a tool call that can't run a command. Never write an estimated time (`LOOP.md`, "Checking").
+
 ## Decisions
 
 A decision is a task in the project's Decisions section:

@@ -98,7 +98,7 @@ findings=$(jq -e '[.[] | .side = ((.side // "RIGHT") | ascii_upcase) | .line = (
 # No `gh auth status` check: it can report "not signed in" where a token in
 # the environment works. The first call's failure says enough.
 head_sha=$(api "repos/$OWNER/$REPO/pulls/$NUM" --jq '.head.sha') \
-  || die "could not read PR #$NUM on $HOST. If gh isn't signed in there, run 'gh auth login --hostname $HOST'."
+  || die "could not read PR #$NUM on $HOST. If gh isn't signed in there, run 'gh auth login --hostname $HOST'. If it says \"Resource not accessible\", the token gh uses for $HOST can't reach $OWNER/$REPO or lacks a permission: check it with 'gh auth status --hostname $HOST'."
 if [[ "$head_sha" != "$EXPECTED_SHA" ]]; then
   die "the PR's head is now $head_sha, not the $EXPECTED_SHA you reviewed. Review the new commits, then build again."
 fi

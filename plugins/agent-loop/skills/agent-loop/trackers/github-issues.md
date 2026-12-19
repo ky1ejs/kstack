@@ -40,6 +40,8 @@ An issue labelled `goal` and the goal's slug, titled `Goal: <the goal>`. Its des
 
 Ordinary issue comments. Every comment `LOOP.md` asks for goes on the task's issue. Author comments start with the owner ID in brackets, the parent's with `[loop]`, since the loop usually posts as the human's own account.
 
+A comment that carries a time, such as a round or stop comment's first line, reads it from the clock with the agent-loop plugin's `harness/loop-now.sh` in the same command that posts it, such as `--body "[loop] Round 7 ($(<plugin>/harness/loop-now.sh)) ..."`, or, through an MCP tool, in the call right before. Never write an estimated time (`LOOP.md`, "Checking").
+
 ## Decisions
 
 A decision is an issue:

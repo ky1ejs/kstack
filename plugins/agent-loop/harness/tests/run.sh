@@ -1338,6 +1338,57 @@ hook 0 "reviewer wraps the trial merge in a commit no branch points to" "$(bash_
 hook 0 "reviewer gives the trial merge commit an identity on the command line" "$(bash_in 'git -c user.name=cold-review -c user.email=cold-review@invalid commit-tree 0a1b2c -p abc123 -p def456 -m "review: trial merge"' "$REPO" cold-reviewer)"
 hook 0 "reviewer fetches the host's trial merge" "$(bash_in 'git fetch origin refs/pull/7/merge' "$REPO" cold-reviewer)"
 hook 2 "reviewer merges main into the checkout" "$(bash_in 'git merge --no-commit def456' "$REPO" cold-reviewer)"
+# REVIEW.md step 4: a plain clone in a scratch folder under the run's work/ folder, checked and removed.
+rv_dir="$RUN/work/task-1/review-1"
+hook 0 "reviewer makes its scratch folder under the run's work folder" "$(bash_in "mkdir -p $rv_dir" "$REPO" cold-reviewer)"
+hook 0 "reviewer clones the PR's branch into its scratch folder" "$(bash_in "gh repo clone o/r $rv_dir/repo -- --branch loop/goal/task-1" "$REPO" cold-reviewer)"
+hook 0 "reviewer clones on GitHub Enterprise Server" "$(bash_in "gh repo clone ghe.example.com/o/r $rv_dir/repo -- --branch loop/goal/task-1" "$REPO" cold-reviewer)"
+hook 0 "reviewer reads its clone's head" "$(bash_in "git -C $rv_dir/repo rev-parse HEAD" "$REPO" cold-reviewer)"
+hook 0 "reviewer removes its scratch folder" "$(bash_in "rm -rf $rv_dir" "$REPO" cold-reviewer)"
+hook 2 "reviewer still can't check out another commit in its clone" "$(bash_in "git -C $rv_dir/repo checkout --detach abc123" "$REPO" cold-reviewer)"
+hook 0 "reviewer names its trial merge with a branch in its own clone" "$(bash_in "git -C $rv_dir/repo branch -f review-merge abc123" "$REPO" cold-reviewer)"
+# When the fork is gone: the base repo, the head from refs/pull/<n>/head, a review-head branch and a clone of it.
+hook 0 "reviewer clones the base repo when the fork is gone" "$(bash_in "gh repo clone o/r $rv_dir/repo" "$REPO" cold-reviewer)"
+hook 0 "reviewer fetches the PR's head from the base repo" "$(bash_in "git -C $rv_dir/repo fetch origin refs/pull/7/head" "$REPO" cold-reviewer)"
+hook 0 "reviewer names the fetched head with a branch in its own clone" "$(bash_in "git -C $rv_dir/repo branch -f review-head FETCH_HEAD" "$REPO" cold-reviewer)"
+hook 0 "reviewer clones the fetched head beside its clone" "$(bash_in "git clone --branch review-head $rv_dir/repo $rv_dir/head" "$REPO" cold-reviewer)"
+hook 0 "reviewer clones its trial merge beside its clone" "$(bash_in "git clone --branch review-merge $rv_dir/repo $rv_dir/merge" "$REPO" cold-reviewer)"
+hook 0 "reviewer runs the tests from its merge clone in one command" "$(bash_in "(cd $rv_dir/merge && bash tests/run.sh)" "$REPO" cold-reviewer)"
+# Its branch writes and clones stay out of the loop's repo (#160 review).
+mkdir -p "$rv_dir" && git clone -q "$REPO" "$rv_dir/real" 2>/dev/null
+hook 0 "reviewer names its trial merge in a real clone of its own" "$(bash_in "git -C $rv_dir/real branch -f review-merge HEAD" "$REPO" cold-reviewer)"
+hook 0 "reviewer lists the loop repo's branches" "$(bash_in 'git branch -a --contains abc123' "$REPO" cold-reviewer)"
+hook 0 "reviewer reads the loop repo's current branch" "$(bash_in 'git branch --show-current' "$REPO" cold-reviewer)"
+hook_says "reviewer moves main in the loop's repo" "git branch here can make, move or delete" "$(bash_in "git -C $REPO branch -f main abc123" "$REPO" cold-reviewer)"
+hook 2 "reviewer deletes an author's branch" "$(bash_in 'git branch -D loop/goal/task-1' "$REPO" cold-reviewer)"
+hook 2 "reviewer makes a branch in the loop's repo" "$(bash_in 'git branch review-merge abc123' "$REPO" cold-reviewer)"
+hook 2 "reviewer makes a branch after cd" "$(bash_in "cd $rv_dir/real && git branch review-merge abc123" "$REPO" cold-reviewer)"
+hook 2 "reviewer moves a branch with grouped flags" "$(bash_in 'git branch -fv main abc123' "$REPO" cold-reviewer)"
+hook 2 "reviewer moves main naming the repo with --git-dir <path>" "$(bash_in "git --git-dir $REPO/.git branch -f main abc123" "$REPO" cold-reviewer)"
+hook 2 "reviewer moves main naming the repo with --work-tree <path>" "$(bash_in "git --work-tree $REPO branch -f main abc123" "$REPO" cold-reviewer)"
+hook 2 "reviewer moves main with --git-dir= before -C its clone" "$(bash_in "git --git-dir=$REPO/.git -C $rv_dir/real branch -f main abc123" "$REPO" cold-reviewer)"
+hook_says "reviewer moves main with GIT_DIR= and -C its clone" "git branch here can make, move or delete" "$(bash_in "GIT_DIR=$REPO/.git git -C $rv_dir/real branch -f main abc123" "$REPO" cold-reviewer)"
+hook 2 "reviewer moves main with env GIT_WORK_TREE=" "$(bash_in "env GIT_WORK_TREE=$REPO git -C $rv_dir/real branch -f main abc123" "$REPO" cold-reviewer)"
+hook 0 "reviewer sorts the loop repo's branches, value after a space" "$(bash_in 'git branch --sort -committerdate' "$REPO" cold-reviewer)"
+hook 0 "reviewer lists the loop repo's branches in its own format" "$(bash_in "git branch --format '%(refname)'" "$REPO" cold-reviewer)"
+hook 2 "reviewer makes a branch with --sort <key> before its name" "$(bash_in 'git branch --sort refname review-merge abc123' "$REPO" cold-reviewer)"
+hook 2 "reviewer makes a branch with --format <x> before its name" "$(bash_in 'git branch --format x review-merge abc123' "$REPO" cold-reviewer)"
+hook_says "reviewer moves main with an exported GIT_DIR and -C its clone" "git branch here can make, move or delete" "$(bash_in "export GIT_DIR=$REPO/.git; git -C $rv_dir/real branch -f main abc123" "$REPO" cold-reviewer)"
+hook 2 "reviewer moves main with GIT_DIR set, then exported, in earlier segments" "$(bash_in "GIT_DIR=$REPO/.git; export GIT_DIR; git -C $rv_dir/real branch -f main abc123" "$REPO" cold-reviewer)"
+hook_says "reviewer clones with no target folder" "a clone with no target folder" "$(bash_in 'gh repo clone o/r' "$REPO" cold-reviewer)"
+hook_says "reviewer clones with no target, git flags after --" "a clone with no target folder" "$(bash_in 'gh repo clone o/r -- --branch loop/goal/task-1' "$REPO" cold-reviewer)"
+hook_says "reviewer clones into the loop's checkout" "a clone into the repo's working tree" "$(bash_in "gh repo clone o/r $REPO/sub" "$REPO" cold-reviewer)"
+hook_says "reviewer git-clones into the loop's checkout" "a clone into the repo's working tree" "$(bash_in "git clone --branch main $WORK/origin.git $REPO/sub" "$REPO" cold-reviewer)"
+hook_says "reviewer clones with -C the loop's checkout into a relative folder" "a clone into the repo's working tree" "$(bash_in "git -C $REPO clone $WORK/origin.git sub" "$rv_dir" cold-reviewer)"
+hook 0 "reviewer clones with -C its scratch folder into a relative folder" "$(bash_in "git -C $rv_dir clone $WORK/origin.git merge" "$rv_dir" cold-reviewer)"
+hook 2 "reviewer clones with -C a variable folder" "$(bash_in "git -C \$D clone $WORK/origin.git sub" "$rv_dir" cold-reviewer)"
+hook 2 "reviewer git-clones with no target folder" "$(bash_in "git clone $WORK/origin.git" "$REPO" cold-reviewer)"
+hook 2 "reviewer clones into a relative folder" "$(bash_in 'gh repo clone o/r sub' "$REPO" cold-reviewer)"
+hook 2 "reviewer clones into a variable folder" "$(bash_in 'gh repo clone o/r $D/repo' "$REPO" cold-reviewer)"
+hook 0 "reviewer clones into a temp folder" "$(bash_in 'gh repo clone o/r /tmp/rv-160/repo' "$REPO" cold-reviewer)"
+hook 0 "an author still makes a branch in the loop's repo" "$(bash_in 'git branch loop/goal/task-2 abc123' "$REPO")"
+hook 0 "an author still clones with no target folder" "$(bash_in 'gh repo clone o/r' "$REPO")"
+rm -rf "$rv_dir"
 hook 0 "reviewer writes its review body by heredoc" "$(bash_in "cat > /tmp/review.json <<'JSON'
 {\"body\": \"npm run deploy is risky <!-- loop-review: {} -->\"}
 JSON" "$REPO" cold-reviewer)"
@@ -1960,6 +2011,18 @@ done
 # The CI template copies review-verdict.sh's selection and scope check; keep the two the same.
 sel() { grep -E 'select\(\(\.body|match\("<!--|has\("scope"\) then \.scope else "full" end\) \|' "$1" | sed -E 's/^[[:space:]|]+//'; }
 if [ -n "$(sel "$HARNESS/review-verdict.sh")" ] && [ "$(sel "$HARNESS/review-verdict.sh")" = "$(sel "$HARNESS/../templates/ci/loop-review.yml")" ]; then ok; else bad "the CI template's review selection matches review-verdict.sh" "$(sel "$HARNESS/review-verdict.sh"; sel "$HARNESS/../templates/ci/loop-review.yml")"; fi
+
+# --- loop-now.sh: the time in the loop's own form ---------------------------------------------
+
+before=$(date -u +"%Y-%m-%d %H:%M UTC")
+now=$("$HARNESS/loop-now.sh"); code=$?
+after=$(date -u +"%Y-%m-%d %H:%M UTC")
+if [ "$code" = 0 ] && printf '%s\n' "$now" | grep -Eqx '[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} UTC' \
+  && { [ "$now" = "$before" ] || [ "$now" = "$after" ]; }; then ok; else bad "loop-now: prints the clock's UTC time as YYYY-MM-DD HH:MM UTC (exit $code)" "$now"; fi
+if [ "$(printf '%s\n' "$now" | wc -l | tr -d ' ')" = 1 ]; then ok; else bad "loop-now: prints one line" "$now"; fi
+"$HARNESS/loop-now.sh" extra >/dev/null 2>&1; code=$?
+if [ "$code" = 64 ]; then ok; else bad "loop-now: refuses an argument (exit $code, want 64)"; fi
+
 # --- wait-checks.sh: waits for one PR's CI, then exits -----------------------------------------
 
 # waitc <expected-exit> <expected line, as a grep -E pattern> <description> [timeout]

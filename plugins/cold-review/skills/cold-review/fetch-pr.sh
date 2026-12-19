@@ -14,7 +14,7 @@ set -euo pipefail
 # Outputs a single JSON object to stdout:
 #   {
 #     "pr":    { number, title, body, state, isDraft, merged,
-#                baseRefName, headRefName, headSha, url,
+#                baseRefName, headRefName, headSha, headRepo, url,
 #                host, owner, repo, changedFiles, additions, deletions },
 #     "files": [ { path, status, additions, deletions } ],
 #     "diff":  "<raw unified diff>",
@@ -63,7 +63,7 @@ api() { gh api --hostname "$HOST" "$@"; }
 # No `gh auth status` check: it can report "not signed in" where a token in
 # the environment works. The first call's failure says enough.
 pr_json=$(api "repos/$OWNER/$REPO/pulls/$NUM") \
-  || die "could not fetch PR #$NUM from $OWNER/$REPO on $HOST. If gh isn't signed in there, run 'gh auth login --hostname $HOST'."
+  || die "could not fetch PR #$NUM from $OWNER/$REPO on $HOST. If gh isn't signed in there, run 'gh auth login --hostname $HOST'. If it says \"Resource not accessible\", the token gh uses for $HOST can't reach $OWNER/$REPO or lacks a permission: check it with 'gh auth status --hostname $HOST'."
 
 pr_meta=$(echo "$pr_json" | jq \
   --arg host "$HOST" --arg owner "$OWNER" --arg repo "$REPO" '{
@@ -76,6 +76,7 @@ pr_meta=$(echo "$pr_json" | jq \
     baseRefName: .base.ref,
     headRefName: .head.ref,
     headSha: .head.sha,
+    headRepo: (.head.repo.full_name // null),
     url: .html_url,
     host: $host, owner: $owner, repo: $repo,
     changedFiles: .changed_files,

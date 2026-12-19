@@ -3188,6 +3188,136 @@ download_to_gate() {
   return 1
 }
 
+# in_loop_tree <abs path>: the path is in a working tree of the cwd's repo
+# (its checkout or one of its worktrees), and not inside its git folder,
+# where the run's work/ folder lives.
+in_loop_tree() {
+  local p=$1 t
+  [ -n "$COMMON" ] || return 1
+  case "$p/" in "${COMMON%/}"/*) return 1 ;; esac
+  while IFS= read -r t; do
+    [ -n "$t" ] || continue
+    case "$p/" in "${t%/}"/*) return 0 ;; esac
+  done <<TREES_EOF
+$(git -C "$CWD" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
+TREES_EOF
+  return 1
+}
+
+# check_reviewer_places <words>: the cold reviewer's git branch writes and
+# clones stay out of the loop's repo. A branch it makes, moves or deletes must
+# be in a clone of its own, named with git -C <full path>; a clone must name its
+# target folder, outside every working tree of the repo (the run's work/ folder
+# is in the git folder, so it passes). A branch write that names its repo
+# another way (--git-dir, --work-tree, GIT_DIR=, GIT_WORK_TREE=) is read as the
+# loop's repo, whatever -C says, as is any branch write in a command that names
+# one of those variables elsewhere (export GIT_DIR=...; git -C <clone> branch),
+# and a clone's relative target is read from the -C folder, where git puts it.
+check_reviewer_places() {
+  local rws=$1 w prev="" after="" sub="" target="" dash=0 n=0 write=0 list=0 repo="" cdir="" pinned=0 common skip=0
+  # [GIT_DIR=<dir>] git [-C <dir>] [--git-dir <dir>]... branch|clone ...
+  if has_word 'git|.*/git' "$rws"; then
+    for w in $rws; do
+      if [ -z "$after" ]; then
+        case "$w" in
+          git|*/git) after=git ;;
+          GIT_DIR=*|GIT_WORK_TREE=*|GIT_COMMON_DIR=*) pinned=1 ;;
+        esac
+        continue
+      fi
+      if [ -z "$sub" ]; then
+        if [ "$skip" = 1 ]; then skip=0; [ "$prev" = -C ] && case "$w" in /*) cdir=$w ;; *) cdir="${cdir:+$cdir/}$w" ;; esac; prev=""; continue; fi
+        case "$w" in
+          -C|-c|--git-dir|--work-tree) skip=1; prev=$w ;;
+          --git-dir=*|--work-tree=*) ;;
+          -*) ;;
+          *) sub=$w ;;
+        esac
+        case "$w" in --git-dir|--git-dir=*|--work-tree|--work-tree=*) pinned=1 ;; esac
+        continue
+      fi
+      case "$sub" in
+        branch)
+          if [ "$skip" = 1 ]; then skip=0; continue; fi
+          # Their value is the next word; they don't put git branch into list mode.
+          case "$w" in
+            --sort|--format) skip=1; continue ;;
+          esac
+          case "$w" in
+            -d|-D|--delete|-m|-M|--move|-c|-C|--copy|-f|--force|-u|--set-upstream-to|--set-upstream-to=*|--unset-upstream|--edit-description|-t|--track|--track=*|--no-track|--create-reflog) write=1 ;;
+            -l|--list|--contains|--no-contains|--merged|--no-merged|--points-at) list=1 ;;
+            --*) ;;
+            -*) case "$w" in *[dDmMcCfut]*) write=1 ;; esac ;;
+            *) n=$((n + 1)) ;;
+          esac ;;
+        clone)
+          if [ "$skip" = 1 ]; then skip=0; continue; fi
+          if [ "$dash" = 0 ]; then
+            case "$w" in
+              --) dash=1; continue ;;
+              -b|--branch|-o|--origin|-c|--config|--depth|--reference|--reference-if-able|-u|--upload-pack|--template|--separate-git-dir|--shallow-since|--shallow-exclude|-j|--jobs|--filter|--server-option|--bundle-uri|--ref-format) skip=1; continue ;;
+              -*) continue ;;
+            esac
+          fi
+          n=$((n + 1)); [ "$n" = 2 ] && target=$w ;;
+        *) break ;;
+      esac
+    done
+    if [ "$pinned" = 1 ] || [ "$GIT_ENV" = 1 ]; then repo='$'; else repo=$cdir; fi
+    if [ "$sub" = branch ] && { [ "$write" = 1 ] || { [ "$n" -gt 0 ] && [ "$list" = 0 ]; }; }; then
+      case "$repo" in
+        *'$'*|*'`'*|*'*'*|*'?'*) common=$COMMON ;;
+        '') if [ "$MOVES" = 1 ]; then common=$COMMON; else common=$(al_common_dir "$CWD"); fi ;;
+        /*) common=$(al_common_dir "$(abs_path "$repo")") ;;
+        *) if [ "$MOVES" = 1 ]; then common=$COMMON; else common=$(al_common_dir "$(abs_path "$repo")"); fi ;;
+      esac
+      if [ -n "$common" ] && [ "$common" = "$COMMON" ]; then
+        al_add_reason "The cold reviewer only comments: git branch here can make, move or delete the loop's branches. Name the trial merge in your own clone: git -C <scratch dir>/repo branch -f review-merge <commit>, with the folder's path in full."
+      fi
+    fi
+  fi
+  # gh repo clone <repo> [<dir>] [-- <git flags>]
+  if [ "$sub" != clone ] && has_word 'gh|.*/gh' "$rws"; then
+    after=""; n=0; target=""
+    for w in $rws; do
+      case "$after" in
+        '') case "$w" in gh|*/gh) after=gh ;; esac ;;
+        gh) case "$w" in repo) after=repo ;; -*) ;; *) after=other ;; esac ;;
+        repo) case "$w" in clone) sub=clone; after=clone ;; -*) ;; *) after=other ;; esac ;;
+        clone)
+          if [ "$skip" = 1 ]; then skip=0; continue; fi
+          case "$w" in
+            --) break ;;
+            -u|--upstream-remote-name) skip=1 ;;
+            -*) ;;
+            *) n=$((n + 1)); [ "$n" = 2 ] && target=$w ;;
+          esac ;;
+      esac
+    done
+  fi
+  [ "$sub" = clone ] || return 0
+  if [ -z "$target" ]; then
+    al_add_reason "The cold reviewer only comments: a clone with no target folder lands in the folder you are in. Pass the scratch folder in full, as REVIEW.md step 4 says: gh repo clone <owner>/<repo> <scratch dir>/repo."
+    return
+  fi
+  case "$target" in
+    *'$'*|*'`'*|*'*'*|*'?'*|\~*) al_add_reason "The cold reviewer only comments: a clone whose target folder the hard stops can't read. Name the scratch folder in full."; return ;;
+    /*) ;;
+    *)
+      if [ "$MOVES" = 1 ]; then al_add_reason "The cold reviewer only comments: a clone into a relative folder after cd. Name the scratch folder in full."; return; fi
+      # git -C <dir> clone <url> <relative>: git puts it under <dir>.
+      if [ -n "$cdir" ]; then
+        case "$cdir" in
+          *'$'*|*'`'*|*'*'*|*'?'*|\~*) al_add_reason "The cold reviewer only comments: a clone whose target folder the hard stops can't read. Name the scratch folder in full."; return ;;
+        esac
+        target="$cdir/$target"
+      fi ;;
+  esac
+  if in_loop_tree "$(abs_path "$target")"; then
+    al_add_reason "The cold reviewer only comments: a clone into the repo's working tree ($target). Clone into your scratch folder, outside the repo, as REVIEW.md step 4 says."
+  fi
+}
+
 check_segment() {
   local seg=$1 ws w a sub="" skip=0 after=0 protected=0 holds=0
   check_time
@@ -3253,8 +3383,11 @@ CRED_EOF
         esac ;;
     esac
     if [ "$IS_REVIEWER" = 1 ] && [ -n "$sub" ] && has_word "$REVIEWER_GIT_RE" "$sub"; then
-      al_add_reason "The cold reviewer only comments: git $sub can change the repo. Check out another commit with git worktree add --detach <temp dir> <sha>."
+      al_add_reason "The cold reviewer only comments: git $sub can change the repo. Review another commit in a plain clone of your own, as REVIEW.md step 4 says."
     fi
+  fi
+  if [ "$IS_REVIEWER" = 1 ] && has_word 'git|.*/git|gh|.*/gh' "$ws" && has_word 'branch|clone' "$ws"; then
+    check_reviewer_places "$ws"
   fi
   if [ "$IS_REVIEWER" = 1 ] && has_word '(.*/)?resolve-thread\.sh' "$ws"; then
     al_add_reason "The cold reviewer only comments: no resolved threads (resolve-thread.sh)."
@@ -3269,6 +3402,9 @@ if [ -n "$CMD" ]; then
   PROTECTED_MENTION=0
   WORKFLOW_MENTION=0
   printf '%s\n' "$TEXT" | grep -Eq '(^|[^[:alnum:]_-])(cd|pushd)([[:space:]]|$)' && MOVES=1
+  # A git variable set in one segment and read by git in a later one.
+  GIT_ENV=0
+  printf '%s\n' "$CMD" | grep -Eq '(^|[^[:alnum:]_])GIT_(DIR|WORK_TREE|COMMON_DIR)([^[:alnum:]_]|$)' && GIT_ENV=1
   while IFS= read -r seg; do
     [ -n "$seg" ] && check_segment "$seg"
   done <<SEG_EOF

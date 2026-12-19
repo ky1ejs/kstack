@@ -320,6 +320,25 @@ cp -R "$GH_FIXTURE_DIR" "$EMPTY"
 echo '[]' >"$EMPTY/reviews.json"
 expect "fetch-pr.sh counts no rounds on a fresh PR" "$(GH_FIXTURE_DIR="$EMPTY" bash "$SKILL/fetch-pr.sh" "$URL" 2>/dev/null | jq -c '.rounds')" '{"full":0,"delta":0}'
 
+# fetch-pr.sh names the repo the PR's head is in, for REVIEW.md's clone, and
+# null when the fork it came from is gone.
+expect "fetch-pr.sh names the head's repo" "$(bash "$SKILL/fetch-pr.sh" "$URL" 2>/dev/null | jq -r '.pr.headRepo')" acme/relay
+NOFORK="$T/nofork"
+cp -R "$GH_FIXTURE_DIR" "$NOFORK"
+jq '.head.repo = null' "$GH_FIXTURE_DIR/pr.json" >"$NOFORK/pr.json"
+expect "fetch-pr.sh gives a null headRepo when the fork is gone" "$(GH_FIXTURE_DIR="$NOFORK" bash "$SKILL/fetch-pr.sh" "$URL" 2>/dev/null | jq -c '.pr.headRepo')" null
+
+# A token that can't reach the repo, or lacks a permission, fails with
+# "Resource not accessible": the error points at the token, which GH_REPO
+# doesn't choose (gh takes it by host), not at the folder.
+says_auth_status() { grep -q "gh auth status --hostname github.acme-corp.com" && echo yes || echo no; }
+for script in fetch-pr.sh review-threads.sh; do
+  expect "$script names gh auth status when the token is refused" "$(GH_TOKEN_DENIED=1 bash "$SKILL/$script" "$URL" 2>&1 >/dev/null | says_auth_status)" yes
+done
+expect "build-review.sh names gh auth status when the token is refused" "$(GH_TOKEN_DENIED=1 bash "$BUILD" "$URL" "$T/findings.json" "$T/summary.md" "$T/denied-review.json" "$HEAD_SHA" 2>&1 >/dev/null | says_auth_status)" yes
+expect "resolve-thread.sh names gh auth status when the token is refused" "$(GH_TOKEN_DENIED=1 GH_RESOLVE_LOG=/dev/null bash "$SKILL/resolve-thread.sh" "$URL" 5002 2>&1 >/dev/null | says_auth_status)" yes
+expect "resolve-thread.sh exits 3 when the token is refused" "$(GH_TOKEN_DENIED=1 GH_RESOLVE_LOG=/dev/null bash "$SKILL/resolve-thread.sh" "$URL" 5002 >/dev/null 2>&1; echo $?)" 3
+
 # resolve-thread.sh: resolves by the thread's first comment.
 export GH_RESOLVE_LOG="$T/resolved.log"
 : >"$GH_RESOLVE_LOG"

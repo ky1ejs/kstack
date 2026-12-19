@@ -91,7 +91,7 @@ pages() {
   echo '[]' >"$2"
   while :; do
     api "$1?per_page=100&page=$page" >"$TMP/page" \
-      || die "could not read $1 on $HOST. If gh isn't signed in there, run 'gh auth login --hostname $HOST'."
+      || die "could not read $1 on $HOST. If gh isn't signed in there, run 'gh auth login --hostname $HOST'. If it says \"Resource not accessible\", the token gh uses for $HOST can't reach $OWNER/$REPO or lacks a permission: check it with 'gh auth status --hostname $HOST'."
     got=$(jq 'length' "$TMP/page")
     jq -s '.[0] + .[1]' "$2" "$TMP/page" >"$TMP/merged" && mv "$TMP/merged" "$2"
     [[ "$got" -lt 100 ]] && break

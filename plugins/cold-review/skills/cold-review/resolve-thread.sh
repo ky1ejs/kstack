@@ -47,6 +47,9 @@ graphql() {
     echo "GraphQL call to $HOST was refused or failed; nothing was resolved:" >&2
     cat "$TMP/err" >&2
     jq -r '.errors[]?.message // empty' "$out" 2>/dev/null >&2 || true
+    if grep -qi 'not accessible' "$TMP/err" "$out" 2>/dev/null; then
+      echo "The token gh uses for $HOST can't reach $OWNER/$REPO or lacks the permission to resolve its threads. Check it with 'gh auth status --hostname $HOST'." >&2
+    fi
     exit 3
   fi
 }
