@@ -23,7 +23,9 @@ jobs:
         run: .github/scripts/check-versions.sh "$BASE"
 
       - name: Check manifests and catalogs agree
-        run: scripts/validate.sh
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || 'HEAD~1' }}
+        run: scripts/validate.sh "$BASE"
 
   harness:
     runs-on: ubuntu-latest
