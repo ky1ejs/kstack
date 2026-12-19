@@ -228,8 +228,10 @@ al_settings() {
 # labeller then shows on main, often cancelled by its own concurrency group.
 # Those runs say nothing about main's code, so a GitHub Actions run counts
 # only when its event is push, schedule, workflow_dispatch or
-# repository_dispatch. Runs from other apps, and Actions runs whose event
-# can't be found, always count. Also left out:
+# repository_dispatch. Runs with the event "dynamic" come from setups the host
+# manages, such as code scanning's default setup, not the repo's workflows, so
+# they don't count either (issue 63). Runs from other apps, and Actions runs
+# whose event can't be found, always count. Also left out:
 #   - checks named by "- ignore-main-check: <name>" lines in GOAL.md
 #   - a cancelled run, when a counted run of the same name finished later on
 #     the same commit and passed
@@ -338,22 +340,25 @@ al_main_required() {
 # run, so it isn't listed. These are checks a pull request runs, so the same
 # check failing on <branch> is one a pull request could have caught (issue
 # 95). Call it directly, not in $(...). Returns 1, with the list empty, when
-# the commit came from no merged pull request or the reads fail.
+# the commit came from no merged pull request or nothing ran on it, and 2,
+# with the list empty, when a read fails: the caller can't then tell which
+# failed checks ran on that pull request, so it counts every one, as it does
+# when the open PRs can't be read (issue 97).
 AL_MAIN_MERGED_CHECKS=""
 al_main_merged_checks() {
   local host=$1 repo=$2 branch=$3 sha head runs statuses
   local host_args=()
   [ -z "$host" ] || host_args=(--hostname "$host")
   AL_MAIN_MERGED_CHECKS=""
-  sha=$(gh api ${host_args[@]+"${host_args[@]}"} "repos/$repo/commits/$branch" --jq '.sha' 2>/dev/null) || return 1
-  [ -n "$sha" ] || return 1
+  sha=$(gh api ${host_args[@]+"${host_args[@]}"} "repos/$repo/commits/$branch" --jq '.sha' 2>/dev/null) || return 2
+  [ -n "$sha" ] || return 2
   head=$(gh api ${host_args[@]+"${host_args[@]}"} "repos/$repo/commits/$sha/pulls" \
-    --jq '[.[] | select(.merged_at != null) | .head.sha][0] // empty' 2>/dev/null) || return 1
+    --jq '[.[] | select(.merged_at != null) | .head.sha][0] // empty' 2>/dev/null) || return 2
   [ -n "$head" ] || return 1
   runs=$(gh api ${host_args[@]+"${host_args[@]}"} --paginate "repos/$repo/commits/$head/check-runs?per_page=100" \
-    --jq '.check_runs[] | select(.conclusion != "skipped") | .name' 2>/dev/null) || return 1
+    --jq '.check_runs[] | select(.conclusion != "skipped") | .name' 2>/dev/null) || return 2
   statuses=$(gh api ${host_args[@]+"${host_args[@]}"} --paginate "repos/$repo/commits/$head/status?per_page=100" \
-    --jq '.statuses[] | .context' 2>/dev/null) || statuses=""
+    --jq '.statuses[] | .context' 2>/dev/null) || return 2
   # shellcheck disable=SC2034 # read by the scripts that source lib.sh
   AL_MAIN_MERGED_CHECKS=$(printf '%s\n%s\n' "$runs" "$statuses" | awk 'NF && !seen[$0]++')
   [ -n "$AL_MAIN_MERGED_CHECKS" ]
