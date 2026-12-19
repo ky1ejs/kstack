@@ -1,4 +1,4 @@
-# NNNN: The agent loop restarts when a subagent it can't list shows no change
+# 0035: The agent loop restarts when a subagent it can't list shows no change
 
 Date: 2026-12-18
 

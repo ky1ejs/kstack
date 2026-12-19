@@ -1,4 +1,4 @@
-# NNNN: The agent loop re-runs a flaky check once, and never pushes an empty commit to start CI
+# 0034: The agent loop re-runs a flaky check once, and never pushes an empty commit to start CI
 
 Date: 2026-12-18
 
