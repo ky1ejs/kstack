@@ -596,6 +596,22 @@ function kw(s, n, j, w,   e) {
   e = j + length(w)
   return e > n || substr(s, e, 1) ~ /[ \t\n;&|()]/
 }
+# back: from k, step back past blanks and backslash-newlines (the shell
+# deletes a backslash-newline before it reads words, so coproc \ then a
+# newline then C reads as coproc C); the index of the first other character,
+# b or less when there is none. A newline after an even run of backslashes
+# is a real one, and stays.
+function back(s, k, b,   i) {
+  while (k > b) {
+    if (substr(s, k, 1) ~ /[ \t]/) { k--; continue }
+    if (substr(s, k, 1) != "\n") break
+    i = k - 1
+    while (i > b && substr(s, i, 1) == "\\") i--
+    if ((k - 1 - i) % 2 == 0) break
+    k -= 2
+  }
+  return k
+}
 # cmdpos: the word at j starts a command (b is the opening parenthesis);
 # after the ) of a case pattern too, when cs is set. So does a word after
 # then, do, else or elif, and after a keyword that takes a command (if,
@@ -604,17 +620,14 @@ function kw(s, n, j, w,   e) {
 # f ( ) or function f, with or without its (), when f is the name of a
 # function being defined.
 function cmdpos(s, j, b, cs,   k, e, c, w) {
-  k = j - 1
-  while (k > b && substr(s, k, 1) ~ /[ \t]/) k--
+  k = back(s, j - 1, b)
   if (k <= b) return 1
   c = substr(s, k, 1)
   if (c ~ /[;&|(\n]/ || (c == ")" && cs)) return 1
   if (c == ")") {
-    k--
-    while (k > b && substr(s, k, 1) ~ /[ \t]/) k--
+    k = back(s, k - 1, b)
     if (k <= b || substr(s, k, 1) != "(") return 0
-    k--
-    while (k > b && substr(s, k, 1) ~ /[ \t]/) k--
+    k = back(s, k - 1, b)
     e = k
     while (k > b && substr(s, k, 1) !~ /[ \t\n;&|()]/) k--
     if (e == k) return 0
@@ -625,8 +638,7 @@ function cmdpos(s, j, b, cs,   k, e, c, w) {
   w = substr(s, k + 1, e - k)
   if (fname(s, k + 1, b, cs)) return 1
   if (w == "-p") {
-    e = k
-    while (e > b && substr(s, e, 1) ~ /[ \t]/) e--
+    e = back(s, k, b)
     k = e
     while (k > b && substr(s, k, 1) !~ /[ \t\n;&|()]/) k--
     if (substr(s, k + 1, e - k) != "time") return 0
@@ -640,8 +652,7 @@ function cmdpos(s, j, b, cs,   k, e, c, w) {
   # coproc NAME compound-command: bash reads the word after coproc and one
   # more word as a keyword, so in coproc C { or coproc C case the { or case
   # starts a command when coproc does.
-  e = k
-  while (e > b && substr(s, e, 1) ~ /[ \t]/) e--
+  e = back(s, k, b)
   if (e == k || e <= b) return 0
   k = e
   while (k > b && substr(s, k, 1) !~ /[ \t\n;&|()]/) k--
@@ -650,8 +661,7 @@ function cmdpos(s, j, b, cs,   k, e, c, w) {
 # fname: the word at j follows the keyword function, and that keyword starts
 # a command, so the word is the name of a function being defined.
 function fname(s, j, b, cs,   k, e) {
-  k = j - 1
-  while (k > b && substr(s, k, 1) ~ /[ \t]/) k--
+  k = back(s, j - 1, b)
   if (k == j - 1 || k <= b) return 0
   e = k
   while (k > b && substr(s, k, 1) !~ /[ \t\n;&|()]/) k--

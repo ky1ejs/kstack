@@ -3734,6 +3734,24 @@ hook 2 "remove the run id after a cd, in a case in coproc C { } inside \$( )" "$
 hook 2 "remove the run id after a cd, in a case after coproc C inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; coproc C case a in a) rm run-id;; esac; wait)")"
 hook 2 "remove the run id after a cd, in a case in coproc { } inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; coproc { case a in a) rm run-id;; esac; }; wait)")"
 hook 0 "remove a file named run-id after a cd elsewhere, in a case in coproc C { } inside \$( )" "$(bash_in "x=\$(cd /tmp; coproc C { case a in a) rm run-id;; esac; }; wait)")"
+# PR 194 review: bash deletes a backslash-newline before it reads words, so
+# the look-back from a case to coproc, function or time -p steps over one.
+hook 2 "remove the run id after a cd, in a case in coproc \\ newline C { } inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; coproc \\
+C { case a in a) rm run-id;; esac; }; wait)")"
+hook 0 "remove a file named run-id after a cd elsewhere, in a case in coproc \\ newline C { } inside \$( )" "$(bash_in "x=\$(cd /tmp; coproc \\
+C { case a in a) rm run-id;; esac; }; wait)")"
+hook 2 "remove the run id after a cd, in a case as the body of function \\ newline f inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; function \\
+f case a in a) rm run-id;; esac; f)")"
+hook 2 "remove the run id after a cd, in a case as the body of f \\ newline ( ) inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; f \\
+( ) case a in a) rm run-id;; esac; f)")"
+hook 2 "remove the run id after a cd, in a case after time \\ newline -p inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; time \\
+-p case a in a) rm run-id;; esac)")"
+hook 0 "remove a file named run-id after a cd elsewhere, in a case after time \\ newline -p inside \$( )" "$(bash_in "x=\$(cd /tmp; time \\
+-p case a in a) rm run-id;; esac)")"
+# An escaped backslash before a newline leaves a real newline, so the case
+# after it starts a command.
+hook 2 "remove the run id after a cd, in a case after an escaped backslash and a newline inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; echo \\\\
+case a in a) rm run-id;; esac)")"
 # \c takes the low five bits of the byte after it, so a byte such as the
 # first of a UTF-8 character can make a NUL that ends the text; a \U of
 # 0x80000000 or more adds nothing.
