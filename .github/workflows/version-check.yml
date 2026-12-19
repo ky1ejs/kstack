@@ -27,6 +27,9 @@ jobs:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || 'HEAD~1' }}
         run: scripts/validate.sh "$BASE"
 
+      - name: validate.sh tests
+        run: scripts/tests/run.sh
+
   harness:
     runs-on: ubuntu-latest
     steps:

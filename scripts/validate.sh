@@ -23,16 +23,30 @@
 #     with the same jq filter and test
 #
 # Usage: scripts/validate.sh [base-ref]. Needs jq. CI passes the pull
-# request's base (or HEAD~1 on main); with no base ref, the checks against the
-# base are skipped.
+# request's base (or HEAD~1 on main). With no base ref, it compares with the
+# merge base of HEAD and origin/main (or main), and says which; if neither
+# exists, the checks against the base are skipped with a note.
+# scripts/tests/run.sh tests the checks against the base.
 
 set -u
 cd "$(dirname "$0")/.." || exit 1
 command -v jq >/dev/null 2>&1 || { echo "validate: jq is not installed" >&2; exit 1; }
 BASE_REF=${1:-}
-if [ -n "$BASE_REF" ] && ! git rev-parse -q --verify "$BASE_REF^{commit}" >/dev/null; then
-  echo "validate: base ref '$BASE_REF' isn't a commit here. Fetch it, or run with no base ref." >&2
-  exit 1
+if [ -n "$BASE_REF" ]; then
+  if ! git rev-parse -q --verify "$BASE_REF^{commit}" >/dev/null; then
+    echo "validate: base ref '$BASE_REF' isn't a commit here. Fetch it, or run with no base ref." >&2
+    exit 1
+  fi
+else
+  for branch in origin/main main; do
+    git rev-parse -q --verify "$branch^{commit}" >/dev/null || continue
+    BASE_REF=$(git merge-base HEAD "$branch" 2>/dev/null) || BASE_REF=
+    if [ -n "$BASE_REF" ]; then
+      echo "validate: no base ref given, so comparing with $(git rev-parse --short "$BASE_REF"), where HEAD meets $branch"
+      break
+    fi
+  done
+  [ -n "$BASE_REF" ] || echo "note: no base ref given and no origin/main or main to compare with, so the checks against the base are skipped"
 fi
 
 ERRORS=0
@@ -280,12 +294,16 @@ EOF_BASE
         elif [ -n "$base_goal" ]; then
           echo "note: can't read the answer-check defaults in $BASE_REF's $loop_skill/GOAL.template.md, so its defaults aren't required in LOOP.md's list"
         fi
-        base_list=$(past_defaults "$(git show "$BASE_REF:$loop_skill/LOOP.md" 2>/dev/null)")
+        base_loop=$(git show "$BASE_REF:$loop_skill/LOOP.md" 2>/dev/null)
+        base_list=
+        [ -z "$base_loop" ] || base_list=$(past_defaults "$base_loop")
         if [ -n "$base_list" ]; then
           base_decisions=${base_list%%|*}
           base_waits=${base_list#*|}
           need_decision="$need_decision $base_decisions"
           need_wait="$need_wait $base_waits"
+        elif [ -n "$base_loop" ]; then
+          echo "note: can't read the list of defaults the plugin has had in $BASE_REF's $loop_skill/LOOP.md, so its values aren't required in LOOP.md's list"
         fi
       fi
       head_decisions="${loop_list%%|*}"
