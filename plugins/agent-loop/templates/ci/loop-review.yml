@@ -154,15 +154,24 @@ jobs:
               if loop_branch "$other"; then loop_now="$loop_now #$num"; fi
             done <<<"$shared"
             if [ -n "$loop_now$unread" ]; then
+              # If the failure write fails too, the pass may still stand, so
+              # the error says that instead.
               if [ -n "$loop_now" ]; then
                 why="Loop PR$loop_now may be on this commit: re-run loop-review-verdict on it"
-                err="Loop PR$loop_now may be on head commit ${sha:0:7} now, so the pass just set there was failed again. Re-run loop-review-verdict on each of those PRs that is on that commit; if none is, re-run this job."
+                failed="Loop PR$loop_now may be on head commit ${sha:0:7} now, so the pass just set there was failed again."
+                kept="Loop PR$loop_now may be on head commit ${sha:0:7} now, and the failure couldn't be set over the pass just set there, so the pass may still stand."
+                rerun="Re-run loop-review-verdict on each of those PRs that is on that commit; if none is, re-run this job."
               else
                 why="The PRs on this commit won't read after the pass: re-run loop-review-verdict"
-                err="Can't read the open PRs on head commit ${sha:0:7} again after the pass, so it was failed again. Re-run this job."
+                failed="Can't read the open PRs on head commit ${sha:0:7} again after the pass, so it was failed again."
+                kept="Can't read the open PRs on head commit ${sha:0:7} again after the pass, and the failure couldn't be set over it, so the pass may still stand."
+                rerun="Re-run this job; if it names a loop PR on that commit, re-run loop-review-verdict on that PR."
               fi
-              gh api "repos/$REPO/statuses/$sha" -f state=failure -f context=loop-review -f description="${why:0:140}" || true
-              echo "::error::$err"
+              if gh api "repos/$REPO/statuses/$sha" -f state=failure -f context=loop-review -f description="${why:0:140}"; then
+                echo "::error::$failed $rerun"
+              else
+                echo "::error::$kept $rerun"
+              fi
               exit 1
             fi
             echo "success: $desc"
@@ -305,15 +314,24 @@ jobs:
               if loop_branch "$other"; then loop_now="$loop_now #$num"; fi
             done <<<"$after"
             if [ -n "$back$loop_now$after_unread" ]; then
+              # If the failure write fails too, the pass may still stand, so
+              # the error says that instead.
               if [ -n "$back$loop_now" ]; then
                 why="Loop PR$back$loop_now may be on this commit: re-run loop-review-verdict on it"
-                err="Loop PR$back$loop_now may be on commit ${old:0:7} now, so the pass just set there for PR$held was failed again. Re-run loop-review-verdict on each of those PRs that is on that commit; if none is, re-run this job."
+                failed="Loop PR$back$loop_now may be on commit ${old:0:7} now, so the pass just set there for PR$held was failed again."
+                kept="Loop PR$back$loop_now may be on commit ${old:0:7} now, and the failure couldn't be set over the pass just set there for PR$held, so the pass may still stand."
+                rerun="Re-run loop-review-verdict on each of those PRs that is on that commit; if none is, re-run this job."
               else
                 why="The PRs on this commit won't read after the hand-back: re-run loop-review-handback"
-                err="Can't read the open PRs on commit ${old:0:7} again after the pass set there for PR$held, so it was failed again. Re-run this job."
+                failed="Can't read the open PRs on commit ${old:0:7} again after the pass set there for PR$held, so it was failed again."
+                kept="Can't read the open PRs on commit ${old:0:7} again after the pass set there for PR$held, and the failure couldn't be set over it, so the pass may still stand."
+                rerun="Re-run this job; if it names a loop PR still on that commit, re-run loop-review-verdict on that PR."
               fi
-              gh api "repos/$REPO/statuses/$old" -f state=failure -f context=loop-review -f description="${why:0:140}" || true
-              echo "::error::$err"
+              if gh api "repos/$REPO/statuses/$old" -f state=failure -f context=loop-review -f description="${why:0:140}"; then
+                echo "::error::$failed $rerun"
+              else
+                echo "::error::$kept $rerun"
+              fi
               exit 1
             fi
             echo "success on commit ${old:0:7}, which this PR $how, for PR$held: $why"

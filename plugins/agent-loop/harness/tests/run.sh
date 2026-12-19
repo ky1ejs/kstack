@@ -2141,10 +2141,13 @@ case "$*" in
     [ -f "$LR_DIR/$f-fails-$n" ] && exit 1
     if [ -f "$LR_DIR/$f-$n" ]; then cat "$LR_DIR/$f-$n"; else cat "$LR_DIR/$f" 2>/dev/null; fi; true ;;
   # A status: "status" for the head commit abc, "status-<commit>" for another;
-  # the file "fail-status" or "fail-status-<commit>" makes the write fail.
+  # the file "fail-status" or "fail-status-<commit>" makes the write fail, and
+  # "fail-<that file>-<n>" the nth write since "<that file>-writes" was cleared.
   "api repos/o/r/statuses/"*)
     c=${2#repos/o/r/statuses/}; [ "$c" = abc ] && f=status || f=status-$c
+    n=$(( $(cat "$LR_DIR/$f-writes" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$LR_DIR/$f-writes"
     [ -f "$LR_DIR/fail-$f" ] && exit 1
+    [ -f "$LR_DIR/fail-$f-$n" ] && exit 1
     printf '%s\n' "$@" > "$LR_DIR/$f" ;;
   *) echo "unexpected gh $*" >&2; exit 1 ;;
 esac
@@ -2213,8 +2216,18 @@ if [ "$LR_CODE" != 0 ] && printf '%s' "$LR_OUT" | grep -q '::error::Loop PR #9 m
 printf '8 feature/z\n' > "$LR/shared-2"
 lrun success "a non-loop PR that shows on the commit after the pass leaves it" feature/x loop/
 if [ "$LR_CODE" = 0 ]; then ok; else bad "loop-review.yml: a non-loop PR that shows after the pass exits 0 (exit $LR_CODE)" "$LR_OUT"; fi
-rm -f "$LR/shared-2"
-touch "$LR/shared-fails-2"
+# PR 196 review: when the failure write after the second read fails too, the
+# pass stands, and the error says so rather than that it was failed.
+printf '9 loop/goal/task-1\n' > "$LR/shared-2"; touch "$LR/fail-status-2"
+lrun success "a failure write that fails after the second read leaves the pass" feature/x loop/
+if [ "$LR_CODE" != 0 ] && [ "$(cat "$LR/status-writes")" = 2 ] \
+  && printf '%s' "$LR_OUT" | grep -q "::error::Loop PR #9 may be on head commit abc now, and the failure couldn't be set over the pass just set there, so the pass may still stand. Re-run loop-review-verdict on each of those PRs" \
+  && ! printf '%s' "$LR_OUT" | grep -q 'failed again'; then ok; else bad "loop-review.yml: a failed failure write after the second read fails the job and says the pass may stand (exit $LR_CODE)" "$LR_OUT"; fi
+rm -f "$LR/shared-2"; touch "$LR/shared-fails-2"
+lrun success "a failure write that fails after an unreadable second read leaves the pass" feature/x loop/
+if [ "$LR_CODE" != 0 ] && printf '%s' "$LR_OUT" | grep -q "::error::Can't read the open PRs on head commit abc again after the pass, and the failure couldn't be set over it, so the pass may still stand. Re-run this job; if it names a loop PR" \
+  && ! printf '%s' "$LR_OUT" | grep -q 'failed again'; then ok; else bad "loop-review.yml: a failed failure write after an unreadable second read fails the job and says the pass may stand (exit $LR_CODE)" "$LR_OUT"; fi
+rm -f "$LR/fail-status-2"
 lrun failure "a PR list that won't read after the pass fails the commit again" feature/x loop/
 if [ "$LR_CODE" != 0 ] && printf '%s' "$LR_OUT" | grep -q "::error::Can't read the open PRs on head commit abc again after the pass"; then ok; else bad "loop-review.yml: a PR list that won't read after the pass fails the job (exit $LR_CODE)" "$LR_OUT"; fi
 rm -f "$LR/shared-fails-2"
@@ -2380,7 +2393,19 @@ touch "$LR/shared-fails-2"
 lhand none-check "a hand-back whose PR list won't read after the pass" closed loop/goal/task-1 loop/
 if [ "$LR_CODE" != 0 ] && grep -qx 'state=failure' "$LR/status" 2>/dev/null \
   && printf '%s' "$LR_OUT" | grep -q "::error::Can't read the open PRs on commit abc again after the pass set there for PR #5"; then ok; else bad "loop-review.yml hand-back: a PR list that won't read after the pass fails that commit again and the job (exit $LR_CODE)" "$(cat "$LR/status" 2>/dev/null; echo "$LR_OUT")"; fi
-rm -f "$LR/shared-fails-2" "$LR/shared"
+# PR 196 review: when the failure write after the second read fails too, the
+# pass for PR 5 stands, and the error says so rather than that it was failed.
+rm -f "$LR/shared-fails-2"
+printf '5 feature/y\n8 loop/goal/task-2\n' > "$LR/shared-2"; touch "$LR/fail-status-2"
+lhand abc "a failure write that fails after the hand-back's second read leaves the pass" closed loop/goal/task-1 loop/
+if [ "$LR_CODE" != 0 ] && [ "$(cat "$LR/status-writes")" = 2 ] \
+  && printf '%s' "$LR_OUT" | grep -q "::error::Loop PR #8 may be on commit abc now, and the failure couldn't be set over the pass just set there for PR #5, so the pass may still stand. Re-run loop-review-verdict on each of those PRs" \
+  && ! printf '%s' "$LR_OUT" | grep -q 'failed again'; then ok; else bad "loop-review.yml hand-back: a failed failure write after the second read fails the job and says the pass may stand (exit $LR_CODE)" "$LR_OUT"; fi
+rm -f "$LR/shared-2"; touch "$LR/shared-fails-2"
+lhand abc "a failure write that fails after the hand-back's unreadable second read leaves the pass" closed loop/goal/task-1 loop/
+if [ "$LR_CODE" != 0 ] && printf '%s' "$LR_OUT" | grep -q "::error::Can't read the open PRs on commit abc again after the pass set there for PR #5, and the failure couldn't be set over it, so the pass may still stand. Re-run this job; if it names a loop PR still on that commit" \
+  && ! printf '%s' "$LR_OUT" | grep -q 'failed again'; then ok; else bad "loop-review.yml hand-back: a failed failure write after an unreadable second read fails the job and says the pass may stand (exit $LR_CODE)" "$LR_OUT"; fi
+rm -f "$LR/shared-fails-2" "$LR/fail-status-2" "$LR/shared"
 # The wiring the steps can't test: the events that start the workflow, the
 # hand-back job's event fields and condition, and the concurrency group that
 # only the verdict job is in (PR 180 review).

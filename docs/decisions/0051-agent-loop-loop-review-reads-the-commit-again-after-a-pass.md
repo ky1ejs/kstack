@@ -25,6 +25,7 @@ Narrows the claim in [0048](0048-agent-loop-loop-prs-hand-back-a-shared-commit.m
 - The verdict job is in the per-PR concurrency group with `cancel-in-progress`. A newer run of the same non-loop PR that cancels it between the write and the second read leaves the pass; the newer run then sees the loop PR and leaves the status as it is. The window is the time between two API calls.
 - A loop PR the review had cleared that the second read sees gets `failure` too, and waits for a re-run of `loop-review-verdict` on it. The job's error says so on the run that set it; the merge gate's message for a red status set after a clearing review may point the human at the workflow copy instead.
 - A failed second read fails the commit as well, holding the non-loop PRs there until the job is re-run, where before the pass stood. A transient read failure costs a re-run.
+- If the `failure` write after a second read fails too, the pass stays on the commit. The job still fails, and its error says the pass may still stand and what to re-run: `loop-review-verdict` on each loop PR it saw, or, after a failed read, the job itself and then `loop-review-verdict` on any loop PR the re-run names.
 - Repos keep the old behaviour until they copy the template again.
 
 ## What would reopen it
