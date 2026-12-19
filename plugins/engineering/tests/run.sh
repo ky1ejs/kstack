@@ -1273,11 +1273,53 @@ done
 fix_file .github/workflows/notes.yml 'on: push\npermissions:\n  contents: read\njobs:\n  status:\n    permissions:\n      statuses: write\n    steps:\n      - run: gh api repos/o/r/statuses/x -f context=loop-review\n'
 expect "a status a workflow sets" 0 "$G" --repo o/r
 if grep -Fq "warning: required check loop-review:" "$WORK/out"; then FAILS=$((FAILS + 1)); echo "FAIL: warned about a status a workflow sets"; cat "$WORK/out"; else PASS=$((PASS + 1)); fi
+# Issue 170: flow-style permissions and a quoted key or value can write statuses
+# too; a commented-out permission can't.
+no_status_warning() { # no_status_warning <name> <notes.yml permissions lines>
+  fix_file .github/workflows/notes.yml "on: push\npermissions:\n  contents: read\njobs:\n  status:\n$2\n    steps:\n      - run: gh api repos/o/r/statuses/x -f context=loop-review\n"
+  expect "$1" 0 "$G" --repo o/r
+  if grep -Fq "warning: required check loop-review:" "$WORK/out"; then FAILS=$((FAILS + 1)); echo "FAIL: $1 (warned)"; cat "$WORK/out"; else PASS=$((PASS + 1)); fi
+}
+no_status_warning "flow-style statuses: write" '    permissions: { statuses: write }'
+no_status_warning "flow-style checks: write after another key" '    permissions: {contents: read, checks: write}'
+no_status_warning "single-quoted write" "    permissions:\n      statuses: 'write'"
+no_status_warning "double-quoted key and value" '    permissions:\n      "checks": "write"'
+fix_file .github/workflows/notes.yml 'on: push\npermissions:\n  contents: read\njobs:\n  status:\n    permissions: { contents: read } # statuses: write\n    steps:\n      - run: gh api repos/o/r/statuses/x -f context=loop-review\n'
+expect "a commented-out statuses: write" 0 "$G" --repo o/r
+expect_out "still warns about a check only a comment could set" "warning: required check loop-review:"
+no_status_warning "permissions: write-all" '    permissions: write-all'
+# A name that holds write-all, or a key inside a run string, grants nothing.
+fix_file .github/workflows/notes.yml 'on: push\npermissions:\n  contents: read\njobs:\n  rewrite-all-docs:\n    name: rewrite-all-docs\n    steps:\n      - name: rewrite-all\n        run: gh api repos/o/r/statuses/x -f context=loop-review\n'
+expect "a job and step named rewrite-all-docs" 0 "$G" --repo o/r
+expect_out "still warns when only a name holds write-all" "warning: required check loop-review:"
+fix_file .github/workflows/notes.yml 'on: push\npermissions:\n  contents: read\njobs:\n  status:\n    steps:\n      - run: echo "checks: write" && gh api repos/o/r/statuses/x -f context=loop-review\n'
+expect "checks: write inside a run string" 0 "$G" --repo o/r
+expect_out "still warns when only a run string says checks: write" "warning: required check loop-review:"
 fix 'repos/o/r/contents/.github/workflows?ref=main' '[]'
 expect "no review gate workflow" 0 "$G" --repo o/r
 expect_out "says to copy the review gate" "warning: required check review-gate: no workflow on main seems to produce it, so every pull request waits for it; copy the review gate's workflows"
 expect_out "a check open to any app still gets the service caveat" "warning: required check loop-review: no workflow on main seems to produce it; unless another app or service sets it"
 expect "unreadable ruleset" 3 "$G" --repo o/r --update-ruleset 9
+
+# Issue 170: the hint names the ruleset a check comes from. It offers
+# --update-ruleset only for the repository ruleset the template lives in (the
+# lowest id), and sends a check from any other ruleset to its settings.
+good_repo
+fix repos/o/r/rules/branches/main '[{"type": "deletion", "ruleset_id": 1, "ruleset_source_type": "Repository"}, {"type": "non_fast_forward", "ruleset_id": 1, "ruleset_source_type": "Repository"}, {"type": "pull_request", "ruleset_id": 1, "ruleset_source_type": "Repository", "parameters": {"required_approving_review_count": 1, "dismiss_stale_reviews_on_push": true, "require_last_push_approval": true, "required_review_thread_resolution": true}}, {"type": "required_status_checks", "ruleset_id": 1, "ruleset_source_type": "Repository", "parameters": {"required_status_checks": [{"context": "review-gate", "integration_id": 15368}, {"context": "build"}, {"context": "shared"}, {"context": "two"}]}}, {"type": "required_status_checks", "ruleset_id": 10, "ruleset_source_type": "Repository", "parameters": {"required_status_checks": [{"context": "in-3-and-10"}]}}, {"type": "required_status_checks", "ruleset_id": 3, "ruleset_source_type": "Repository", "parameters": {"required_status_checks": [{"context": "old-in-3"}, {"context": "two", "integration_id": 15368}, {"context": "in-3-and-10"}]}}, {"type": "required_status_checks", "ruleset_id": 88, "ruleset_source_type": "Organization", "parameters": {"required_status_checks": [{"context": "org-check", "integration_id": 15368}]}}, {"type": "required_status_checks", "ruleset_id": 77, "ruleset_source_type": "Organization", "parameters": {"required_status_checks": [{"context": "org-check", "integration_id": 15368}, {"context": "shared"}]}}]'
+fix repos/o/r/rulesets/3 '{"id": 3, "target": "branch", "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request"}]}'
+fix repos/o/r/rulesets/10 '{"id": 10, "target": "branch", "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request"}]}'
+fix repos/o/r/rulesets/77 '{"id": 77, "target": "branch", "source_type": "Organization", "bypass_actors": [{"actor_id": 1, "actor_type": "OrganizationAdmin", "bypass_mode": "pull_request"}]}'
+fix repos/o/r/rulesets/88 '{"id": 88, "target": "branch", "source_type": "Organization", "bypass_actors": [{"actor_id": 1, "actor_type": "OrganizationAdmin", "bypass_mode": "pull_request"}]}'
+expect "checks from several rulesets" 0 "$G" --repo o/r
+expect_out "sends a second repository ruleset's check to the repo's settings" "warning: required check old-in-3: no workflow on main seems to produce it; unless another app or service sets it, every pull request waits for it; repository ruleset 3 requires it, and --update-ruleset would merge the whole template into it: if its workflow is gone, drop it there, in the repo's ruleset settings"
+expect_out "says an organization ruleset is changed in its settings, and a second one too" "warning: required check org-check: no workflow on main seems to produce it, so every pull request waits for it; organization ruleset 77 requires it, which --update-ruleset can't change: if its workflow is gone, drop it there, in the organization's ruleset settings; organization ruleset 88 requires it too, which --update-ruleset can't change"
+expect_out "names both rulesets of a shared check" "drop it with --update-ruleset 1 --drop-check \"shared\"; organization ruleset 77 requires it too, which --update-ruleset can't change"
+expect_out "a check one ruleset pins to Actions waits plainly, and both rulesets are named" "warning: required check two: no workflow on main seems to produce it, so every pull request waits for it; if its workflow is gone, drop it with --update-ruleset 1 --drop-check \"two\"; repository ruleset 3 requires it too, and --update-ruleset would merge the whole template into it: if its workflow is gone, drop it there, in the repo's ruleset settings"
+expect_out "repository rulesets come in numeric order" "warning: required check in-3-and-10: no workflow on main seems to produce it; unless another app or service sets it, every pull request waits for it; repository ruleset 3 requires it, and --update-ruleset would merge the whole template into it: if its workflow is gone, drop it there, in the repo's ruleset settings; repository ruleset 10 requires it too, and --update-ruleset would merge the whole template into it: if its workflow is gone, drop it there, in the repo's ruleset settings"
+# --update-ruleset is offered only for ruleset 1, the one the template lives in.
+for bad in '--update-ruleset 1 --drop-check "old-in-3"' '--drop-check "org-check"' '--update-ruleset 3' '--update-ruleset 10' '--update-ruleset 1 --drop-check "in-3-and-10"'; do
+  if grep -Fq -- "$bad" "$WORK/out"; then FAILS=$((FAILS + 1)); echo "FAIL: printed $bad"; cat "$WORK/out"; else PASS=$((PASS + 1)); fi
+done
 
 good_repo
 fix repos/o/r/actions/permissions '{"enabled": false}'
