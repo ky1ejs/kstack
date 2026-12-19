@@ -122,7 +122,8 @@ xcodegen_links() {
       nl = 0; target = ""; tunread = 0; templated = 0
     }
     function unread() { if (!tunread) print "unread\t" target; tunread = 1 }
-    function addprods(v) { sub(/[ \t]+#.*$/, "", v); gsub(/[\[\]]/, "", v); n = split(v, ps, ","); for (j = 1; j <= n; j++) addprod(ps[j]) }
+    function nocomment(s) { sub(/[ \t]+#.*$/, "", s); return s }
+    function addprods(v) { gsub(/[\[\]]/, "", v); n = split(v, ps, ","); for (j = 1; j <= n; j++) addprod(ps[j]) }
     function addprod(p) { p = strip(p); if (p == "") return; depprods = (depprods == "" ? p : depprods "," p) }
     /^[ \t]*#/ || /^[ \t]*$/ { next }
     {
@@ -169,8 +170,10 @@ xcodegen_links() {
         next
       }
       if (!indeps) next
-      if (inflow) { addprods(line); if (line ~ /\]/) inflow = 0; next }
-      if (inprods && line ~ /^ *\[/) { addprods(line); if (line !~ /\]/) inflow = 1; next }
+      # A trailing comment goes before the test for ], so a bracket in it
+      # cannot end the list.
+      if (inflow) { line = nocomment(line); addprods(line); if (line ~ /\]/) inflow = 0; next }
+      if (inprods && line ~ /^ *\[/) { line = nocomment(line); addprods(line); if (line !~ /\]/) inflow = 1; next }
       isdash = (line ~ /^ *- /)
       if (isdash && (depdash < 0 || ind == depdash)) {
         flushdep(); depdash = ind

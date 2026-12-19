@@ -11,12 +11,22 @@
 #   - go.mod: golang.org/x/tools/cmd/deadcode recorded as a tool
 #   - an XcodeGen project.yml, a Tuist Project.swift, a Package.swift or a
 #     committed .xcodeproj: a .periphery.yml in its folder or a folder above it
-# A workflow under .github/workflows must run a checker for each stack found:
-# Knip or a package manager's dead-code script for TypeScript and JavaScript,
-# go tool deadcode for Go, periphery scan for Swift. A dead-code target run
-# another way (make, just, nx, turbo, scripts/dead-code) counts for every
-# stack. Otherwise the setup never runs. Running this script, or a job named
-# dead-code, doesn't count.
+# A workflow under .github/workflows, or a local action one calls (uses:
+# ./<folder>, read from its action.yml or action.yaml, and so on down), must
+# run a checker for each stack found: Knip or a package manager's dead-code
+# script for TypeScript and JavaScript, go tool deadcode for Go, periphery
+# scan for Swift. A dead-code target run another way (make, just,
+# scripts/dead-code, or nx or turbo, with a version pin such as nx@20 or not)
+# counts for every stack. Otherwise the setup never runs. Running this script,
+# a job, step, output or local action named dead-code, or reading or setting
+# such an output (needs.<job>.outputs.dead-code, dead-code=...), doesn't count.
+#
+# Limits: it reads text, not YAML. An action from another repo, or a local
+# action that isn't committed, isn't read. A # starts a comment at a line's
+# start or after a space outside quotes, which fits YAML and shell but not
+# every line: a quote opens only at the start of a word, and a quote left open
+# at the line's end counts as none, so a quoted string over several lines can
+# lose a # and what follows it. A multi-line description: isn't dropped.
 #
 # Other stacks (Cargo.toml, pyproject.toml, Gradle, Maven) are listed as notes
 # and don't fail: the script doesn't know their checkers, so review covers them.
@@ -108,32 +118,108 @@ $FILES
 EOF_FILES
 
 if [ "$PARTS" -gt 0 ]; then
-  # The workflows' commands: comments, this script's name, key-only lines,
-  # keys that name rather than run (name:, needs:, id:, if:), the items of a
-  # needs: list, needs.<job> expressions and calls to a workflow in this repo
-  # (read in its own right) are dropped, because a job called dead-code or
-  # dead-code-setup isn't a checker. Trailing comments go first.
-  WF=$(printf '%s\n' "$FILES" | grep -E '^\.github/workflows/[^/]+\.ya?ml$' | while IFS= read -r w; do
-    tr -d '\r' <"$w"
-  done | grep -v '^[[:space:]]*#' \
-    | sed -E 's/[[:space:]]+#.*$//' \
-    | awk '/^[[:space:]]*needs:[[:space:]]*$/ { inneeds = 1; next }
-           inneeds && /^[[:space:]]*$/ { next }
-           inneeds && /^[[:space:]]*-[[:space:]]*["'"'"']?[A-Za-z0-9_-]+["'"'"']?[[:space:]]*$/ { next }
+  # The files CI runs: each workflow, and each local action (uses: ./<path>)
+  # a workflow or another local action calls, read from the action.yml or
+  # action.yaml in that folder. A local action that isn't committed is skipped,
+  # because CI can't run it either.
+  uses_local() { # uses_local <file>: the folders of the local actions it calls
+    tr -d '\r' <"$1" | sed -nE "s#^[[:space:]]*-?[[:space:]]*uses:[[:space:]]*[\"']?\./([^\"'[:space:]]*).*#\\1#p" \
+      | grep -v '^\.github/workflows/' | sed -E 's#/+$##; s#^$#.#'
+  }
+  READ=$(printf '%s\n' "$FILES" | grep -E '^\.github/workflows/[^/]+\.ya?ml$')
+  NEXT=$READ
+  while [ -n "$NEXT" ]; do
+    FOUND=""
+    while IFS= read -r w; do
+      [ -n "$w" ] || continue
+      while IFS= read -r a; do
+        # An empty line is the here-doc's when nothing is called; the root
+        # (uses: ./) comes as "." so an uncalled root action.yml isn't read.
+        [ -n "$a" ] || continue
+        [ "$a" = . ] && a=""
+        for f in "${a:+$a/}action.yml" "${a:+$a/}action.yaml"; do
+          printf '%s\n' "$FILES" | grep -Fxq -- "$f" || continue
+          printf '%s\n' "$READ" "$FOUND" | grep -Fxq -- "$f" && continue
+          FOUND=$(printf '%s\n%s' "$FOUND" "$f")
+        done
+      done <<EOF_USES
+$(uses_local "$w")
+EOF_USES
+    done <<EOF_NEXT
+$NEXT
+EOF_NEXT
+    FOUND=$(printf '%s\n' "$FOUND" | grep .)
+    NEXT=$FOUND
+    [ -n "$FOUND" ] && READ=$(printf '%s\n%s' "$READ" "$FOUND")
+  done
+  # Their commands. Comments go first: a # at a line's start, or after a space
+  # outside quotes, starts one in YAML and in a shell, so "step #1" stays.
+  # Then this script's name, key-only lines, keys that name rather than run
+  # (name:, description:, needs:, id:, if:, outputs:), the items of a needs:
+  # list, everything under an outputs: key (but not a job whose id is
+  # outputs), needs.<job>, steps.<id> and jobs.<job> expressions with any
+  # .outputs.<name> they read, and calls to a workflow or action in this repo
+  # (read in their own right) are dropped, because a job, step, output or
+  # action called dead-code isn't a checker.
+  # Each file ends with a newline, so one with no final newline doesn't glue
+  # onto the next file's first line.
+  WF=$(printf '%s\n' "$READ" | while IFS= read -r w; do
+    [ -n "$w" ] && { tr -d '\r' <"$w"; echo; }
+  done | awk '
+    # strip <line> <quotes>: the line up to its comment. With quotes set, a
+    # quote opens only at the start of a word (after a space, :, =, a bracket
+    # and the like), so the apostrophe in "the team'"'"'s run" opens none.
+    function strip(line, quotes,   out, q, n, i, c, p) {
+      out = ""; q = ""; n = length(line)
+      for (i = 1; i <= n; i++) {
+        c = substr(line, i, 1); p = (i == 1) ? " " : substr(line, i - 1, 1)
+        if (q == "") {
+          if (c == "#" && p ~ /[ \t]/) break
+          if (quotes && (c == "\"" || c == "\047") && p ~ /[ \t:=(\[{,$;|&<>]/) q = c
+        } else if (q == "\"" && c == "\\") { out = out c; i++; c = substr(line, i, 1) }
+        else if (c == q) q = ""
+        out = out c
+      }
+      unclosed = (q != "")
+      return out
+    }
+    {
+      out = strip($0, 1)
+      # A quote still open at the line end was no quote: strip from the
+      # first # after a space, as if there were none.
+      if (unclosed) out = strip($0, 0)
+      sub(/[ \t]+$/, "", out)
+      print out
+    }' \
+    | awk 'function indent(s) { match(s, /^[ \t]*/); return RLENGTH }
+           # The ids of the jobs under jobs:, so a job whose id is outputs
+           # isn'"'"'t read as an outputs: block.
+           /^jobs:[ \t]*$/ { injobs = 1; jobind = -1 }
+           injobs && /^[^ \t]/ && !/^jobs:/ { injobs = 0 }
+           injobs && jobind < 0 && /^[ \t]+[^ \t]/ { jobind = indent($0) }
+           inout && /^[ \t]*$/ { next }
+           inout && indent($0) > outind { next }
+           { inout = 0 }
+           /^[ \t]*outputs:[ \t]*$/ && !(injobs && indent($0) == jobind) { inout = 1; outind = indent($0); next }
+           /^[ \t]*needs:[ \t]*$/ { inneeds = 1; next }
+           inneeds && /^[ \t]*$/ { next }
+           inneeds && /^[ \t]*-[ \t]*["\047]?[A-Za-z0-9_-]+["\047]?[ \t]*$/ { next }
            { inneeds = 0; print }' \
-    | grep -Ev '^[[:space:]]*-?[[:space:]]*uses:[[:space:]]*["'"'"']?\./\.github/workflows/' \
+    | grep -Ev '^[[:space:]]*-?[[:space:]]*uses:[[:space:]]*["'"'"']?\./' \
     | grep -Ev '^[[:space:]]*-?[[:space:]]*[A-Za-z0-9_.-]+:[[:space:]]*$' \
-    | grep -Ev '^[[:space:]]*-?[[:space:]]*(name|needs|id|if|group|environment):' \
-    | sed -E 's/check-dead-code//g; s/needs\.[A-Za-z0-9_-]+//g')
+    | grep -Ev '^[[:space:]]*-?[[:space:]]*(name|description|needs|id|if|group|environment|outputs):' \
+    | sed -E 's/check-dead-code//g; s/(needs|steps|jobs)\.[A-Za-z0-9_-]+//g; s/\.outputs\.[A-Za-z0-9_-]+//g')
   # A dead-code target or script, as a whole word. A package manager running
   # package.json's script (npm run dead-code, pnpm -r run dead-code, yarn
   # workspaces foreach run dead-code) counts for TypeScript and JavaScript
   # only. Any other way (make, just, scripts/dead-code, or a build graph such
   # as nx or turbo, even started through pnpm exec or npx) counts for every
   # stack, because it can run all of them.
-  WORD='(^|[^A-Za-z0-9_-])dead-code([^A-Za-z0-9_-]|$)'
+  # dead-code= sets an output or a variable of that name, so it isn't one.
+  WORD='(^|[^A-Za-z0-9_-])dead-code([^A-Za-z0-9_=-]|$)'
   PM='(^|[^A-Za-z0-9_-])(npm|pnpm|yarn|bun|npx)[[:space:]]'
-  GRAPH='(^|[^A-Za-z0-9_-])(nx|turbo)[[:space:]]'
+  # A version pin on the graph tool (npx nx@20, turbo@2) is the same tool.
+  GRAPH='(^|[^A-Za-z0-9_-])(nx|turbo)(@[^[:space:]]*)?[[:space:]]'
   # Split each line into its commands (&&, ||, ;, |), so a package manager in
   # one command (npm ci && make dead-code) doesn't decide another's stack.
   DC=$(printf '%s\n' "$WF" | awk '{ gsub(/&&|\|\||;|\|/, "\n"); print }' | grep -E "$WORD")

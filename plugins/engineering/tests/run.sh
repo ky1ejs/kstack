@@ -411,6 +411,114 @@ printf 'jobs:\n  dead-code:\n    name: dead-code\n    steps:\n      - run: bun t
 commit_all "$R"
 expect "a job named dead-code that runs no checker" 1 "$D" "$R"
 
+# Local composite actions a workflow calls are read too.
+dc_action() { # dc_action <folder under .github/actions> <file name> <step command>
+  mkdir -p "$R/.github/actions/$1"
+  printf 'name: %s\ndescription: Runs make dead-code, later\nruns:\n  using: composite\n  steps:\n    - run: %s\n      shell: bash\n' "$1" "$3" >"$R/.github/actions/$1/$2"
+}
+dc_ts_go "pnpm knip"
+printf 'jobs:\n  a:\n    steps:\n      - uses: actions/checkout@v4\n      - uses: ./.github/actions/checks/\n' >"$R/.github/workflows/ci.yml"
+dc_action checks action.yml "make dead-code"
+commit_all "$R"
+expect "a local composite action runs the check for every stack" 0 "$D" "$R"
+
+new_repo "$R"
+mkdir -p "$R/.github/workflows"
+printf '{ "scripts": { "dead-code": "knip" } }\n' >"$R/package.json"
+printf 'jobs:\n  a:\n    steps:\n      - uses: "./.github/actions/lint" # shared\n' >"$R/.github/workflows/ci.yml"
+dc_action lint action.yaml "pnpm dead-code"
+commit_all "$R"
+expect "a TypeScript repo whose local action (action.yaml) runs the package script" 0 "$D" "$R"
+
+dc_ts_go "pnpm knip"
+printf 'jobs:\n  a:\n    steps:\n      - uses: ./.github/actions/setup\n' >"$R/.github/workflows/ci.yml"
+dc_action setup action.yml "pnpm install"
+printf '    - uses: ./.github/actions/go-checks\n' >>"$R/.github/actions/setup/action.yml"
+dc_action go-checks action.yml "pnpm knip && go tool deadcode ./..."
+commit_all "$R"
+expect "a local action called from another local action is read" 0 "$D" "$R"
+
+dc_ts_go "pnpm knip"
+printf 'jobs:\n  a:\n    steps:\n      - run: pnpm knip\n      - uses: ./.github/actions/dead-code\n' >"$R/.github/workflows/ci.yml"
+dc_action dead-code action.yml "echo later"
+dc_action unused action.yml "make dead-code"
+commit_all "$R"
+expect "an action named dead-code that runs no checker, and one no workflow calls, don't count for Go" 1 "$D" "$R"
+
+# A file with no final newline doesn't glue onto the next file read, so the
+# next file's leading comment stays a comment.
+dc_ts_go "pnpm knip"
+printf 'jobs:\n  a:\n    steps:\n      - uses: ./.github/actions/x\n      - uses: ./.github/actions/y\n' >"$R/.github/workflows/ci.yml"
+dc_action x action.yml "echo x"
+printf '%s' "$(cat "$R/.github/actions/x/action.yml")" >"$R/.github/actions/x/action.yml"
+mkdir -p "$R/.github/actions/y"
+printf '# TODO: run make dead-code here for Go\nruns:\n  using: composite\n  steps:\n    - run: echo y\n      shell: bash\n' >"$R/.github/actions/y/action.yml"
+commit_all "$R"
+expect "a comment at the start of a file read after one with no final newline doesn't count for Go" 1 "$D" "$R"
+
+# The repo's root action: read when a workflow calls it (uses: ./), not when
+# no workflow calls a local action at all.
+root_action() { # root_action <step command>
+  printf 'name: root\ndescription: A published action\nruns:\n  using: composite\n  steps:\n    - run: %s\n      shell: bash\n' "$1" >"$R/action.yml"
+}
+dc_ts_go "pnpm knip"
+root_action "go tool deadcode ./..."
+commit_all "$R"
+expect "an uncalled root action.yml doesn't count for Go" 1 "$D" "$R"
+
+dc_ts_go "pnpm knip"
+printf 'jobs:\n  a:\n    steps:\n      - run: pnpm knip\n      - uses: ./\n' >"$R/.github/workflows/ci.yml"
+root_action "go tool deadcode ./..."
+commit_all "$R"
+expect "a root action.yml a workflow calls (uses: ./) counts for Go" 0 "$D" "$R"
+
+for cmd in "npx nx@20 affected -t dead-code" "npx turbo@2 run dead-code" "pnpm dlx nx@latest run-many -t dead-code" "pnpm exec turbo@2.1.0 dead-code"; do
+  dc_ts_go "$cmd"
+  expect "TypeScript and Go, a version-pinned build graph target: $cmd" 0 "$D" "$R"
+done
+
+dc_ts_go 'echo "step #1" && make dead-code'
+expect "a # inside quotes isn't a comment" 0 "$D" "$R"
+
+for cmd in "pnpm knip # make dead-code" "pnpm knip; echo 'a #b' #make dead-code"; do
+  dc_ts_go "$cmd"
+  expect "a trailing comment naming dead-code doesn't count for Go: $cmd" 1 "$D" "$R"
+done
+
+dc_ts_go "pnpm knip"
+# shellcheck disable=SC2016 # ${{ }} is the workflow's expression, not shell
+printf 'jobs:\n  a:\n    outputs:\n      dead-code: ${{ steps.dead-code.outputs.result }}\n\n      other: x\n    steps:\n      - id: dead-code\n        run: echo ${{ steps.dead-code.outputs.x }}\n' >"$R/.github/workflows/gate.yml"
+commit_all "$R"
+expect "a dead-code output and step id don't count for Go" 1 "$D" "$R"
+
+# An apostrophe in a plain YAML value opens no quote, so the comment after it
+# is still a comment.
+dc_ts_go "pnpm knip"
+printf 'jobs:\n  a:\n    steps:\n      - run: pnpm knip\n        with:\n          note: the team'"'"'s run # make dead-code later\n' >"$R/.github/workflows/ci.yml"
+commit_all "$R"
+expect "a comment after an apostrophe in a plain value doesn't count for Go" 1 "$D" "$R"
+for cmd in "pnpm knip; echo don't # make dead-code" "pnpm knip; echo 'it is # open # make dead-code"; do
+  dc_ts_go "$cmd"
+  expect "a comment after a quote that opens nothing doesn't count for Go: $cmd" 1 "$D" "$R"
+done
+dc_ts_go "echo \"it's\" # note && make dead-code"
+expect "a comment after a closed quote holding an apostrophe is still dropped" 1 "$D" "$R"
+dc_ts_go "echo \"it's #1\" && make dead-code"
+expect "an apostrophe inside double quotes keeps the # in them" 0 "$D" "$R"
+
+# Reading or setting an output named dead-code isn't a checker.
+dc_ts_go "pnpm knip"
+# shellcheck disable=SC2016 # ${{ }} is the workflow's expression, not shell
+printf 'jobs:\n  scan:\n    outputs:\n      dead-code: ${{ steps.check.outputs.dead-code }}\n    steps:\n      - id: check\n        run: pnpm knip\n  report:\n    needs: scan\n    steps:\n      - run: echo "${{ needs.scan.outputs.dead-code }}"\n      - run: echo ${{ steps.check.outputs.dead-code }}\n      - run: echo "dead-code=true" >> "$GITHUB_OUTPUT"\n' >"$R/.github/workflows/ci.yml"
+commit_all "$R"
+expect "reading or setting a dead-code output doesn't count for Go" 1 "$D" "$R"
+
+# A job whose id is outputs is a job, not an outputs: block.
+dc_ts_go "pnpm knip"
+printf 'jobs:\n  lint:\n    steps:\n      - run: pnpm knip\n  outputs:\n    runs-on: x\n    outputs:\n      dead-code: x\n    steps:\n      - run: make dead-code\n' >"$R/.github/workflows/ci.yml"
+commit_all "$R"
+expect "a job whose id is outputs is read" 0 "$D" "$R"
+
 dc_repo
 mkdir -p "$R/café/app"
 printf '{ "name": "app", "scripts": { "build": "x" } }\n' >"$R/café/app/package.json"
@@ -599,6 +707,18 @@ expect_out "reads the flow package entry and every listed product" "app extensio
 expect_out "and the first listed product" "app extension Ext links Core, which is extension-safe"
 
 good_modules
+printf 'packages:\n  Modules: {path: Modules}\ntargets:\n  Ext:\n    type: app-extension\n    dependencies:\n      - package: Modules\n        products: [ # shared [models]\n          Core,  # the [core] one\n          SettingsFeature\n        ]\n' >"$R/project.yml"
+commit_all "$R"
+expect "a bracket in a comment doesn't end a products list" 1 in_dir "$R" "$S"
+expect_out "reads the product after the comment" "app extension Ext links SettingsFeature, whose module SettingsFeature isn't"
+
+good_modules
+printf 'packages:\n  Modules: {path: Modules}\ntargets:\n  Ext:\n    type: app-extension\n    dependencies:\n      - package: Modules\n        products:\n          [ Core,  # the [core] one\n          SettingsFeature ]\n' >"$R/project.yml"
+commit_all "$R"
+expect "a bracket in a comment doesn't end a products list opened on the next line" 1 in_dir "$R" "$S"
+expect_out "reads the product after the comment, list on the next line" "app extension Ext links SettingsFeature, whose module SettingsFeature isn't"
+
+good_modules
 printf 'packages: {Modules: {path: Modules}}\ntargets:\n  Ext:\n    type: app-extension\n' >"$R/project.yml"
 commit_all "$R"
 expect "a packages section on one line" 0 in_dir "$R" "$S"
@@ -743,10 +863,14 @@ else
 fi
 sed -i.bak 's/^const STATUS_CONTEXT = .*/const STATUS_CONTEXT = "x";/' "$R/.github/scripts/review-gate.cjs"
 expect "a copy that differs from its source fails" 1 env CHECK_COPIES_FETCH="$FETCH" bash "$C" "$R"
-if grep -q '^differs: .github/scripts/review-gate.cjs (-1 +1 lines; see them with: curl -fsSL https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/templates/github/scripts/review-gate.cjs | diff - '"$R"'/.github/scripts/review-gate.cjs)' "$WORK/out"; then
+if grep -q '^differs: .github/scripts/review-gate.cjs (-1 +1 lines, pins and line endings ignored; source https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/templates/github/scripts/review-gate.cjs)' "$WORK/out" \
+  && grep -q '^    --- https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/templates/github/scripts/review-gate.cjs$' "$WORK/out" \
+  && grep -q '^    +++ .github/scripts/review-gate.cjs$' "$WORK/out" \
+  && grep -q '^    -const STATUS_CONTEXT = "review-gate";$' "$WORK/out" \
+  && grep -q '^    +const STATUS_CONTEXT = "x";$' "$WORK/out"; then
   PASS=$((PASS + 1))
 else
-  FAILS=$((FAILS + 1)); echo "FAIL: check-copies names the differing copy"; sed 's/^/    /' "$WORK/out"
+  FAILS=$((FAILS + 1)); echo "FAIL: check-copies names the differing copy and prints its diff"; sed 's/^/    /' "$WORK/out"
 fi
 cp "$HERE/../templates/github/scripts/review-gate.cjs" "$R/.github/scripts/"
 # Pinning each action, as the setup docs say, and Dependabot's later moves of
@@ -764,7 +888,26 @@ if grep -q '^current: .github/workflows/engineering-checks.yml' "$WORK/out"; the
 else
   FAILS=$((FAILS + 1)); echo "FAIL: check-copies ignores action pins"; sed 's/^/    /' "$WORK/out"
 fi
+# One real change in a pinned copy: the count and the printed diff both leave
+# the pins out, so the diff shows that one change.
+sed -i.bak 's/^name: .*/name: Renamed checks/' "$R/.github/workflows/engineering-checks.yml"
+expect "a pinned copy with one change fails" 1 env CHECK_COPIES_FETCH="$FETCH" bash "$C" "$R"
+if grep -q '^differs: .github/workflows/engineering-checks.yml (-1 +1 lines' "$WORK/out" \
+  && [ "$(grep -cE '^    [-+][^-+]' "$WORK/out")" = 2 ] && ! grep -q '0123456789abcdef' "$WORK/out"; then
+  PASS=$((PASS + 1))
+else
+  FAILS=$((FAILS + 1)); echo "FAIL: check-copies prints the diff with pins left out"; sed 's/^/    /' "$WORK/out"
+fi
+# A copy checked out with CRLF line endings matches.
 rm -rf "$R/.github/workflows"
+awk '{ printf "%s\r\n", $0 }' "$HERE/../templates/github/scripts/review-gate.cjs" >"$R/.github/scripts/review-gate.cjs"
+expect "a copy with CRLF line endings passes" 0 env CHECK_COPIES_FETCH="$FETCH" bash "$C" "$R"
+if grep -q '^current: .github/scripts/review-gate.cjs' "$WORK/out" && grep -q "$(printf '\r')" "$R/.github/scripts/review-gate.cjs"; then
+  PASS=$((PASS + 1))
+else
+  FAILS=$((FAILS + 1)); echo "FAIL: check-copies ignores CRLF line endings"; sed 's/^/    /' "$WORK/out"
+fi
+cp "$HERE/../templates/github/scripts/review-gate.cjs" "$R/.github/scripts/"
 sed -i.bak 's#checks/check-actions-pinned.sh#checks/gone.sh#' "$R/scripts/engineering/check-actions-pinned.sh"
 expect "a source that can't be read fails with 2" 2 env CHECK_COPIES_FETCH="$FETCH" bash "$C" "$R"
 expect "a folder outside git fails with 2" 2 bash "$C" "$WORK/bin"
