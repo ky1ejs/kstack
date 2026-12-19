@@ -594,11 +594,11 @@ function kw(s, n, j, w,   e) {
   return e > n || substr(s, e, 1) ~ /[ \t\n;&|()]/
 }
 # cmdpos: the word at j starts a command (b is the opening parenthesis);
-# after the ) of a case pattern too, when cs is set. So does a word after a
-# keyword that takes a command (if, while, until, then, do, else, elif, {, !,
-# time, time -p, coproc), when that keyword itself starts a command, and a
-# function body: the word after f(), f ( ) or function f, with or without
-# its (), when f is the name of a function being defined.
+# after the ) of a case pattern too, when cs is set. So does a word after
+# then, do, else or elif, and after a keyword that takes a command (if,
+# while, until, {, !, time, time -p, coproc) when that keyword itself starts
+# a command, and a function body: the word after f(), f ( ) or function f,
+# with or without its (), when f is the name of a function being defined.
 function cmdpos(s, j, b, cs,   k, e, c, w) {
   k = j - 1
   while (k > b && substr(s, k, 1) ~ /[ \t]/) k--
@@ -628,7 +628,11 @@ function cmdpos(s, j, b, cs,   k, e, c, w) {
     if (substr(s, k + 1, e - k) != "time") return 0
     w = "time"
   }
-  if (w !~ /^(if|while|until|then|do|else|elif|[{]|!|time|coproc)$/) return 0
+  # then, do, else and elif count wherever they stand, since the shell reads
+  # them as keywords straight after a compound command too: (...) then,
+  # { ...; } then, [[ ... ]] then, ((...)) then, for ((...)) do and for x do.
+  if (w ~ /^(then|do|else|elif)$/) return 1
+  if (w !~ /^(if|while|until|[{]|!|time|coproc)$/) return 0
   return cmdpos(s, k + 1, b, cs)
 }
 # fname: the word at j follows the keyword function, and that keyword starts
@@ -842,7 +846,8 @@ function dig(set, max, lim, low,   v, d) {
 # the word with its escapes decoded as bash does: \a \b \e \E \f \n \r \t
 # \v, \\ \047 \" \?, \xHH and \x{H...}, octal \NNN, \uHHHH, \UHHHHHHHH and
 # \cX; any other keeps its backslash. A NUL ends the text the quote adds.
-# A character past 255 stands as one byte that names nothing. As in bash,
+# A character past 255 stands as one byte that names nothing, and a \U of
+# 0x80000000 or more adds nothing. As in bash,
 # the end of the quote is found first, pairing each backslash with the
 # character after it, and only then is the text decoded. So in \c followed
 # by a backslash and an apostrophe, the apostrophe is paired and does not
@@ -867,7 +872,12 @@ function ansic(   c, v, o, k, nul, e) {
         if (!ND) { v = -1; o = "\\x" }
       }
     }
-    else if (c == "u" || c == "U") { v = dig("0123456789abcdef", c == "u" ? 4 : 8, e); if (!ND) { v = -1; o = "\\" c } }
+    else if (c == "u" || c == "U") {
+      v = dig("0123456789abcdef", c == "u" ? 4 : 8, e)
+      if (!ND) { v = -1; o = "\\" c }
+      # bash adds nothing for a value of 0x80000000 or more.
+      else if (v >= 2147483648) v = -1
+    }
     else if (c ~ /[0-7]/) { i--; v = dig("01234567", 3, e) % 256 }
     else if (c == "c") {
       if (i >= e) o = "\\c"
@@ -875,8 +885,17 @@ function ansic(   c, v, o, k, nul, e) {
         c = substr(s, i, 1); i++
         # bash reads \c\\ as one control character.
         if (c == "\\" && i < e && substr(s, i, 1) == "\\") i++
+        # bash takes the low five bits of the byte (its upper case, which
+        # keeps them), so @, a space, and the bytes 0x80, 0xA0, 0xC0 and 0xE0
+        # (the first byte of some UTF-8 characters) are a NUL. Before 0x01 or
+        # 0x7F, which bash quotes inside with a 0x01, \c takes that 0x01 and
+        # the byte stays as text.
         if (c == "?") v = 127
-        else { k = index(" !\"#$%&\047()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~", toupper(c)); v = k ? (k + 31) % 32 : 1 }
+        else if (c == "\001" || c == "\177") { v = 1; i-- }
+        else {
+          if (BYTES == "") for (k = 1; k < 256; k++) BYTES = BYTES sprintf("%c", k)
+          k = index(BYTES, c); v = k ? k % 32 : 1
+        }
       }
     }
     else if (c == "a") v = 7
