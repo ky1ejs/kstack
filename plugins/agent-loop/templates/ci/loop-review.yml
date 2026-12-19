@@ -36,10 +36,12 @@
 # can fail a loop PR the review cleared. When the loop PR leaves the commit,
 # by closing or by a push, its run's loop-review-handback job hands the commit
 # back: once no open PR on it is the loop's, it sets the passing status the
-# other PRs' runs left to the loop PR. That job sits in no concurrency group,
-# so neither a later push nor the review events that follow a push (each
-# thread reply is a review) cancel it. A closed PR's run never sets a status
-# of its own. When the PRs on the commit can't be read, the verdict job sets
+# other PRs' runs left to the loop PR. It reads the loop PR live first and
+# hands nothing back while that PR is open on the commit again (reopened, or
+# pushed back to it), and fails the commit again if the PR comes back while it
+# runs. That job sits in no concurrency group, so neither a later push nor
+# the review events that follow a push (each thread reply is a review) cancel
+# it. A closed PR's run never sets a status of its own. When the PRs on the commit can't be read, the verdict job sets
 # no status and fails, so a new commit waits for a re-run; when the hand-back
 # can't read them or set the status, its job fails and names the commit. Then
 # re-run the failed job, or re-run loop-review-verdict on the waiting PR (or
@@ -223,9 +225,26 @@ jobs:
             echo "PR #$PR left no commit on this $ACTION event"
             exit 0
           fi
+          # Read the PR live, since the event may be stale: a reopen, a push
+          # back to the old commit, or a re-run of this job can put the PR on
+          # $old again. While it is open there, $old is its own head and its
+          # own runs set the status, so hand nothing back.
+          back_on_old() { # <PR's live JSON>
+            [ "$(jq -r '.state + " " + .head.sha' <<<"$1")" = "open $old" ]
+          }
+          if ! live=$(gh api "repos/$REPO/pulls/$PR"); then
+            echo "::error::Can't read loop PR #$PR, so commit ${old:0:7}, which it $how, wasn't handed back. Re-run this job, or loop-review-verdict on a PR waiting there."
+            exit 1
+          fi
+          if back_on_old "$live"; then
+            echo "Loop PR #$PR is open on commit ${old:0:7} again, so its own runs set the status there"
+            exit 0
+          fi
           # The other PRs' runs set no status on the commit while this loop
           # PR was on it; once no open PR there is the loop's, the rest would
-          # have passed at once, so pass them.
+          # have passed at once, so pass them. The list leaves this PR out by
+          # number only now that its live head shows it left, since the list
+          # can lag.
           if ! others=$(open_prs_on "$old"); then
             echo "::error::Can't read the open PRs on commit ${old:0:7}, which loop PR #$PR $how, so a PR there may still wait on its old status. Re-run this job, or loop-review-verdict on that PR."
             exit 1
@@ -241,6 +260,15 @@ jobs:
             why="Not a loop branch (no $PREFIX prefix): no cold review needed"
             if ! gh api "repos/$REPO/statuses/$old" -f state=success -f context=loop-review -f description="${why:0:140}"; then
               echo "::error::Can't set the loop-review status on commit ${old:0:7}, which loop PR #$PR $how. Re-run this job, or loop-review-verdict on PR$held."
+              exit 1
+            fi
+            # If the PR came back to $old while this ran, the pass just set
+            # may sit on its unreviewed head. Fail the commit instead, so its
+            # own verdict run has to set it again.
+            if ! live=$(gh api "repos/$REPO/pulls/$PR") || back_on_old "$live"; then
+              why="Loop PR #$PR may be back on this commit: re-run loop-review-verdict on it"
+              gh api "repos/$REPO/statuses/$old" -f state=failure -f context=loop-review -f description="${why:0:140}" || true
+              echo "::error::Loop PR #$PR may be back on commit ${old:0:7}, which it $how, so the pass just set there was failed again. If PR #$PR is on that commit, re-run loop-review-verdict on it; if not, re-run this job."
               exit 1
             fi
             echo "success on commit ${old:0:7}, which this PR $how, for PR$held: $why"

@@ -2116,8 +2116,16 @@ lstep 2 > "$LR/handback.sh"
 cat > "$LR/bin/gh" <<'GH'
 #!/usr/bin/env bash
 case "$*" in
-  "api repos/o/r/pulls/7") jq -n --arg ref "$(cat "$LR_DIR/ref")" --arg state "$(cat "$LR_DIR/state" 2>/dev/null || echo open)" \
-    '{state: $state, head: {sha: "abc", ref: $ref}, base: {ref: "main"}}' ;;
+  # The PR read live: its state from the file "state" and its head commit
+  # from "head", or "state-<n>" and "head-<n>" on the nth read since
+  # "pr-reads" was cleared; "pr-fails-<n>" makes the nth read fail.
+  "api repos/o/r/pulls/7")
+    n=$(( $(cat "$LR_DIR/pr-reads" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$LR_DIR/pr-reads"
+    [ -f "$LR_DIR/pr-fails-$n" ] && exit 1
+    st=$(cat "$LR_DIR/state-$n" 2>/dev/null || cat "$LR_DIR/state" 2>/dev/null || echo open)
+    hd=$(cat "$LR_DIR/head-$n" 2>/dev/null || cat "$LR_DIR/head" 2>/dev/null || echo abc)
+    jq -n --arg ref "$(cat "$LR_DIR/ref")" --arg state "$st" --arg sha "$hd" \
+      '{state: $state, head: {sha: $sha, ref: $ref}, base: {ref: "main"}}' ;;
   "api --paginate repos/o/r/pulls/7/reviews?per_page=100") cat "$LR_DIR/reviews.json" ;;
   # The other open PRs on a commit: gh applies --jq, which leaves out PR 7
   # itself, so the fake prints the number and head branch of each from the
@@ -2218,15 +2226,26 @@ rm -f "$LR/shared" "$LR/state"
 # lhand <commit whose status to check, or "none"> <description> <action> <head branch> [prefix, or "-" for unset] [before]
 # Runs the hand-back job's step on head commit abc. Leaves its output in
 # LR_OUT and its exit code in LR_CODE; "none" wants no status on any commit.
+# Read live, the PR is closed on a closed event and open otherwise, on head
+# abc, unless the test wrote the files "state" or "head" (and "-<n>" for the
+# nth read) itself.
 lhand() {
-  local want=$1 desc=$2 f
-  rm -f "$LR/status" "$LR"/status-*
+  local want=$1 desc=$2 f wrote=""
+  rm -f "$LR/status" "$LR"/status-* "$LR/pr-reads"
+  if [ ! -e "$LR/state" ]; then
+    wrote=1
+    if [ "$3" = closed ]; then echo closed; else echo open; fi > "$LR/state"
+  fi
+  printf '%s' "$4" > "$LR/ref"
   if [ "${5:--}" = - ]; then
     LR_OUT=$(env -u PREFIX LR_DIR="$LR" PATH="$LR/bin:$PATH" GH_TOKEN=x REPO=o/r PR=7 ACTION="$3" BEFORE="${6:-}" SHA=abc REF="$4" MEDIA='' bash "$LR/handback.sh" 2>&1)
   else
     LR_OUT=$(LR_DIR="$LR" PATH="$LR/bin:$PATH" GH_TOKEN=x REPO=o/r PR=7 ACTION="$3" BEFORE="${6:-}" SHA=abc REF="$4" PREFIX="$5" MEDIA='' bash "$LR/handback.sh" 2>&1)
   fi
   LR_CODE=$?
+  [ -z "$wrote" ] || rm -f "$LR/state"
+  # "none-check": the caller checks the statuses itself.
+  [ "$want" = none-check ] && return
   if [ "$want" = none ]; then
     if [ ! -e "$LR/status" ] && [ ! -e "$LR/status-old" ]; then ok; else bad "loop-review.yml hand-back: $desc (a status was set, want none)" "$(cat "$LR"/status* 2>/dev/null; echo "$LR_OUT")"; fi
     return
@@ -2290,6 +2309,38 @@ rm -f "$LR/shared"
 lhand none "a review event hands no old head back" submitted loop/goal/task-1 loop/ old
 lhand none "an opened event hands nothing back" opened loop/goal/task-1 loop/ old
 rm -f "$LR/shared-old"
+# PR 180 round 2: the list leaves the PR out by number, so the hand-back reads
+# the PR live first, and hands nothing back while it is open on the commit it
+# left again: reopened before the closed event's run, pushed back to its old
+# commit, or a re-run of the job after either.
+printf '5 feature/y\n' > "$LR/shared"
+echo open > "$LR/state"
+lhand none "a closed loop PR reopened on its commit hands nothing back" closed loop/goal/task-1 loop/
+if [ "$LR_CODE" = 0 ] && printf '%s' "$LR_OUT" | grep -q 'Loop PR #7 is open on commit abc again'; then ok; else bad "loop-review.yml hand-back: a reopened loop PR says it is on the commit again and exits 0 (exit $LR_CODE)" "$LR_OUT"; fi
+echo def > "$LR/head"
+lhand abc "a closed loop PR reopened and pushed on hands its old head back" closed loop/goal/task-1 loop/
+rm -f "$LR/state" "$LR/head" "$LR/shared"
+printf '5 feature/y\n' > "$LR/shared-old"
+echo old > "$LR/head"
+lhand none "a loop PR pushed back to the commit it left hands nothing back" synchronize loop/goal/task-1 loop/ old
+if [ "$LR_CODE" = 0 ] && printf '%s' "$LR_OUT" | grep -q 'Loop PR #7 is open on commit old again'; then ok; else bad "loop-review.yml hand-back: a loop PR pushed back says it is on the commit again and exits 0 (exit $LR_CODE)" "$LR_OUT"; fi
+echo closed > "$LR/state"
+lhand old "a loop PR closed on the commit it was pushed back to still hands the push's old head back" synchronize loop/goal/task-1 loop/ old
+rm -f "$LR/state" "$LR/head"
+touch "$LR/pr-fails-1"
+lhand none "a hand-back that can't read its PR live sets no status" synchronize loop/goal/task-1 loop/ old
+if [ "$LR_CODE" != 0 ] && printf '%s' "$LR_OUT" | grep -q "::error::Can't read loop PR #7, so commit old"; then ok; else bad "loop-review.yml hand-back: an unreadable PR fails the hand-back job (exit $LR_CODE)" "$LR_OUT"; fi
+rm -f "$LR/pr-fails-1"
+# Back on the commit while the job ran: the pass it set there is failed again.
+echo old > "$LR/head-2"
+lhand none-check "a loop PR pushed back while its hand-back ran" synchronize loop/goal/task-1 loop/ old
+if [ "$LR_CODE" != 0 ] && grep -qx 'state=failure' "$LR/status-old" 2>/dev/null && grep -qx 'context=loop-review' "$LR/status-old" \
+  && [ ! -e "$LR/status" ] && printf '%s' "$LR_OUT" | grep -q '::error::Loop PR #7 may be back on commit old'; then ok; else bad "loop-review.yml hand-back: a loop PR back on the commit after the pass fails that commit again and the job (exit $LR_CODE)" "$(cat "$LR/status-old" 2>/dev/null; echo "$LR_OUT")"; fi
+rm -f "$LR/head-2"
+touch "$LR/pr-fails-2"
+lhand none-check "a hand-back that can't read its PR after the pass" synchronize loop/goal/task-1 loop/ old
+if [ "$LR_CODE" != 0 ] && grep -qx 'state=failure' "$LR/status-old" 2>/dev/null; then ok; else bad "loop-review.yml hand-back: a PR that won't read after the pass fails that commit again and the job (exit $LR_CODE)" "$(cat "$LR/status-old" 2>/dev/null; echo "$LR_OUT")"; fi
+rm -f "$LR/pr-fails-2" "$LR/shared-old"
 # The wiring the steps can't test: the events that start the workflow, the
 # hand-back job's event fields and condition, and the concurrency group that
 # only the verdict job is in (PR 180 review).
