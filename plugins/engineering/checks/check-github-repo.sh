@@ -184,32 +184,34 @@ AWK
 # unproduced_hint <context> <rulesets>: what to do about a required check
 # nothing produces. <rulesets> lists the rulesets that require it, as
 # space-separated "<source type>:<id>" pairs, such as "Repository:1
-# Organization:77". --update-ruleset changes only the repo's own rulesets, so a
-# check an organization or enterprise ruleset requires is dropped in that
-# owner's settings.
+# Organization:77". --update-ruleset merges the whole template into the ruleset
+# it names, so it's offered only for $HINT_OWN, the repository ruleset the
+# template lives in. A check another repository ruleset requires is dropped in
+# the repo's ruleset settings, and one an organization or enterprise ruleset
+# requires in that owner's.
+HINT_OWN=""
 unproduced_hint() {
-  local r id kind repo="" others="" out=""
+  local r id kind out=""
   if [ "$1" = review-gate ]; then
     echo "copy the review gate's workflows into the repo (github-setup.md, step 4)"
     return
   fi
+  [ -n "$2" ] || { echo "if its workflow is gone, drop it with --update-ruleset ID --drop-check \"$1\""; return; }
+  case " $2 " in
+    *" Repository:$HINT_OWN "*) out="if its workflow is gone, drop it with --update-ruleset $HINT_OWN --drop-check \"$1\"" ;;
+  esac
   for r in $2; do
+    id=${r#*:}
     case "$r" in
-      Repository:*) repo="$repo ${r#*:}" ;;
-      *:*) others="$others $r" ;;
+      Repository:*)
+        [ "$id" != "$HINT_OWN" ] || continue
+        out="${out:+$out; }repository ruleset $id requires it${out:+ too}, and --update-ruleset would merge the whole template into it: if its workflow is gone, drop it there, in the repo's ruleset settings"
+        ;;
+      *)
+        kind=$(printf '%s' "${r%%:*}" | tr '[:upper:]' '[:lower:]')
+        out="${out:+$out; }$kind ruleset $id requires it${out:+ too}, which --update-ruleset can't change: if its workflow is gone, drop it there, in the $kind's ruleset settings"
+        ;;
     esac
-  done
-  [ -n "$repo$others" ] || repo=" ID"
-  for id in $repo; do
-    if [ -z "$out" ]; then
-      out="if its workflow is gone, drop it with --update-ruleset $id --drop-check \"$1\""
-    else
-      out="$out, and with --update-ruleset $id --drop-check \"$1\""
-    fi
-  done
-  for r in $others; do
-    kind=$(printf '%s' "${r%%:*}" | tr '[:upper:]' '[:lower:]')
-    out="${out:+$out; }$kind ruleset ${r#*:} requires it${repo:+ too}, which --update-ruleset can't change: if its workflow is gone, drop it there, in the $kind's ruleset settings"
   done
   echo "$out"
 }
@@ -264,7 +266,7 @@ unproduced_checks() {
                               then map(if .context == $c.context then .items += [$c] else . end)
                               else . + [{context: $c.context, items: [$c]}] end)
       | .[]
-      | "\(.context)\t\(if any(.items[]; .integration_id != null) then "actions" else "any" end)\t\([.items[] | select(.ruleset_id != null) | "\(.ruleset_source_type // "Repository"):\(.ruleset_id)"] | unique | join(" "))"' \
+      | "\(.context)\t\(if any(.items[]; .integration_id != null) then "actions" else "any" end)\t\([.items[] | select(.ruleset_id != null) | [.ruleset_source_type // "Repository", .ruleset_id]] | unique | map("\(.[0]):\(.[1])") | join(" "))"' \
     | while IFS="$TAB" read -r c src rs; do
       [ -n "$c" ] || continue
       base=$c
@@ -376,7 +378,8 @@ if [ -n "$UPDATE" ]; then
   if [ "$wf_state" = 1 ] || [ -s "$WORK/wf.bad" ]; then
     echo "warning: couldn't read every workflow on the default branch, so required checks weren't compared with them" >&2
   else
-    unproduced_checks "$(printf '%s\n' "$RESULT" | jq -c --arg id "$UPDATE" '[.ruleset.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | . + {ruleset_id: $id, ruleset_source_type: "Repository"}]')" \
+    HINT_OWN=$UPDATE
+    unproduced_checks "$(printf '%s\n' "$RESULT" | jq -c --arg id "$UPDATE" '[.ruleset.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | . + {ruleset_id: ($id | tonumber? // $id), ruleset_source_type: "Repository"}]')" \
       | while IFS="$TAB" read -r c src rs; do
         unproduced_warning "$c" "$src" "$rs" "would wait" >&2
       done
@@ -560,6 +563,7 @@ else
   # Change the repo's own ruleset on the branch if it has one, so two don't overlap; otherwise create one.
   check_args=$(printf '%s\n' "$CHECKS" | grep -v '^$' | sed 's/.*/ --check "&"/' | tr -d '\n')
   own=$(printf '%s' "$RULES" | jq -r '[.[] | select(.ruleset_source_type == "Repository") | .ruleset_id | select(. != null)] | unique | .[0] // empty')
+  HINT_OWN=$own
   if [ -n "$own" ]; then
     rules_note="# Merge the template's rules into ruleset $own, keeping its branches, other rules, required checks and any stricter pull request setting; it also limits its bypass list to admins through a pull request. Check the printed JSON and the changes it lists on stderr first:"
     rules_fix="checks/check-github-repo.sh --repo $REPO --update-ruleset $own$check_args | gh api -X PUT repos/$REPO/rulesets/$own --input -"
