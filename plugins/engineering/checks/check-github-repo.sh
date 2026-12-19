@@ -5,7 +5,7 @@
 #
 # Usage: check-github-repo.sh [--repo owner/repo] [--check name]... [--plan]
 #        check-github-repo.sh --print-ruleset [--check name]...
-#        check-github-repo.sh --repo owner/repo --update-ruleset id [--check name]...
+#        check-github-repo.sh --repo owner/repo --update-ruleset id [--check name]... [--drop-check name]...
 #
 # Each --check names a status check the default branch must require besides
 # review-gate, as the repo host shows it (a CI job's name). --plan also prints,
@@ -14,12 +14,19 @@
 # templates/github/ruleset-default-branch.json with the checks added.
 # --update-ruleset prints the repo's ruleset <id> with the template's rules and
 # bypass list merged in, for a PUT: it keeps the ruleset's name, enforcement,
-# branches, other rules and required checks.
+# branches, other rules and required checks, and any pull request setting
+# stricter than the template's. Each --drop-check names a required check to
+# remove in the same write, so one check can replace another with no window in
+# which neither is required. It prints a line to stderr for each value it
+# changes or keeps, and warns about a required check no workflow produces.
 #
 # Prints one line per rule: "ok: ...", "missing: ..." or "unknown: ..." (it
-# couldn't read the setting, usually because only an admin can). Exit 0 when
-# everything is ok, 1 when something is missing, 3 when nothing is missing but
-# something couldn't be read or the script can't run. Needs gh and jq.
+# couldn't read the setting, usually because only an admin can), and
+# "warning: ..." for a required check that no workflow on the default branch
+# seems to produce (a guess from the workflows' text; it doesn't change the exit
+# code). Exit 0 when everything is ok, 1 when something is missing, 3 when
+# nothing is missing but something couldn't be read or the script can't run.
+# Needs gh and jq.
 
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -31,16 +38,19 @@ CHECKS=""
 PLAN=0
 PRINT=0
 UPDATE=""
+DROPS=""
 need_value() {
   if [ $# -lt 2 ] || [ -z "$2" ]; then echo "check-github-repo: $1 needs a value" >&2; exit 3; fi
 }
 while [ $# -gt 0 ]; do
   case "$1" in
-    --repo|--check|--update-ruleset) need_value "$@" ;;
+    --repo|--check|--drop-check|--update-ruleset) need_value "$@" ;;
   esac
   case "$1" in
     --repo) REPO=$2; shift 2 ;;
     --check) CHECKS="$CHECKS${CHECKS:+
+}$2"; shift 2 ;;
+    --drop-check) DROPS="$DROPS${DROPS:+
 }$2"; shift 2 ;;
     --plan) PLAN=1; shift ;;
     --print-ruleset) PRINT=1; shift ;;
@@ -50,6 +60,18 @@ while [ $# -gt 0 ]; do
 done
 
 command -v jq >/dev/null 2>&1 || { echo "check-github-repo: needs jq" >&2; exit 3; }
+
+if [ -n "$DROPS" ]; then
+  [ -n "$UPDATE" ] || { echo "check-github-repo: --drop-check works only with --update-ruleset" >&2; exit 3; }
+  while IFS= read -r d; do
+    if [ "$d" = review-gate ] || printf '%s\n' "$CHECKS" | grep -Fqx -- "$d"; then
+      echo "check-github-repo: --drop-check $d: the ruleset must require it (review-gate, or a --check)" >&2
+      exit 3
+    fi
+  done <<DROPS_EOF
+$DROPS
+DROPS_EOF
+fi
 
 # The template with the --check names added to its required checks.
 template() {
@@ -105,36 +127,203 @@ unknown() { echo "unknown: $1"; UNKNOWN=1; }
 # is <json> <jq test>: whether the test holds for the JSON.
 is() { printf '%s' "$1" | jq -e "$2" >/dev/null 2>&1; }
 
+# file_text <path> [<ref>]: the file's text on the ref, by default the default branch.
+file_text() {
+  local json
+  json=$(get "repos/$REPO/contents/$1?ref=${2:-$BRANCH}") || return 1
+  printf '%s' "$json" | jq -er '.content | gsub("\\s"; "") | @base64d'
+}
+
+# fetch_workflows: reads every workflow on the default branch into $WORK/wf/,
+# listing their paths in $WORK/wf.list and those it couldn't read in
+# $WORK/wf.bad. Returns 0 when it listed them, 2 when there are none, 1 when it
+# couldn't list them.
+fetch_workflows() {
+  local list f text
+  rm -rf "$WORK/wf"
+  mkdir -p "$WORK/wf"
+  : >"$WORK/wf.list"
+  : >"$WORK/wf.bad"
+  if ! list=$(get "repos/$REPO/contents/.github/workflows?ref=$BRANCH"); then
+    not_found && return 2
+    return 1
+  fi
+  printf '%s' "$list" | jq -r '.[] | select(.type == "file" and (.name | test("\\.ya?ml$"))) | .path' >"$WORK/wf.list"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    if text=$(file_text "$f"); then
+      printf '%s\n' "$text" | tr -d '\r' >"$WORK/wf/${f##*/}"
+    else
+      printf '%s\n' "$f" >>"$WORK/wf.bad"
+    fi
+  done <"$WORK/wf.list"
+  return 0
+}
+
+# Prints "job<TAB>id" and "name<TAB>name" for each job in a workflow: what the
+# repo host names its check. Block style only; a flow-style jobs map shows none.
+JOBS_AWK=$(cat <<'AWK'
+function indent(s) { match(s, /^[ ]*/); return RLENGTH }
+function unq(s) {
+  gsub(/^[ \t]+|[ \t]+$/, "", s)
+  if (s ~ /^".*"$/ || s ~ /^'.*'$/) s = substr(s, 2, length(s) - 2)
+  return s
+}
+{ line = $0; sub(/(^|[ \t])#.*$/, "", line) }
+line ~ /^[ \t]*$/ { next }
+indent(line) == 0 { injobs = (line ~ /^["']?jobs["']?[ \t]*:[ \t]*$/); jind = -1; next }
+!injobs { next }
+jind < 0 { jind = indent(line) }
+indent(line) < jind { injobs = 0; next }
+indent(line) == jind { k = line; sub(/:.*$/, "", k); print "job\t" unq(k); pind = -1; next }
+pind < 0 { pind = indent(line) }
+indent(line) == pind && line ~ /^[ \t]*["']?name["']?[ \t]*:/ { v = line; sub(/^[^:]*:/, "", v); print "name\t" unq(v) }
+AWK
+)
+# unproduced_hint <context>: what to do about a required check nothing produces.
+unproduced_hint() {
+  if [ "$1" = review-gate ]; then
+    echo "copy the review gate's workflows into the repo (github-setup.md, step 4)"
+  else
+    echo "if its workflow is gone, drop it with --update-ruleset ${2:-ID} --drop-check \"$1\""
+  fi
+}
+
+# Whether a word appears in a file on its own, not as part of a longer name.
+# shellcheck disable=SC2016 # awk's own variables
+WORD_AWK='{ s = $0; while ((i = index(s, w)) > 0) { b = substr(s, i - 1, 1); a = substr(s, i + length(w), 1); if ((i == 1 || b !~ /[[:alnum:]_.-]/) && (a == "" || a !~ /[[:alnum:]_.-]/)) { found = 1; exit } s = substr(s, i + 1) } } END { exit !found }'
+
+# unproduced_checks <required checks JSON>: the contexts of required checks that
+# no workflow in $WORK/wf/ seems to produce, one per line. A check counts as
+# produced when a job's id or name gives it (a matrix job adds " (...)", a
+# reusable workflow's job " / ..."), or when a workflow that can write statuses
+# or check runs names it. Checks pinned to an app other than GitHub Actions are
+# left out: something else sets them.
+unproduced_checks() {
+  local names c base f
+  names="$WORK/wf.names"
+  : >"$names"
+  for f in "$WORK"/wf/*; do
+    [ -f "$f" ] && awk "$JOBS_AWK" "$f" >>"$names"
+  done
+  printf '%s' "$1" | jq -r --argjson app "$ACTIONS_APP" '.[] | select(.integration_id == null or .integration_id == $app) | .context' | awk '!seen[$0]++' \
+    | while IFS= read -r c; do
+      [ -n "$c" ] || continue
+      base=$c
+      case "$base" in *" ("*")") base=${base% (*} ;; esac
+      base=${base%% / *}
+      if awk -F '\t' -v n="$base" '$2 == n { f = 1 } $1 == "name" && index($2, "${{") > 1 && index(n, substr($2, 1, index($2, "${{") - 1)) == 1 { f = 1 } END { exit !f }' "$names"; then
+        continue
+      fi
+      for f in "$WORK"/wf/*; do
+        [ -f "$f" ] || continue
+        grep -Eq '^[[:space:]]*(statuses|checks):[[:space:]]*write|write-all' "$f" || continue
+        if sed 's/#.*//' "$f" | awk -v w="$c" "$WORD_AWK"; then continue 2; fi
+      done
+      printf '%s\n' "$c"
+    done
+}
+
 if [ -n "$UPDATE" ]; then
   CUR=$(get "repos/$REPO/rulesets/$UPDATE") || { echo "check-github-repo: can't read ruleset $UPDATE of $REPO" >&2; exit 3; }
-  # Template rules replace the ruleset's rules of the same type. The pull
-  # request rule keeps any setting the template doesn't name, and the
-  # required checks keep every check the ruleset already requires.
-  template | jq --argjson cur "$CUR" '
+  DROP_JSON=$(printf '%s\n' "$DROPS" | jq -R 'select(length > 0)' | jq -s .)
+  # Template rules replace the ruleset's rules of the same type, except that a
+  # pull request setting stricter than the template's stays: a higher approval
+  # count, an on switch the template has off, fewer merge methods. The pull
+  # request rule keeps any setting the template doesn't name, and the required
+  # checks keep every check the ruleset already requires but those dropped.
+  # Each value that changes or stays stricter gets a note on stderr.
+  RESULT=$(template | jq --argjson cur "$CUR" --argjson drop "$DROP_JSON" '
+    def show: if . == null then "unset" else tojson end;
+    def actor: (if .actor_type == "RepositoryRole" and .actor_id == 5 then "the repository admin role"
+                else "\(.actor_type) \(.actor_id)" end)
+               + (if .bypass_mode == "pull_request" then ", for pull requests only" else ", \(.bypass_mode)" end);
+    def actors: if . == null then "unreadable" elif length == 0 then "none" else map(actor) | join("; ") end;
+    def byactor: sort_by(.actor_type, .actor_id, .bypass_mode);
     . as $t
-    | ($t.rules | map(.type)) as $types
     | ($cur.rules // []) as $old
+    | ($old | map(.type)) as $oldtypes
+    | ($t.rules | map(.type)) as $types
     | ($old | map(select(.type == "pull_request")) | .[0].parameters // {}) as $oldpr
     | ($old | map(select(.type == "required_status_checks")) | .[0].parameters // {}) as $oldsc
+    | ($t.rules | map(select(.type == "pull_request")) | .[0].parameters) as $tpr
+    | ($t.rules | map(select(.type == "required_status_checks")) | .[0].parameters) as $tsc
+    | ($oldtypes | any(.[]; . == "pull_request")) as $hadpr
+    | ($oldtypes | any(.[]; . == "required_status_checks")) as $hadsc
+    | (reduce ($tpr | keys_unsorted[]) as $k ({params: $oldpr, notes: []};
+        $tpr[$k] as $tv | $oldpr[$k] as $ov
+        | if $hadpr and $k == "required_approving_review_count" and ($ov | type) == "number" and $ov > $tv then
+            .notes += ["keep: pull_request.\($k) stays \($ov), stricter than the template'"'"'s \($tv)"]
+          elif $hadpr and $tv == false and $ov == true then
+            .notes += ["keep: pull_request.\($k) stays true, stricter than the template'"'"'s false"]
+          elif $hadpr and $k == "allowed_merge_methods" and ($ov | type) == "array" and ($ov | length) > 0
+               and ($ov - $tv | length) == 0 and ($ov | length) < ($tv | length) then
+            .notes += ["keep: pull_request.\($k) stays \($ov | tojson), narrower than the template'"'"'s \($tv | tojson)"]
+          else
+            .params[$k] = $tv
+            | if $hadpr and $ov != $tv then .notes += ["change: pull_request.\($k): \($ov | show) -> \($tv | tojson)"] else . end
+          end)) as $pr
+    | (reduce ($tsc | keys_unsorted[] | select(. != "required_status_checks")) as $k ({params: $oldsc, notes: []};
+        $tsc[$k] as $tv | $oldsc[$k] as $ov
+        | .params[$k] = $tv
+        | if $hadsc and $ov != $tv then
+            .notes += ["change: required_status_checks.\($k): \($ov | show) -> \($tv | tojson)"
+              + (if $k == "strict_required_status_checks_policy" and $tv == false
+                 then " (intended: github.md says not to require branches to be up to date before merging, so pull requests merge on green)"
+                 else "" end)]
+          else . end)) as $sc
+    | (($oldsc.required_status_checks // []) | map(.context)) as $oldctx
+    | (($oldsc.required_status_checks // []) | map(select(.context as $c | $drop | any(.[]; . == $c) | not))
+        + $tsc.required_status_checks
+        | reduce .[] as $c ([]; if any(.[]; .context == $c.context) then . else . + [$c] end)) as $checks
+    | ($cur.bypass_actors) as $ob
     | {
-        name: $cur.name,
-        target: $cur.target,
-        enforcement: $cur.enforcement,
-        conditions: $cur.conditions,
-        bypass_actors: $t.bypass_actors,
-        rules: (
-          ($old | map(select(.type as $x | $types | index($x) | not)))
-          + ($t.rules | map(
-              if .type == "pull_request" then .parameters = ($oldpr + .parameters)
-              elif .type == "required_status_checks" then
-                .parameters = ($oldsc + .parameters)
-                | .parameters.required_status_checks =
-                    (($oldsc.required_status_checks // []) + .parameters.required_status_checks
-                     | reduce .[] as $c ([]; if any(.[]; .context == $c.context) then . else . + [$c] end))
-              else . end))
+        ruleset: {
+          name: $cur.name,
+          target: $cur.target,
+          enforcement: $cur.enforcement,
+          conditions: $cur.conditions,
+          bypass_actors: $t.bypass_actors,
+          rules: (
+            ($old | map(select(.type as $x | $types | index($x) | not)))
+            + ($t.rules | map(
+                if .type == "pull_request" then .parameters = $pr.params
+                elif .type == "required_status_checks" then
+                  .parameters = ($sc.params + {required_status_checks: $checks})
+                else . end))
+          )
+        },
+        notes: (
+          [$types[] | select(. as $x | $oldtypes | any(.[]; . == $x) | not) | "add: rule \(.)"]
+          + $pr.notes + $sc.notes
+          + [$checks[] | select(.context as $c | $oldctx | any(.[]; . == $c) | not) | "add: required check \(.context)"]
+          + [$drop[] | if (. as $d | $oldctx | any(.[]; . == $d))
+                       then "drop: required check \(.)"
+                       else "warning: --drop-check \(.): the ruleset doesn'"'"'t require it, so nothing is dropped" end]
+          + (if $ob != null and ($ob | byactor) == ($t.bypass_actors | byactor) then []
+             elif $ob != null and ($ob | length) == 0 then
+               ["change: bypass_actors: none -> \($t.bypass_actors | actors) (adds bypass actors where there were none: admins can then merge a pull request that fails a rule, and still can'"'"'t push straight to the branch)"]
+             else ["change: bypass_actors: \($ob | actors) -> \($t.bypass_actors | actors)"] end)
         )
-      }'
-  exit $?
+      }') || exit 3
+  printf '%s\n' "$RESULT" | jq '.ruleset'
+  printf '%s\n' "$RESULT" | jq -r '.notes[]' >&2
+  # Warn about required checks no workflow on the default branch produces.
+  if REPO_JSON=$(get "repos/$REPO") && BRANCH=$(printf '%s' "$REPO_JSON" | jq -er .default_branch); then
+    fetch_workflows
+    wf_state=$?
+  else
+    wf_state=1
+  fi
+  if [ "$wf_state" = 1 ] || [ -s "$WORK/wf.bad" ]; then
+    echo "warning: couldn't read every workflow on the default branch, so required checks weren't compared with them" >&2
+  else
+    unproduced_checks "$(printf '%s\n' "$RESULT" | jq -c '[.ruleset.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]]')" \
+      | while IFS= read -r c; do
+        echo "warning: required check $c: no workflow on $BRANCH seems to produce it, so every pull request would wait for it; $(unproduced_hint "$c" "$UPDATE")" >&2
+      done
+  fi
+  exit 0
 fi
 
 if ! REPO_JSON=$(get "repos/$REPO"); then
@@ -303,14 +492,18 @@ else
 fi
 
 # The default branch's rules, from every ruleset that applies to it.
+REQUIRED=""
+OWN_RULESET=""
 if ! RULES=$(get "repos/$REPO/rules/branches/$BRANCH"); then
   unknown "rules on $BRANCH (couldn't read them)"
 else
+  REQUIRED=$(printf '%s' "$RULES" | jq -c '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]]')
   # Change the repo's own ruleset on the branch if it has one, so two don't overlap; otherwise create one.
   check_args=$(printf '%s\n' "$CHECKS" | grep -v '^$' | sed 's/.*/ --check "&"/' | tr -d '\n')
   own=$(printf '%s' "$RULES" | jq -r '[.[] | select(.ruleset_source_type == "Repository") | .ruleset_id | select(. != null)] | unique | .[0] // empty')
+  OWN_RULESET=$own
   if [ -n "$own" ]; then
-    rules_note="# Merge the template's rules into ruleset $own, keeping its branches, other rules and required checks; it also limits its bypass list to admins through a pull request. Check the printed JSON first:"
+    rules_note="# Merge the template's rules into ruleset $own, keeping its branches, other rules, required checks and any stricter pull request setting; it also limits its bypass list to admins through a pull request. Check the printed JSON and the changes it lists on stderr first:"
     rules_fix="checks/check-github-repo.sh --repo $REPO --update-ruleset $own$check_args | gh api -X PUT repos/$REPO/rulesets/$own --input -"
   else
     rules_note="# Create the ruleset, with a --check for each CI job $BRANCH must pass:"
@@ -414,11 +607,6 @@ else
 fi
 
 # Files on the default branch: Dependabot's config, the labeler's config and the workflows.
-file_text() { # file_text <path>: the file's text on the default branch
-  local json
-  json=$(get "repos/$REPO/contents/$1?ref=$BRANCH") || return 1
-  printf '%s' "$json" | jq -er '.content | gsub("\\s"; "") | @base64d'
-}
 # Prints the entries of a dependabot.yml that propose a release before it has
 # been out seven days, as "<ecosystem> (<why>); ...", or nothing. An entry needs
 # cooldown.default-days of 7 or more (unset, Dependabot waits three days), no
@@ -588,30 +776,42 @@ else
   unknown "$TPL_RULE (couldn't read $OWNER/.github)"
 fi
 
-if WFS=$(get "repos/$REPO/contents/.github/workflows?ref=$BRANCH"); then
+fetch_workflows
+wf_state=$?
+if [ "$wf_state" = 0 ]; then
   wf_bad=0
-  for f in $(printf '%s' "$WFS" | jq -r '.[] | select(.type == "file" and (.name | test("\\.ya?ml$"))) | .path'); do
-    if ! text=$(file_text "$f"); then
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    if grep -Fqx -- "$f" "$WORK/wf.bad"; then
       unknown "$f (couldn't read it)"
       wf_bad=1
       continue
     fi
+    text=$(cat "$WORK/wf/${f##*/}")
     # Any mention outside a comment: on: pull_request_target, a flow list, a block list or a key.
     if printf '%s\n' "$text" | sed 's/#.*//' | grep -Eq '(^|[^[:alnum:]_-])pull_request_target([^[:alnum:]_-]|$)'; then
       wf_bad=1
       missing "$f doesn't use pull_request_target" "# Move $f to a pull_request run plus a workflow_run, as templates/github/workflows/ does."
     fi
-    top=$(printf '%s\n' "$text" | tr -d '\r' | sed 's/#.*//' | grep -E '^permissions:' | head -1)
+    top=$(printf '%s\n' "$text" | sed 's/#.*//' | grep -E '^permissions:' | head -1)
     if [ -z "$top" ] || printf '%s\n' "$top" | grep -Eq 'write-all'; then
       wf_bad=1
       missing "$f sets top-level permissions, not write-all" "# Add a top-level permissions: block to $f (permissions: {} or contents: read), and grant more per job."
     fi
-  done
+  done <"$WORK/wf.list"
   [ "$wf_bad" = 0 ] && ok "workflows use no pull_request_target and set top-level permissions, not write-all"
-elif not_found; then
+elif [ "$wf_state" = 2 ]; then
   ok "no workflows"
 else
   unknown "workflows (couldn't list .github/workflows)"
+fi
+
+# A required check that no workflow produces never reports, so every pull
+# request waits for it: often a check whose workflow was replaced or deleted.
+if [ -n "$REQUIRED" ] && [ "$wf_state" != 1 ] && [ ! -s "$WORK/wf.bad" ]; then
+  unproduced_checks "$REQUIRED" | while IFS= read -r c; do
+    echo "warning: required check $c: no workflow on $BRANCH seems to produce it, so every pull request waits for it; $(unproduced_hint "$c" "$OWN_RULESET")"
+  done
 fi
 
 if [ "$PLAN" = 1 ] && [ -s "$FIXES" ]; then
