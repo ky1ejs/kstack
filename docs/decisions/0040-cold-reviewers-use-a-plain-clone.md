@@ -13,7 +13,7 @@ Two fixes were open: let a reviewer remove a worktree it made under the run's `w
 - A reviewer whose checkout isn't at the PR's head makes a plain clone, never a git worktree. The folder is the one whoever started it names (an agent loop names `<run-dir>/work/<task>/review-<n>/`), or else a new temp folder.
 - It runs `mkdir -p <scratch dir>`, then `gh repo clone <owner>/<repo> <scratch dir>/repo -- --branch <head branch>`, as two commands with the folder named in full and passed to the clone, then checks `git -C <scratch dir>/repo rev-parse HEAD` against the head SHA it read, and removes the whole folder with `rm -rf` when it finishes.
 - `fetch-pr.sh` prints `headRepo` (the head's `owner/repo`, null when the fork is gone), so a PR from a fork clones the fork.
-- `hard-stops.sh` keeps its worktree rule as it was; only its hint to a reviewer refused a checkout now points at the clone.
+- `hard-stops.sh` keeps its worktree rule as it was, and its hint to a reviewer refused a checkout now points at the clone. For the reviewer it refuses a `git branch` that makes, moves or deletes a branch in the loop's repo or its worktrees, and a clone with no target folder or into a working tree of the repo, so the trial merge's `review-merge` branch and the clone stay in the scratch folder.
 
 ## Reason
 
