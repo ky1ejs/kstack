@@ -38,6 +38,12 @@ set -euo pipefail
 # "sweep" is true when the comment's opening line ends with "· sweep" (the
 # reviewer's mark, REVIEW.md: How to write a finding) and "label" is
 # "non-blocking": only such a finding may be recorded and closed (ACTION.md).
+# The mark doesn't count on a finding whose opening line names a correctness,
+# async, concurrency, resource or security category, which REVIEW.md never
+# marks, or on a comment edited after it was posted ("updated_at" more than 60
+# seconds after "created_at", or either missing or unreadable): the reviewer and the
+# author often post as one account, so an edit could add the mark. The host
+# stamps a review's comments up to a second or so apart, hence the margin.
 # "commentId" is the comment to reply to and the one resolve-thread.sh takes.
 # "reviewId" is the review that opened the thread. Replies are oldest first.
 # "submittedAt" and "createdAt" are the host's UTC timestamps, so a reply
@@ -157,6 +163,8 @@ jq -n -L "$JQ_LIB" \
              elif test("^\\s*\\*\\*non-blocking\\*\\*") then "non-blocking"
              else null end;
   def sweep_mark: (split("\n")[0] | test("·\\s*sweep\\s*$"));
+  def never_swept: (split("\n")[0] | test("·\\s*(correctness|async|concurrency|resources?|security)\\s*(·|$)"; "i"));
+  def edited: try (((.updated_at | fromdateiso8601) - (.created_at | fromdateiso8601)) > 60) catch true;
   {
     pr: {host: $host, owner: $owner, repo: $repo, number: $number},
     review: ($review[0] | {id, url: .html_url, commit: .commit_id, body: (.body // ""), submittedAt: .submitted_at}),
@@ -176,7 +184,8 @@ jq -n -L "$JQ_LIB" \
         path, line: (.line // .original_line), side: (.side // "RIGHT"),
         originalLabel: ((.body // "") | finding_label),
         label: $label,
-        sweep: ($label == "non-blocking" and ((.body // "") | sweep_mark)),
+        sweep: ($label == "non-blocking" and ((.body // "") | sweep_mark)
+                and (((.body // "") | never_swept) | not) and (edited | not)),
         body: (.body // ""),
         url: .html_url,
         resolved: (if $known then ($resolved[0][(.id | tostring)] // false) else null end),
