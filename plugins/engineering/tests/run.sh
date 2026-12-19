@@ -445,6 +445,17 @@ dc_action unused action.yml "make dead-code"
 commit_all "$R"
 expect "an action named dead-code that runs no checker, and one no workflow calls, don't count for Go" 1 "$D" "$R"
 
+# A file with no final newline doesn't glue onto the next file read, so the
+# next file's leading comment stays a comment.
+dc_ts_go "pnpm knip"
+printf 'jobs:\n  a:\n    steps:\n      - uses: ./.github/actions/x\n      - uses: ./.github/actions/y\n' >"$R/.github/workflows/ci.yml"
+dc_action x action.yml "echo x"
+printf '%s' "$(cat "$R/.github/actions/x/action.yml")" >"$R/.github/actions/x/action.yml"
+mkdir -p "$R/.github/actions/y"
+printf '# TODO: run make dead-code here for Go\nruns:\n  using: composite\n  steps:\n    - run: echo y\n      shell: bash\n' >"$R/.github/actions/y/action.yml"
+commit_all "$R"
+expect "a comment at the start of a file read after one with no final newline doesn't count for Go" 1 "$D" "$R"
+
 # The repo's root action: read when a workflow calls it (uses: ./), not when
 # no workflow calls a local action at all.
 root_action() { # root_action <step command>
@@ -1233,7 +1244,7 @@ not_noted "no warning for a check another app sets" "required check deploy"
 not_noted "no warning for a dropped check" "required check loop-review:"
 
 update_ruleset "keep the old check while the new one waits" --repo o/r --update-ruleset 1
-noted "warns about a check whose workflow is gone" "warning: required check loop-review: no workflow on main seems to produce it, so every pull request would wait for it; if its workflow is gone, drop it with --update-ruleset 1 --drop-check \"loop-review\""
+noted "warns about a check whose workflow is gone" "warning: required check loop-review: no workflow on main seems to produce it; unless another app or service sets it, every pull request would wait for it; if its workflow is gone, drop it with --update-ruleset 1 --drop-check \"loop-review\""
 update_ruleset "drop a check the ruleset doesn't require" --repo o/r --update-ruleset 1 --drop-check gone
 noted "says nothing was dropped" "warning: --drop-check gone: the ruleset doesn't require it"
 expect "drop review-gate" 3 "$G" --repo o/r --update-ruleset 1 --drop-check review-gate
@@ -1253,6 +1264,9 @@ expect_out "names the check" "warning: required check loop-review: no workflow o
 expect_out "names a step's name that isn't a job" "warning: required check lint: no workflow on main seems to produce it"
 expect_out "names a word in a workflow that sets no status" "warning: required check verdict:"
 expect_out "says how to drop it" "drop it with --update-ruleset 1 --drop-check \"loop-review\""
+# A check any app may set can come from another service (CircleCI, Codecov), so
+# its warning says so; one pinned to GitHub Actions can only come from a workflow.
+expect_out "says another service may set a check open to any app" "warning: required check loop-review: no workflow on main seems to produce it; unless another app or service sets it, every pull request waits for it"
 for c in "review-gate" "build" "test (ubuntu-latest, 22)" "Lint app" "Unit macos" "call / inner" "Build (release)" "Lint / format" "deploy"; do
   if grep -Fq "warning: required check $c:" "$WORK/out"; then FAILS=$((FAILS + 1)); echo "FAIL: warned about $c"; cat "$WORK/out"; else PASS=$((PASS + 1)); fi
 done
@@ -1262,6 +1276,7 @@ if grep -Fq "warning: required check loop-review:" "$WORK/out"; then FAILS=$((FA
 fix 'repos/o/r/contents/.github/workflows?ref=main' '[]'
 expect "no review gate workflow" 0 "$G" --repo o/r
 expect_out "says to copy the review gate" "warning: required check review-gate: no workflow on main seems to produce it, so every pull request waits for it; copy the review gate's workflows"
+expect_out "a check open to any app still gets the service caveat" "warning: required check loop-review: no workflow on main seems to produce it; unless another app or service sets it"
 expect "unreadable ruleset" 3 "$G" --repo o/r --update-ruleset 9
 
 good_repo

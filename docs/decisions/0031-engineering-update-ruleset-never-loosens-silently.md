@@ -22,6 +22,7 @@ A person piping the output into a PUT reads the JSON, if anything, and a lowered
 ## Trade-offs
 
 - The workflow guess misses checks set by scripts the workflow calls without naming the check, and job names built from expressions it matches by their fixed start only. A false warning costs a read; a missed one is no worse than before.
+- A required check that any app may set (no `integration_id`) can come from another service, such as CircleCI, Codecov or Vercel, which the workflows don't show. The script still warns about such a check, since it can't tell a service's check from a retired workflow's, but the warning says "unless another app or service sets it" rather than that every pull request waits, so the `--drop-check` command it offers isn't run on a check that reports. A check pinned to GitHub Actions can only come from a workflow, so its warning says plainly that every pull request waits.
 - A ruleset with no bypass list gains one. Someone who wants none edits the JSON before the PUT, guided by the `change:` line.
 
 ## What would reopen it
