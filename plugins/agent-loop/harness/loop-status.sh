@@ -83,10 +83,15 @@ if [ -n "$failed" ]; then
   rules_read=yes
   al_main_required "" "{owner}/{repo}" "$main" || rules_read=no
   on_prs=""
-  ! al_main_merged_checks "" "{owner}/{repo}" "$main" || on_prs=$AL_MAIN_MERGED_CHECKS
-  # A check skipped on a PR didn't run there. A failed read can't show that
-  # a check is report-only, so then every failed check makes main red, as the
-  # merge gate would refuse a loop PR that runs it (issue 97).
+  # A check skipped on a PR didn't run there. A failed read, of the PR merged
+  # into main or of the open PRs, can't show that a check is report-only, so
+  # then every failed check makes main red, as the merge gate does (issue 97).
+  merged_read=yes
+  if al_main_merged_checks "" "{owner}/{repo}" "$main"; then
+    on_prs=$AL_MAIN_MERGED_CHECKS
+  elif [ $? = 2 ]; then
+    merged_read=no
+  fi
   open_read=yes
   if ! open_raw=$(gh pr list --state open --limit 100 --json headRefName,statusCheckRollup 2>/dev/null) \
     || ! open_checks=$(printf '%s' "$open_raw" | jq -r --arg p "$prefix" '.[] | select(.headRefName | startswith($p)) | (.statusCheckRollup // [])[]
@@ -96,7 +101,7 @@ if [ -n "$failed" ]; then
     open_checks=""
   fi
   al_main_split "$failed" "$(printf '%s\n%s\n' "$on_prs" "$open_checks")"
-  if [ "$open_read" = no ]; then
+  if [ "$open_read" = no ] || [ "$merged_read" = no ]; then
     AL_MAIN_GATING=$(printf '%s\n' "$failed" | awk 'NF')
     AL_MAIN_REPORT=""
   fi
@@ -109,6 +114,7 @@ if [ -n "$failed" ]; then
     echo "  report-only, failing (not required on PRs, doesn't hold merges): $(printf '%s\n' "$AL_MAIN_REPORT" | join_lines)"
   fi
   [ "$rules_read" = yes ] || echo "  (couldn't read the checks $main's rules require on pull requests, or they require none, so every failed check makes main red)"
+  [ "$merged_read" = yes ] || echo "  (couldn't read the checks of the PR merged into $main, so every failed check makes main red)"
   [ "$open_read" = yes ] || echo "  (couldn't read the open PRs' checks, so every failed check makes main red)"
 fi
 

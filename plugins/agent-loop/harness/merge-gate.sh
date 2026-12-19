@@ -260,18 +260,28 @@ join_lines() { awk 'NF { printf "%s%s", (n++ ? ", " : ""), $0 }'; }
 # release, deploy or upload job that runs only after a merge, is reported and
 # doesn't hold merges; LOOP.md ("Watching main") raises a decision for it.
 # Where the required checks can't be read, every failed check holds merges,
-# as before, and the refusal says so.
+# as before, and the refusal says so. So does a failed read of the checks on
+# the PR merged into main: it can't show that a check is report-only.
 rules_note=""
 report_only=""
 if [ -n "$main_bad" ]; then
   on_pr=$(printf '%s' "$checks" | awk -F'\t' 'NF && $2 != "SKIPPED" { print $1 }')
-  ! al_main_merged_checks "$host" "$repo" "$base" \
-    || on_pr=$(printf '%s\n%s\n' "$on_pr" "$AL_MAIN_MERGED_CHECKS")
+  merged_read=yes
+  if al_main_merged_checks "$host" "$repo" "$base"; then
+    on_pr=$(printf '%s\n%s\n' "$on_pr" "$AL_MAIN_MERGED_CHECKS")
+  elif [ $? = 2 ]; then
+    merged_read=no
+  fi
   al_main_required "$host" "$repo" "$base" \
     || rules_note=" Couldn't read the checks $base's rules require on pull requests, or they require none, so every failed check on $base holds merges."
   al_main_split "$main_bad" "$on_pr"
   main_bad=$AL_MAIN_GATING
   report_only=$AL_MAIN_REPORT
+  if [ "$merged_read" = no ] && [ -n "$report_only" ]; then
+    main_bad=$(printf '%s\n%s\n' "$main_bad" "$report_only" | awk 'NF')
+    report_only=""
+    rules_note="$rules_note Couldn't read the checks that ran on the PR merged into $base, so every failed check on $base holds merges."
+  fi
 fi
 if [ -n "$main_bad" ]; then
   if [ "$main_fix" = true ]; then
@@ -314,7 +324,7 @@ if verdict=$("$HARNESS_DIR/review-verdict.sh" "$number" "$DIR" "$repo" 2>&1); th
     if { [ -n "$loop_review_running" ] || [ -n "$stale" ]; } && [ -n "$recent" ]; then
       fail "Check \"loop-review\" is $loop_review_failing on the PR, but its job hasn't finished on the latest review, which clears the PR's current changes. Run the gate again in a minute."
     elif [ -n "$loop_review_running" ]; then
-      fail "Check \"loop-review\" is $loop_review_failing on the PR, and its job, queued or running, hasn't finished on the latest review, which clears its current changes, in 10 minutes. The human re-runs or cancels the loop-review job and checks the repo's runners, or checks the repo's loop-review workflow against agent-loop's templates/ci/loop-review.yml; it's a gate file the loop can't change."
+      fail "Check \"loop-review\" is $loop_review_failing on the PR, and its job has been queued or running for more than 10 minutes since the latest review, which clears its current changes. The human re-runs or cancels the loop-review job and checks the repo's runners, or checks the repo's loop-review workflow against agent-loop's templates/ci/loop-review.yml; it's a gate file the loop can't change."
     elif [ -n "$stale" ]; then
       fail "Check \"loop-review\" is $loop_review_failing on the PR from before the latest review, which clears its current changes, and its job hasn't run on that review in 10 minutes. The human re-runs the loop-review job, or checks the repo's loop-review workflow against agent-loop's templates/ci/loop-review.yml; it's a gate file the loop can't change."
     else
