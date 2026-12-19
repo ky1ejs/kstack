@@ -2814,6 +2814,64 @@ hook_says "API file write after a file sourced through a variable" "$built_word"
 hook_says "API file write after a file sourced through \${S:-source}" "$built_word" "$(bash_in "\${S:-source} ./x.sh; $pw" "$REPO" author)"
 hook_says "API file write after hash -p run from a variable" "$built_word" "$(bash_in "h=hash; \$h -p /tmp/x/gh gh; $pw" "$REPO" author)"
 hook_says "API file write after command and a built command word" "$built_word" "$(bash_in "command \$E \"\$X\"; $pw" "$REPO" author)"
+# PR 213 review, round 2: a lone [ or [[ is a test, not a built command word;
+# a brace expansion or a pattern as the command word is built; the options of
+# command, time and builtin don't hide eval, trap or source (PR 212 review
+# too); built command words count inside a bash 5.3 ${ ...; }; an EXIT trap
+# runs after the write.
+hook 0 "API file write after a [ test" "$(bash_in "[ -f a.b64 ] && $pw" "$REPO" author)"
+hook 0 "API file write after a [[ test" "$(bash_in "[[ -f a.b64 ]] && $pw" "$REPO" author)"
+hook 0 "API file write in an if on a [ test" "$(bash_in "if [ -s a.b64 ]; then $pw; fi" "$REPO" author)"
+hook 0 "API file write after a while on a [ test" "$(bash_in "while [ -n \"\$X\" ]; do X=; done; $pw" "$REPO" author)"
+hook 0 "API file write after a [ test of a \$( )" "$(bash_in "[ -n \"\$(git status --porcelain)\" ] || $pw" "$REPO" author)"
+hook 0 "API file write after command -v" "$(bash_in "command -v jq >/dev/null && $pw" "$REPO" author)"
+hook_says "API file write after eval run from a brace expansion" "$built_word" "$(bash_in "{eval,} \"\$X\"; $pw" "$REPO" author)"
+hook_says "API file write after eval run from a pattern" "$built_word" "$(bash_in "ev?l \"\$X\"; $pw" "$REPO" author)"
+hook_says "API file write after eval run from a [...] pattern" "$built_word" "$(bash_in "[e]val \"\$X\"; $pw" "$REPO" author)"
+hook_says "API file write after command -p eval of a file" "$evals" "$(bash_in "command -p eval \"\$(cat x.sh)\"; $pw" "$REPO" author)"
+hook_says "API file write after time -p eval of a file" "$evals" "$(bash_in "time -p eval \"\$(cat x.sh)\"; $pw" "$REPO" author)"
+hook_says "API file write after command -p trap of a file" "$evals" "$(bash_in "command -p trap \"\$(cat x.sh)\" DEBUG; $pw" "$REPO" author)"
+hook_says "API file write after builtin -- eval of a variable" "$evals" "$(bash_in "builtin -- eval \"\$X\"; $pw" "$REPO" author)"
+hook_says "API file write after command -p and a built command word" "$built_word" "$(bash_in "command -p \$E \"\$X\"; $pw" "$REPO" author)"
+hook_says "API file write after command -p ." "$sources" "$(bash_in "command -p . ./x.sh; $pw" "$REPO" author)"
+hook_says "API file write after command -p source" "$sources" "$(bash_in "command -p source ./x.sh; $pw" "$REPO" author)"
+hook_says "API file write after command -- ." "$sources" "$(bash_in "command -- . ./x.sh; $pw" "$REPO" author)"
+hook_says "API file write after builtin -- ." "$sources" "$(bash_in "builtin -- . ./x.sh; $pw" "$REPO" author)"
+funsub="with a \${ ...; } (bash 5.3)"
+hook_says "API file write after a built command word in a \${ ...; }" "$funsub" "$(bash_in "X=\${ \$E \"\$Y\"; }; $pw" "$REPO" author)"
+hook_says "API file write after a built command word in a quoted \${ ...; }" "$funsub" "$(bash_in "echo \"\${ E=eval; \$E \"\$Y\"; }\"; $pw" "$REPO" author)"
+hook_says "API file write after a file sourced through a variable in a \${ ...; }" "$funsub" "$(bash_in ": \"\${ \$S ./x.sh; }\"; $pw" "$REPO" author)"
+hook_says "API file write after hash -p from a variable in a \${ ...; }" "$funsub" "$(bash_in "X=\${ h=hash; \$h -p /tmp/x/gh gh; }; $pw" "$REPO" author)"
+hook_says "API file write after a built command word in a \${| ...; }" "$funsub" "$(bash_in "X=\${| \$E \"\$Y\"; }; $pw" "$REPO" author)"
+hook_says "API file write after a nested \${ ...; }" "$funsub" "$(bash_in "X=\${ echo \${ \$E \"\$Y\"; }; }; $pw" "$REPO" author)"
+hook_says "API file write after a DEBUG trap in a \${ ...; }" "$funsub" "$(bash_in "X=\${ trap 'eval \"\$Y\"' DEBUG; }; $pw" "$REPO" author)"
+hook_says "API file write after a built command word in a \${ ...; } in a gh field" "$funsub" "$(bash_in "gh api user -f x=\"\${ \$E \"\$Y\"; }\"; $pw" "$REPO" author)"
+hook_says "API file write after a built command word in a \${ ...; } in a heredoc" "$funsub" "$(bash_in "cat <<EOF
+\${ \$E \"\$Y\"; }
+EOF
+$pw" "$REPO" author)"
+hook 0 "API file write after a plain \${ ...; }" "$(bash_in "X=\${ echo hi; }; $pw" "$REPO" author)"
+hook 0 "API file write after a quoted heredoc that names a built command word in a \${ ...; }" "$(bash_in "cat <<'EOF'
+\${ \$E \"\$Y\"; }
+EOF
+$pw" "$REPO" author)"
+hook 0 "API file write after a single-quoted \${ ...; }" "$(bash_in "echo '\${ \$E; }'; $pw" "$REPO" author)"
+hook 0 "API file write after an EXIT trap that removes a temp file" "$(bash_in "f=\$(mktemp); trap 'rm -f \"\$f\"' EXIT; $pw" "$REPO" author)"
+hook 0 "API file write after a double-quoted EXIT trap" "$(bash_in "trap \"rm -f \$f\" EXIT; $pw" "$REPO" author)"
+hook 0 "API file write after a trap -- of a variable on 0" "$(bash_in "trap -- \"\$X\" 0; $pw" "$REPO" author)"
+hook_says "API file write after a trap on EXIT and RETURN" "$evals" "$(bash_in "trap 'eval \"\$X\"' EXIT RETURN; $pw" "$REPO" author)"
+hook_says "API file write after an ERR trap of a variable" "$evals" "$(bash_in "trap \"rm \$f\" ERR; $pw" "$REPO" author)"
+hook_says "API file write after an EXIT trap of an unquoted variable" "$evals" "$(bash_in "trap \$X EXIT; $pw" "$REPO" author)"
+hook_says "API file write after a trap on a signal from a variable" "$evals" "$(bash_in "trap \"\$X\" \$S; $pw" "$REPO" author)"
+hook_says "API file write after an EXIT trap whose string holds a \${ ...; }" "$evals" "$(bash_in "trap \"x\${ \$E; }\" EXIT; $pw" "$REPO" author)"
+# PR 211 review, round 2: a gh word before the gh that runs, as an argument
+# to exec -a or env -u, doesn't hide gh's subcommand.
+hook_says "auto-merge after exec -a gh" "Auto-merge skips the merge gate" "$(bash_in "exec -a gh gh pr merge 3 --auto" "$REPO" author)"
+hook_says "secret set after env -u gh" "Repo settings, rules and secrets" "$(bash_in "env -u gh gh secret set FOO -b x" "$REPO" author)"
+hook_says "secret set after exec -a x/gh" "Repo settings, rules and secrets" "$(bash_in "exec -a x/gh gh secret set FOO -b x" "$REPO" author)"
+hook_says "reviewer approval after exec -a x/gh" "no approvals or requested changes" "$(bash_in "exec -a x/gh gh pr review 3 --approve" "$REPO" cold-reviewer)"
+hook 0 "gh pr comment whose body is gh" "$(bash_in "gh pr comment 3 --body gh" "$REPO" author)"
+hook 0 "gh pr view in the cli/gh repo" "$(bash_in "gh pr view 3 --repo cli/gh" "$REPO" author)"
 hook 0 "API file write after an assignment from \$( )" "$(bash_in "X=\$(git rev-parse HEAD); $pw" "$REPO" author)"
 hook 0 "API file write after echo of a variable" "$(bash_in "echo \"\$X\"; $pw" "$REPO" author)"
 hook 0 "API file write after a gh comment whose quoted heredoc names \${ gh() ...; }" "$(bash_in "gh pr comment 3 --body-file - <<'EOF'
