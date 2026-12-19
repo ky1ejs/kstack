@@ -41,7 +41,7 @@ The tools the loop uses:
 - `add_comment`, `list_comments`
 - `link_tasks`, `unlink_tasks`, `list_task_links`
 - `get_docs`, for Orca's own notes on its tools
-- with decision records: `create_decision`, `get_decision`, `list_decisions`, `update_decision`, `cancel_decision` and `reopen_decision`
+- with decision records: `create_decision`, `get_decision`, `get_decisions`, `list_decisions`, `update_decision`, `cancel_decision` and `reopen_decision`
 
 Orca's local MCP server also has `get_current_task` and `update_task_status`, for an agent Orca's desktop app launched on a task. The loop doesn't depend on them.
 
@@ -115,9 +115,11 @@ With `decisions: records`, a decision is an Orca decision, filed with `create_de
 - `CANCELLED` by anyone but the loop: write an `Asked back:` line, then `reopen_decision`. The first time, add the same paragraph to the background, asking for an answer, or for which option means dropping the work.
 - A stop between those calls leaves an open decision without its question. So each reconcile also reads the goal's open decisions whose newest line in `## Decisions` is `Asked back:`, and adds the question to any whose background doesn't end with it.
 
-**Checking for answers.** The cadence check (`LOOP.md`, "Checking for answers") reads the goal's unread decisions. They are the display IDs that have a `Raised:` line in the project's `## Decisions` section and no `Recorded:` or `No longer needed:` line. Call `get_decision` on each, by its display ID, and act on those whose status is `ANSWERED` or `CANCELLED`. Make all of a check's `get_decision` calls together, in one turn, where your tools allow calls in parallel, so a check still costs one turn for its reads, as one list call would, and the turn budget in `LOOP.md` ("Checks cost turns") holds. That is one call per unread decision, so a typical goal's check costs a handful of calls, however many decisions the workspace holds. Read the section from the project (`get_project`) once at the start of the run and after each round, rather than at every check. No unread decisions, or none answered or cancelled, means nothing to read. A decision the loop withdrew has its `No longer needed:` line, so the loop's own cancels don't come back.
+**Checking for answers.** The cadence check (`LOOP.md`, "Checking for answers") reads the goal's unread decisions. They are the display IDs that have a `Raised:` line in the project's `## Decisions` section and no `Recorded:` or `No longer needed:` line. The cheapest read is one `get_decisions` call with all of them in `ids` (up to 50 a call): it returns each decision's status, chosen option, answer and `answeredAt`, and nothing else, a few lines however many comments a decision has. Act on those whose status is `ANSWERED` or `CANCELLED`; a round reads the whole decision with `get_decision` when it records the answer ("Reading the answer"). With more than 50 unread, make one call per 50, together in one turn, where your tools allow calls in parallel, so a check still costs one turn for its reads, as `LOOP.md` ("Checks cost turns") counts it. Where the MCP server lists no `get_decisions`, call `get_decision` on each unread decision instead, together in one turn the same way; each of those returns the whole decision with its newest comments, so it costs far more context. Read the section from the project (`get_project`) once at the start of the run and after each round, rather than at every check. No unread decisions, or none answered or cancelled, means nothing to read. A decision the loop withdrew has its `No longer needed:` line, so the loop's own cancels don't come back.
 
-Don't find answers with `list_decisions`: it returns at most 200 decisions, newest first, with no way to read further, and answered and cancelled decisions build up across every goal in the workspace. An answer to an older decision can fall past the first 200 and never be read.
+Keep the check's result out of your context unless it changed. When every decision it returns is still `OPEN`, or is one whose `Applying:` note waits on a running subagent (`LOOP.md`), don't paste, quote or sum it up, in your reply or anywhere else, and keep no note of it. Orca's reads go through its MCP server: its public API has no read for decisions, and its GraphQL API takes a person's sign-in token, which the loop doesn't hold. So there is no command-line read for `harness/wait-answers.sh`, and each check is a call of your own, which makes the backoff in `LOOP.md` ("Checking for answers") the way to keep empty checks cheap.
+
+Don't find answers with `list_decisions`. Even narrowed to the goal with `askerName`, its `answeredSince` filter lists only answered decisions, so a decision the human cancelled would go unread, and without that filter it returns the goal's answered decisions again at every check, read or not. `get_decisions` reads exactly the decisions the loop hasn't read, by ID, so it can't miss one and returns nothing else.
 
 **A decision with no `Raised:` line.** Since decisions are found through `## Decisions`, a stop between `create_decision` and its `Raised:` line would leave a decision the loop never reads. The loop finds such a decision in two ways:
 
@@ -209,9 +211,9 @@ Orca's GitHub app links a PR to a task when the task's display ID appears in the
 
 ## The STATUS block
 
-`list_tasks` with the goal's `projectId`, `summary: true` and a `limit` above the goal's task count. It returns every task with its status, priority, labels, assignee, metadata (the loop state), PR numbers and `updatedAt`, without descriptions; paste it as returned. With decision tasks, open decisions are the tasks titled `Decision:` with status `TODO`. With decision records, open decisions are the goal's unread decisions ("Checking for answers", above) whose status, read with `get_decision`, is `OPEN`.
+`list_tasks` with the goal's `projectId`, `summary: true` and a `limit` above the goal's task count. It returns every task with its status, priority, labels, assignee, metadata (the loop state), PR numbers and `updatedAt`, without descriptions; paste it as returned. With decision tasks, open decisions are the tasks titled `Decision:` with status `TODO`. With decision records, open decisions are the goal's unread decisions ("Checking for answers", above) whose status, read with `get_decisions` as that check reads it, is `OPEN`.
 
-**Finding tasks by label.** `list_tasks` with the goal's `projectId`, `summary: true` and `labelIds` returns only the tasks that carry every label given, such as `[blocked]` for the blocked tasks or `[main-fix]` for the task fixing main. It can't leave out a label, so to find the closed decisions reconcile hasn't read, run `search_tasks` with the workspace's `workspaceSlug` from the settings, `query: "Decision:"` and the `projectId`, and drop the ones with status `TODO` or the `loop-read` label. With decision records, read the project's `## Decisions` section, call `get_decision` on each unread decision there, and keep those whose status is `ANSWERED` or `CANCELLED`, as "Checking for answers" says, after the `list_decisions` call that adds any missing `Raised:` line.
+**Finding tasks by label.** `list_tasks` with the goal's `projectId`, `summary: true` and `labelIds` returns only the tasks that carry every label given, such as `[blocked]` for the blocked tasks or `[main-fix]` for the task fixing main. It can't leave out a label, so to find the closed decisions reconcile hasn't read, run `search_tasks` with the workspace's `workspaceSlug` from the settings, `query: "Decision:"` and the `projectId`, and drop the ones with status `TODO` or the `loop-read` label. With decision records, read the project's `## Decisions` section, read the unread decisions there with `get_decisions`, and keep those whose status is `ANSWERED` or `CANCELLED`, as "Checking for answers" says, after the `list_decisions` call that adds any missing `Raised:` line.
 
 ## Reading less
 
@@ -255,7 +257,7 @@ Read on 2026-12-13, at `ky1ejs/orca` commit `6b453dd`:
 
 Read on 2026-12-13 from the live MCP server's own tool descriptions:
 
-- `list_decisions`: newest first, `first` at most 200, and no cursor or offset to read further; `status` is one of `OPEN`, `ANSWERED`, `CANCELLED` or `ALL`, and defaults to `OPEN`
+- `list_decisions`: newest first, `first` at most 200, and no cursor or offset to read further; `status` is one of `OPEN`, `ANSWERED`, `CANCELLED` or `ALL`, and defaults to `OPEN` (`ee9828e` added the `after` cursor and filters, below)
 - `get_task`: `blockingDecisions` lists the decisions that hold the task up, open ones first
 - `get_decision`: takes a decision's UUID or its display ID, such as `CUT-D3`
 
@@ -263,4 +265,5 @@ Read on 2026-12-18, at `ky1ejs/orca` commit `ee9828e`:
 
 - `docs/mcp.md` and `docs/decisions/0016-comments.md`: comments, `descriptionAppend`, `ifUpdatedAt` and its `CONFLICT` error, and task metadata, merged key by key with text values
 - `docs/decisions/0017-lean-reads.md`: `summary` and `metadataKey` on `list_tasks`, and that a PR link doesn't move `updatedAt`
+- `docs/mcp.md` and `backend/src/mcp/tools/decision-tools.ts`: `get_decisions`, which reads up to 50 decisions by ID and returns only each one's status, chosen option, answer and `answeredAt`; and `list_decisions`'s `askerName`, `deciderId`, `blockedTaskId` and `answeredSince` filters and its `after` cursor, where `answeredSince` lists only answered decisions
 - `backend/src/mcp/tools/task-tools.ts`: `update_task`'s inputs, and that it replies with the whole task

@@ -78,7 +78,7 @@ Use the provider defaults in `cold-review`. Repo settings may override individua
 - How often to check for answers while any decision is open (LOOP.md, "Checking for answers"). **default:** every 5 minutes
 - How often, and for how long, to keep checking once the run waits only on the human, before it stops with status waiting. An interval of an hour or more stops the run as soon as it waits only on the human. **default:** every 10 minutes, for 1 hour
 
-A cadence written with the source `default` or `settings: default` follows the plugin's current default when the loop reads it, not the number stored (LOOP.md, "Checking for answers"). To keep a number when the default changes, the human gives it.
+A cadence written with the source `default` or `settings: default` follows the plugin's current default when the loop reads it, not the number stored (LOOP.md, "Checking for answers"). To keep a number when the default changes, the human gives it. While other work runs and the checks keep finding nothing, the decision check backs off from its interval after an hour (LOOP.md, "Checking for answers"); a decision check written as `every N minutes, no backoff` keeps its interval for the whole run.
 
 ## Run (in `GOAL.md` only)
 
