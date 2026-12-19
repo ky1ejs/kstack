@@ -28,6 +28,7 @@ AGENTS.md                              agent-neutral guidance for working in thi
 .agents/plugins/marketplace.json       Codex catalog
 .cursor-plugin/marketplace.json        Cursor catalog
 scripts/validate.sh                    checks every plugin's manifests and catalog entries agree, and agent-loop's stated cadences
+scripts/tests/run.sh                   tests validate.sh's checks against a base
 evals/                                 runs the hooks and harness on recorded GitHub data and each agent's documented hook input
 plugins/
   <plugin>/
