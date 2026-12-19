@@ -1,4 +1,4 @@
-# NNNN: `--update-ruleset` keeps stricter pull request settings and names every change
+# 0031: `--update-ruleset` keeps stricter pull request settings and names every change
 
 Date: 2026-12-18
 
