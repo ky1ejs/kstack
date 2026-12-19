@@ -124,7 +124,7 @@ if [ "$PARTS" -gt 0 ]; then
   # because CI can't run it either.
   uses_local() { # uses_local <file>: the folders of the local actions it calls
     tr -d '\r' <"$1" | sed -nE "s#^[[:space:]]*-?[[:space:]]*uses:[[:space:]]*[\"']?\./([^\"'[:space:]]*).*#\\1#p" \
-      | grep -v '^\.github/workflows/' | sed -E 's#/+$##'
+      | grep -v '^\.github/workflows/' | sed -E 's#/+$##; s#^$#.#'
   }
   READ=$(printf '%s\n' "$FILES" | grep -E '^\.github/workflows/[^/]+\.ya?ml$')
   NEXT=$READ
@@ -133,6 +133,10 @@ if [ "$PARTS" -gt 0 ]; then
     while IFS= read -r w; do
       [ -n "$w" ] || continue
       while IFS= read -r a; do
+        # An empty line is the here-doc's when nothing is called; the root
+        # (uses: ./) comes as "." so an uncalled root action.yml isn't read.
+        [ -n "$a" ] || continue
+        [ "$a" = . ] && a=""
         for f in "${a:+$a/}action.yml" "${a:+$a/}action.yaml"; do
           printf '%s\n' "$FILES" | grep -Fxq -- "$f" || continue
           printf '%s\n' "$READ" "$FOUND" | grep -Fxq -- "$f" && continue
