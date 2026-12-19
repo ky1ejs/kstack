@@ -657,7 +657,8 @@ const ELEMENT = new Set(['first', 'last', 'min', 'max', 'min_by', 'max_by']);
 // Builtins that edit a string and keep the rest of it: what fromjson finds in
 // it afterwards is still what the string held. That holds for a leaf of the
 // answer too, as it does under tostring, so a JSON field such as
-// ChangeEvent.data keeps its JSON_FIELDS check through them.
+// ChangeEvent.data keeps its JSON_FIELDS check through them. ltrimstr and
+// rtrimstr give back a value that isn't a string as it was.
 const STRING_EDIT = new Set(['ltrimstr', 'rtrimstr', 'ascii_downcase', 'ascii_upcase']);
 
 // The type of a value turned into a string: by tojson (asJson), or by
@@ -848,8 +849,12 @@ function makeEval(report) {
             ev(args[0], unknown(`an element in ${name}`), env);
             return unknown(`the result of ${name}`);
           }
-          ev(args[0], element(t, undefined, `calls ${name} on`), env);
-          return reported;
+          // element() reports an object of the answer, a leaf or a string;
+          // jq -s's list of inputs it takes apart, and map of it is a list of
+          // what f makes of any of them.
+          const each = element(t, undefined, `calls ${name} on`);
+          const out = ev(args[0], each, env);
+          return each === reported ? reported : list(out);
         }),
       );
     }
@@ -870,7 +875,9 @@ function makeEval(report) {
     if ((name === 'tojson' || name === 'tostring') && args.length === 0) return toText(input, name === 'tojson');
     if (STRING_EDIT.has(name)) {
       for (const a of args) ev(a, input, env);
-      return union(members(input).map((t) => (t.k === 'text' || t.k === 'scalar' ? t : free)));
+      // ltrimstr and rtrimstr give back any other value unchanged, so an
+      // object of the answer is still that object.
+      return input;
     }
     if (name === 'has' && args.length === 1) {
       // has("name") on an object reads that field: it must be one the query
@@ -905,6 +912,9 @@ function makeEval(report) {
       for (const a of args) ev(a, name.endsWith('_by') ? element(input, undefined, `calls ${name} on`) : input, env);
       return input;
     }
+    // first(f) and last(f) run f on their input and take its first or last
+    // output; first and last take an element of it.
+    if ((name === 'first' || name === 'last') && args.length === 1) return ev(args[0], input, env);
     if (ELEMENT.has(name)) {
       const each = element(input, undefined, `calls ${name} on`);
       for (const a of args) ev(a, each, env);
@@ -1194,6 +1204,11 @@ const mutations = [
   ['reads the cursor through join', /jq -r \.cursor\)/g, `jq -r '[tojson] | join("") | fromjson | .x')`, "can't tell what .x is read from"],
   ['reads the cursor through explode and implode', /jq -r \.cursor\)/g, `jq -r 'tojson | explode | implode | fromjson | .nextCursor')`, "can't tell what .nextCursor is read from"],
   ['reads the cursor through split and join', /jq -r \.cursor\)/g, `jq -r 'tojson | split(",") | join(",") | fromjson | .nextCursor')`, "can't tell what .nextCursor is read from"],
+  ['reads a field of jq -s input through map', /jq -cs '\.\[0\] \+ \(\.\[1\]\.events \/\/ \[\]\)'/, `jq -cs '(map(.) | .[1].nextCursor) as $n | .[0] + (.[1].events // [])'`, 'reads .nextCursor on changes,'],
+  ['reads a field of jq -s input through map_values', /jq -cs '\.\[0\] \+ \(\.\[1\]\.events \/\/ \[\]\)'/, `jq -cs '(map_values(.) | .[1].nextCursor) as $n | .[0] + (.[1].events // [])'`, 'reads .nextCursor on changes,'],
+  ['reads the cursor through first(f)', /jq -r \.cursor\)/g, `jq -r 'first(.events[] | .cursr)')`, 'reads .cursr on changes.events,'],
+  ['reads the cursor through last(f)', /jq -r \.cursor\)/g, `jq -r 'last(.nextCursor)')`, 'reads .nextCursor on changes,'],
+  ['reads the cursor through ltrimstr on the change feed', /jq -r \.cursor\)/g, `jq -r 'ltrimstr("") | .nextCursor')`, 'reads .nextCursor on changes,'],
   ['misreads the comment JSON through @base64d', /\(\.data \/\/ "" \| fromjson\? \/\/ \{\}\) \| objects \| \.authorLabel\)/, '(.data // "" | @base64 | @base64d | fromjson? // {}) | objects | .authorLabl)', "can't tell what .authorLabl is read from"],
 ];
 // And each edit that reads the same fields another way has to still pass, so
@@ -1207,6 +1222,9 @@ const sound = [
   ['joins the cursor', /jq -r \.cursor\)/g, `jq -r '[.cursor] | join("")')`],
   ['encodes and decodes the cursor', /jq -r \.cursor\)/g, `jq -r '.cursor | @base64 | @base64d')`],
   ['takes the cursor apart and back', /jq -r \.cursor\)/g, `jq -r '.cursor | explode | implode | split("") | join("")')`],
+  ['takes the first event cursor with first(f)', /jq -r \.cursor\)/g, `jq -r 'first(.events[] | .cursor) // .cursor')`],
+  ['takes the last event cursor with last(f)', /jq -r \.cursor\)/g, `jq -r 'last(.events[] | .cursor) // .cursor')`],
+  ['reads the cursor through rtrimstr on the change feed', /jq -r \.cursor\)/g, `jq -r 'rtrimstr("") | .cursor')`],
   ['iterates over the events', /jq -r \.cursor\)/g, `jq -r '([.events[] | .cursor] | first) // .cursor')`],
 ];
 let selfFailed = false;
