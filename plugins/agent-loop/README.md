@@ -219,6 +219,8 @@ Pick required jobs that report on every PR. A job in a workflow that runs on pul
 
 When you upgrade to 0.15.16 or later, run `branch-rules.sh --check ...` again. If main's rules still require an up-to-date branch, either turn that rule off or set `require-up-to-date: yes`. Until you do, from 0.15.18 the merge gate refuses a branch behind main that the host reports as behind, because the host would refuse the merge too.
 
+When you upgrade to 0.15.62 or later, copy `templates/ci/loop-review.yml` into the repo again. After it passes a commit for a PR outside the loop's branches, it now lists that commit's open PRs again and fails the commit if a loop PR has appeared there. Until you copy it, a loop PR that opens on such a commit while the job runs can sit under that pass.
+
 When you upgrade to 0.15.55 or later, copy `templates/ci/loop-review.yml` into the repo again. It now also runs when a PR closes, and a new `loop-review-handback` job passes the people's and bots' PRs that a loop PR held on a commit once it closes or moves to a new commit. Until you copy it, such a PR waits on the loop PR's last status until its job is re-run.
 
 When you upgrade to 0.15.47 or later, copy `templates/ci/loop-review.yml` into the repo again and set `LOOP_BRANCH_PREFIX` if other people or bots open PRs to main. Until you do, every PR stays gated, as before.
