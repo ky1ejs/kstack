@@ -650,7 +650,9 @@ const SAME_TYPE = new Set([
 ]);
 const ELEMENT = new Set(['first', 'last', 'min', 'max', 'min_by', 'max_by']);
 // Builtins that edit a string and keep the rest of it: what fromjson finds in
-// it afterwards is still what the string held.
+// it afterwards is still what the string held. That holds for a leaf of the
+// answer too, as it does under tostring, so a JSON field such as
+// ChangeEvent.data keeps its JSON_FIELDS check through them.
 const STRING_EDIT = new Set(['ltrimstr', 'rtrimstr', 'ascii_downcase', 'ascii_upcase']);
 
 // The type of a value turned into a string: by tojson (asJson), or by
@@ -795,7 +797,7 @@ function makeEval(report) {
     if ((name === 'tojson' || name === 'tostring') && args.length === 0) return toText(input, name === 'tojson');
     if (STRING_EDIT.has(name)) {
       for (const a of args) ev(a, input, env);
-      return union(members(input).map((t) => (t.k === 'text' ? t : free)));
+      return union(members(input).map((t) => (t.k === 'text' || t.k === 'scalar' ? t : free)));
     }
     if (name === 'has' && args.length === 1) {
       // has("name") on an object reads that field: it must be one the query
@@ -1084,6 +1086,8 @@ const mutations = [
   ['reads the cursor through @json and fromjson', /jq -r \.cursor\)/g, `jq -r '@json | fromjson | .nextCursor')`, 'reads .nextCursor on changes,'],
   ['reads the cursor through "\\(.)" and fromjson', /jq -r \.cursor\)/g, `jq -r '"\\(.)" | fromjson | .nextCursor')`, 'reads .nextCursor on changes,'],
   ['reads the cursor through an edited tojson', /jq -r \.cursor\)/g, `jq -r 'tojson | ascii_downcase | fromjson | .nextCursor')`, 'reads .nextCursor on changes,'],
+  ['misreads the comment JSON through ltrimstr', /\(\.data \/\/ "" \| fromjson\? \/\/ \{\}\) \| objects \| \.authorLabel\)/, '(.data // "" | ltrimstr("") | fromjson? // {}) | objects | .authorLabl)', 'reads .authorLabl on the JSON in ChangeEvent.data,'],
+  ['misreads the comment JSON through ascii_downcase', /\(\.data \/\/ "" \| fromjson\? \/\/ \{\}\) \| objects \| \.authorLabel\)/, '(.data // "" | ascii_downcase | fromjson? // {}) | objects | .authorlabel)', 'reads .authorlabel on the JSON in ChangeEvent.data,'],
   ['reads the cursor through JSON wrapped in other text', /jq -r \.cursor\)/g, `jq -r '"[\\(tojson)]" | fromjson | .[0].cursor')`, "can't tell what .cursor is read from"],
 ];
 // And each edit that reads the same fields another way has to still pass, so
@@ -1093,6 +1097,7 @@ const sound = [
   ['reads the cursor through "\\(.)" and fromjson', /jq -r \.cursor\)/g, `jq -r '"\\(.)" | fromjson | .cursor')`],
   ['reads the cursor through tojson twice', /jq -r \.cursor\)/g, `jq -r 'tojson | tojson | fromjson | fromjson | .cursor')`],
   ['reads the comment JSON through tostring', /\(\.data \/\/ "" \| fromjson\?/, '(.data // "" | tostring | fromjson?'],
+  ['reads the comment JSON through ltrimstr', /\(\.data \/\/ "" \| fromjson\?/, '(.data // "" | ltrimstr("") | fromjson?'],
 ];
 let selfFailed = false;
 for (const [what, pattern, replacement, want] of mutations) {
