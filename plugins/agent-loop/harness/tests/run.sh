@@ -4162,6 +4162,14 @@ ocheck "$code" 0 "$out" '^event 11 DECISION_CHANGED ' "it prints the change, not
 oc_reset; feed 1 10 '[]'; feed 2 13 "[$(dev 11 DECISION_CHANGED d2 05),$(dev 12 DECISION_CHANGED d1 05),$(dev 13 COMMENT_ADDED d1 05 '[human]')]"
 out=$(orcaw "$WORK" ws1 --decision d1 --decision d2 --ignore-author-label '[loop]'); code=$?
 ocheck "$code" 0 "$out" '^orca ws1 changed 3 at 13$' "another author's comment ends the wait"
+# A comment whose data is JSON but not an object has no author label to
+# match: it is printed, never dropped.
+for data in '"x"' '[1]' '1'; do
+  oc_reset; feed 1 10 '[]'
+  feed 2 11 "[$(dev 11 COMMENT_ADDED d1 05 | jq -c --arg d "$data" '.data = $d')]"
+  out=$(orcaw "$WORK" ws1 --decision d1 --ignore-author-label '[loop]'); code=$?
+  ocheck "$code" 0 "$out" '^event 11 COMMENT_ADDED ' "a comment with data $data is printed"
+done
 oc_reset; feed 1 10 '[]'; feed 2 12 "[$LOOPC]"
 out=$(orcaw "$WORK" ws1 --decision d1); code=$?
 ocheck "$code" 0 "$out" '^orca ws1 changed 2 at 12$' "without --ignore-author-label, the loop's comment ends the wait"

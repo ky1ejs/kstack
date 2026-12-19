@@ -235,11 +235,12 @@ finish() {
 # comments whose author label is <label> and the changed event each of those
 # recorded. A comment records its task's, project's or decision's changed event
 # first, in the same write, so that event comes just before it, at the same
-# time. An empty <label> skips nothing.
+# time. An empty <label> skips nothing, and nor does a comment whose data
+# isn't a JSON object: it is printed.
 event_lines() {
   printf '%s' "$pending" | jq -r --arg skip "$1" '
     def own: $skip != "" and .event == "COMMENT_ADDED"
-      and ((.data // "" | fromjson? // {}) | .authorLabel?) == $skip;
+      and ((((.data // "" | fromjson? // {}) | objects | .authorLabel) // null) == $skip);
     def recorded_by($c): .occurredAt == $c.occurredAt
       and (.cursor | tonumber? // -1) == ($c.cursor | tonumber? // -1) - 1
       and (($c.decisionId != null and .event == "DECISION_CHANGED" and .decisionId == $c.decisionId)
