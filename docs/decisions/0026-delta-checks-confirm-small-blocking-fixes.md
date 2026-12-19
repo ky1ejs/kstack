@@ -2,6 +2,8 @@
 
 Date: 2026-12-18
 
+Superseded in part by [0045](0045-agent-loop-gate-waits-10-minutes-on-a-running-review-job.md): the merge gate waits on a queued or running `loop-review` job only for 10 minutes from the review, then refuses with a reason for the human. The rest of 0026 stands.
+
 ## Context
 
 In eight agent-loop runs (Dec 10 to 14, 2026), the loop ran 241 cold reviews over 105 PRs, and 32 PRs got three or more. A full cold review averaged about $1.10. A delta check, which reads only what changed since the last full review with the earlier findings as input, averaged about $0.48 where one ran. But a delta check was allowed only after a full review with nothing blocking, so every blocking finding, however small its fix, bought another full review. Issue 116 puts a delta check from round 2 on at $40 to $60 saved across those runs.
