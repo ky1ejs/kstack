@@ -464,6 +464,34 @@ printf 'jobs:\n  a:\n    outputs:\n      dead-code: ${{ steps.dead-code.outputs.
 commit_all "$R"
 expect "a dead-code output and step id don't count for Go" 1 "$D" "$R"
 
+# An apostrophe in a plain YAML value opens no quote, so the comment after it
+# is still a comment.
+dc_ts_go "pnpm knip"
+printf 'jobs:\n  a:\n    steps:\n      - run: pnpm knip\n        with:\n          note: the team'"'"'s run # make dead-code later\n' >"$R/.github/workflows/ci.yml"
+commit_all "$R"
+expect "a comment after an apostrophe in a plain value doesn't count for Go" 1 "$D" "$R"
+for cmd in "pnpm knip; echo don't # make dead-code" "pnpm knip; echo 'it is # open # make dead-code"; do
+  dc_ts_go "$cmd"
+  expect "a comment after a quote that opens nothing doesn't count for Go: $cmd" 1 "$D" "$R"
+done
+dc_ts_go "echo \"it's\" # note && make dead-code"
+expect "a comment after a closed quote holding an apostrophe is still dropped" 1 "$D" "$R"
+dc_ts_go "echo \"it's #1\" && make dead-code"
+expect "an apostrophe inside double quotes keeps the # in them" 0 "$D" "$R"
+
+# Reading or setting an output named dead-code isn't a checker.
+dc_ts_go "pnpm knip"
+# shellcheck disable=SC2016 # ${{ }} is the workflow's expression, not shell
+printf 'jobs:\n  scan:\n    outputs:\n      dead-code: ${{ steps.check.outputs.dead-code }}\n    steps:\n      - id: check\n        run: pnpm knip\n  report:\n    needs: scan\n    steps:\n      - run: echo "${{ needs.scan.outputs.dead-code }}"\n      - run: echo ${{ steps.check.outputs.dead-code }}\n      - run: echo "dead-code=true" >> "$GITHUB_OUTPUT"\n' >"$R/.github/workflows/ci.yml"
+commit_all "$R"
+expect "reading or setting a dead-code output doesn't count for Go" 1 "$D" "$R"
+
+# A job whose id is outputs is a job, not an outputs: block.
+dc_ts_go "pnpm knip"
+printf 'jobs:\n  lint:\n    steps:\n      - run: pnpm knip\n  outputs:\n    runs-on: x\n    outputs:\n      dead-code: x\n    steps:\n      - run: make dead-code\n' >"$R/.github/workflows/ci.yml"
+commit_all "$R"
+expect "a job whose id is outputs is read" 0 "$D" "$R"
+
 dc_repo
 mkdir -p "$R/café/app"
 printf '{ "name": "app", "scripts": { "build": "x" } }\n' >"$R/café/app/package.json"
