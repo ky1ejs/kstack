@@ -596,24 +596,41 @@ function kw(s, n, j, w,   e) {
   e = j + length(w)
   return e > n || substr(s, e, 1) ~ /[ \t\n;&|()]/
 }
+# back: from k, step back past blanks and backslash-newlines (the shell
+# deletes a backslash-newline before it reads words, so coproc \ then a
+# newline then C reads as coproc C); the index of the first other character,
+# b or less when there is none. A newline after an even run of backslashes
+# is a real one, and stays. So is one that ends a comment (a backslash
+# there is part of the comment) or the body of a heredoc: closer marks those
+# in CMT as it reads past them, before it calls cmdpos after them.
+function back(s, k, b,   i) {
+  while (k > b) {
+    if (substr(s, k, 1) ~ /[ \t]/) { k--; continue }
+    if (substr(s, k, 1) != "\n") break
+    if (CMT[k]) break
+    i = k - 1
+    while (i > b && substr(s, i, 1) == "\\") i--
+    if ((k - 1 - i) % 2 == 0) break
+    k -= 2
+  }
+  return k
+}
 # cmdpos: the word at j starts a command (b is the opening parenthesis);
 # after the ) of a case pattern too, when cs is set. So does a word after
 # then, do, else or elif, and after a keyword that takes a command (if,
-# while, until, {, !, time, time -p, coproc) when that keyword itself starts
-# a command, and a function body: the word after f(), f ( ) or function f,
-# with or without its (), when f is the name of a function being defined.
+# while, until, {, !, time, time -p, coproc, and coproc NAME) when that
+# keyword itself starts a command, and a function body: the word after f(),
+# f ( ) or function f, with or without its (), when f is the name of a
+# function being defined.
 function cmdpos(s, j, b, cs,   k, e, c, w) {
-  k = j - 1
-  while (k > b && substr(s, k, 1) ~ /[ \t]/) k--
+  k = back(s, j - 1, b)
   if (k <= b) return 1
   c = substr(s, k, 1)
   if (c ~ /[;&|(\n]/ || (c == ")" && cs)) return 1
   if (c == ")") {
-    k--
-    while (k > b && substr(s, k, 1) ~ /[ \t]/) k--
+    k = back(s, k - 1, b)
     if (k <= b || substr(s, k, 1) != "(") return 0
-    k--
-    while (k > b && substr(s, k, 1) ~ /[ \t]/) k--
+    k = back(s, k - 1, b)
     e = k
     while (k > b && substr(s, k, 1) !~ /[ \t\n;&|()]/) k--
     if (e == k) return 0
@@ -624,8 +641,7 @@ function cmdpos(s, j, b, cs,   k, e, c, w) {
   w = substr(s, k + 1, e - k)
   if (fname(s, k + 1, b, cs)) return 1
   if (w == "-p") {
-    e = k
-    while (e > b && substr(s, e, 1) ~ /[ \t]/) e--
+    e = back(s, k, b)
     k = e
     while (k > b && substr(s, k, 1) !~ /[ \t\n;&|()]/) k--
     if (substr(s, k + 1, e - k) != "time") return 0
@@ -635,14 +651,20 @@ function cmdpos(s, j, b, cs,   k, e, c, w) {
   # them as keywords straight after a compound command too: (...) then,
   # { ...; } then, [[ ... ]] then, ((...)) then, for ((...)) do and for x do.
   if (w ~ /^(then|do|else|elif)$/) return 1
-  if (w !~ /^(if|while|until|[{]|!|time|coproc)$/) return 0
-  return cmdpos(s, k + 1, b, cs)
+  if (w ~ /^(if|while|until|[{]|!|time|coproc)$/) return cmdpos(s, k + 1, b, cs)
+  # coproc NAME compound-command: bash reads the word after coproc and one
+  # more word as a keyword, so in coproc C { or coproc C case the { or case
+  # starts a command when coproc does.
+  e = back(s, k, b)
+  if (e == k || e <= b) return 0
+  k = e
+  while (k > b && substr(s, k, 1) !~ /[ \t\n;&|()]/) k--
+  return substr(s, k + 1, e - k) == "coproc" && cmdpos(s, k + 1, b, cs)
 }
 # fname: the word at j follows the keyword function, and that keyword starts
 # a command, so the word is the name of a function being defined.
 function fname(s, j, b, cs,   k, e) {
-  k = j - 1
-  while (k > b && substr(s, k, 1) ~ /[ \t]/) k--
+  k = back(s, j - 1, b)
   if (k == j - 1 || k <= b) return 0
   e = k
   while (k > b && substr(s, k, 1) !~ /[ \t\n;&|()]/) k--
@@ -669,7 +691,7 @@ function closer(s, n, j,   op, cl, depth, dq, ch, k, b, ar, nh, hl, hd, cs, cm, 
     }
     if (ch == "#" && op == "(" && j > b + 1 && substr(s, j - 1, 1) ~ /[ \t\n;&|(]/) {
       k = index(substr(s, j), "\n"); if (!k) return 0
-      j += k - 1; continue
+      j += k - 1; CMT[j] = 1; continue
     }
     if (op == "(" && !ar) {
       # A heredoc: note its delimiter, and at the end of the line skip its
@@ -703,7 +725,7 @@ function closer(s, n, j,   op, cl, depth, dq, ch, k, b, ar, nh, hl, hd, cs, cm, 
             if (hd[k]) sub(/^\t+/, "", line)
           } while (line != hl[k])
         }
-        nh = 0; continue
+        CMT[j - 1] = 1; nh = 0; continue
       }
       # case: from in, each pattern up to its ) (after an optional (), then
       # its commands up to ;; ;& or ;;&, until esac.
