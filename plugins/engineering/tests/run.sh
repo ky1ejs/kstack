@@ -445,6 +445,22 @@ dc_action unused action.yml "make dead-code"
 commit_all "$R"
 expect "an action named dead-code that runs no checker, and one no workflow calls, don't count for Go" 1 "$D" "$R"
 
+# The repo's root action: read when a workflow calls it (uses: ./), not when
+# no workflow calls a local action at all.
+root_action() { # root_action <step command>
+  printf 'name: root\ndescription: A published action\nruns:\n  using: composite\n  steps:\n    - run: %s\n      shell: bash\n' "$1" >"$R/action.yml"
+}
+dc_ts_go "pnpm knip"
+root_action "go tool deadcode ./..."
+commit_all "$R"
+expect "an uncalled root action.yml doesn't count for Go" 1 "$D" "$R"
+
+dc_ts_go "pnpm knip"
+printf 'jobs:\n  a:\n    steps:\n      - run: pnpm knip\n      - uses: ./\n' >"$R/.github/workflows/ci.yml"
+root_action "go tool deadcode ./..."
+commit_all "$R"
+expect "a root action.yml a workflow calls (uses: ./) counts for Go" 0 "$D" "$R"
+
 for cmd in "npx nx@20 affected -t dead-code" "npx turbo@2 run dead-code" "pnpm dlx nx@latest run-many -t dead-code" "pnpm exec turbo@2.1.0 dead-code"; do
   dc_ts_go "$cmd"
   expect "TypeScript and Go, a version-pinned build graph target: $cmd" 0 "$D" "$R"
@@ -684,6 +700,12 @@ printf 'packages:\n  Modules: {path: Modules}\ntargets:\n  Ext:\n    type: app-e
 commit_all "$R"
 expect "a bracket in a comment doesn't end a products list" 1 in_dir "$R" "$S"
 expect_out "reads the product after the comment" "app extension Ext links SettingsFeature, whose module SettingsFeature isn't"
+
+good_modules
+printf 'packages:\n  Modules: {path: Modules}\ntargets:\n  Ext:\n    type: app-extension\n    dependencies:\n      - package: Modules\n        products:\n          [ Core,  # the [core] one\n          SettingsFeature ]\n' >"$R/project.yml"
+commit_all "$R"
+expect "a bracket in a comment doesn't end a products list opened on the next line" 1 in_dir "$R" "$S"
+expect_out "reads the product after the comment, list on the next line" "app extension Ext links SettingsFeature, whose module SettingsFeature isn't"
 
 good_modules
 printf 'packages: {Modules: {path: Modules}}\ntargets:\n  Ext:\n    type: app-extension\n' >"$R/project.yml"

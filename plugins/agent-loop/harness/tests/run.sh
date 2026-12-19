@@ -2486,6 +2486,40 @@ hook 0 "read the run id after a cd inside \$( )" "$(bash_in "x=\$(cd $RUN && cat
 hook 0 "a cd inside \$( ) doesn't move the command after it" "$(bash_in "x=\$(cd $RUN); rm -f run-id")"
 hook 0 "remove a file named run-id after a cd elsewhere in sh -c" "$(bash_in "sh -c 'cd /tmp && rm -f run-id'")"
 
+# From the second review of PR 152: a quoted ) inside $( ) no longer hides
+# what follows, and a command the pass can't read (nested past its depth) is
+# refused when it may reach the state; env behind a wrapper; eval strings; a
+# relative path in a heredoc body or here-string after cd.
+hook 2 "a quoted ) in \$( ) before a cd and rm of the run id" "$(bash_in "x=\$(echo ')'); cd .git/loop/runs/goal && rm run-id")"
+hook 2 "a quoted ) in \$( ) before an rm with a variable in the name" "$(bash_in "x=\$(printf '%s' ')'); rm -f .git/loop/runs/goal/run-i\${X}d")"
+hook 2 "a quoted ) in \$( ) before a folder copy into the run folder" "$(bash_in "x=\$(echo ')'); cp -r /tmp/fake/. .git/loop/runs/goal/")"
+hook 2 "a quoted ) in \$( ) before an inline export command" "$(bash_in "x=\$(echo ')'); AGENT_LOOP_RUN_EXPORT=x $HARNESS/run-export.sh")"
+hook 2 "a double-quoted ) in a nested \$( ) before a cd and rm" "$(bash_in "x=\$(echo \"\$(echo ')')\"); cd .git/loop/runs/goal && rm run-id")"
+hook 2 "a cd and rm nested four \$( ) deep" "$(bash_in 'x=$(: $(: $(: $(cd .git/loop/runs/goal && rm run-id))))')"
+hook 0 "a quoted ) in \$( ) on its own" "$(bash_in "x=\$(echo ')'); echo \"\$x\"")"
+hook 0 "harmless commands nested four \$( ) deep" "$(bash_in 'x=$(: $(: $(: $(echo hi))))')"
+hook 2 "set the export command through env behind timeout" "$(bash_in "timeout 60 env AGENT_LOOP_RUN_EXPORT=x $HARNESS/run-export.sh")"
+hook 2 "set the export command through env behind nice" "$(bash_in "nice env AGENT_LOOP_RUN_EXPORT=x $HARNESS/run-export.sh")"
+hook 2 "set the export command through env behind stdbuf" "$(bash_in "stdbuf -o0 env AGENT_LOOP_RUN_EXPORT=x $HARNESS/run-export.sh")"
+hook 0 "unset the export command through env behind timeout" "$(bash_in "timeout 60 env -u AGENT_LOOP_RUN_EXPORT $HARNESS/run-export.sh --reason manual")"
+hook 2 "remove the run id after a cd in a single-quoted eval string" "$(bash_in "eval 'cd .git/loop/runs/goal; rm run-id'")"
+hook 2 "remove the run id after a cd in a double-quoted eval string" "$(bash_in "eval \"cd .git/loop/runs/goal && rm run-id\"")"
+hook 2 "a cd in eval moves the command after it" "$(bash_in "eval 'cd .git/loop/runs/goal'; rm run-id")"
+hook 0 "remove a file named run-id after a cd elsewhere in eval" "$(bash_in "eval 'cd /tmp'; rm -f run-id")"
+hook 2 "write the run id by a relative path in a python heredoc after cd" "$(bash_in "cd .git/loop/runs/goal && python3 - <<'PY'
+open('run-id','w').write('x')
+PY")"
+hook 2 "write the run id by a relative path in a piped python heredoc after cd" "$(bash_in "cd .git/loop/runs/goal && python3 - <<'PY' | cat
+open('run-id','w').write('x')
+PY")"
+hook 2 "write the run id by a relative path in a here-string after cd" "$(bash_in "cd .git/loop/runs/goal && python3 - <<< \"open('run-id','w').write('x')\"")"
+hook 0 "write a file named run-id from a python heredoc after a cd elsewhere" "$(bash_in "cd /tmp && python3 - <<'PY'
+open('run-id','w').write('x')
+PY")"
+hook 0 "a PR body heredoc that names the run id" "$(bash_in "gh pr create --title t --body-file - <<'EOF'
+cd into the run folder, then rm run-id, is refused
+EOF")"
+
 # The run-state pass is timed like the segment pass: with an awk that takes a
 # second for each of the pass's reads, a long command of cd and rm parts is
 # refused at the limit rather than left to run past the hook's own timeout,
@@ -2744,8 +2778,11 @@ else
 fi
 
 # The lock's name doesn't match the run-id.<old id> glob an export may use
-# for earlier runs' ids, and a lock 0.15.36 left at run-id.lock is cleared.
+# for earlier runs' ids, and a lock 0.15.36 left at run-id.lock is cleared,
+# as is an empty run-id.lock.d an older version's folder lock (no perl, no
+# flock) left when killed.
 : > "$RUN/run-id.lock"
+mkdir "$RUN/run-id.lock.d"
 sleep 1
 echo "$RUN" > "$REPO/.git/loop/active"
 (cd "$REPO" && env -u AGENT_LOOP_RUN_EXPORT "$HARNESS/run-export.sh" --reason waiting >/dev/null 2>&1)
@@ -2755,7 +2792,7 @@ for f in "$RUN"/run-id.*; do
   o=${f##*/run-id.}
   case "$o" in goal-[0-9]*T[0-9]*Z-*) ;; *) olds="$olds $o" ;; esac
 done
-if [ -z "$olds" ] && [ -e "$RUN/.run-id.lock" ] && [ ! -e "$RUN/run-id.lock" ]; then ok
+if [ -z "$olds" ] && [ -e "$RUN/.run-id.lock" ] && [ ! -e "$RUN/run-id.lock" ] && [ ! -e "$RUN/run-id.lock.d" ]; then ok
 else bad "run-id.* names only earlier runs' ids; the lock is .run-id.lock" "$olds; $(ls -a "$RUN")"; fi
 
 out=$("$HARNESS/run-export.sh" --bogus 2>&1); code=$?
