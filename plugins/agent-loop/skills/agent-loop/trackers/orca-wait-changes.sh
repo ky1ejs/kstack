@@ -10,10 +10,12 @@
 # interval. The first read has no cursor: Orca answers with the current one
 # and no events, so only changes after it count. The cursor from every answer
 # is saved, empty ones too, so a wait started again on the same workspace and
-# filters carries on where the last one stopped and misses nothing in between.
-# A wait on another workspace or other filters starts from Orca's current
-# cursor, so read the items it watches once after starting it. Events Orca deleted before they were read (it keeps a week) can't be
-# listed, so the script says so and the items need reading again.
+# filters, or on fewer of them, carries on where the last one stopped and
+# misses nothing in between. A wait that adds an ID or an event type, or moves
+# to another workspace, starts from Orca's current cursor, so read the items it
+# watches once after starting it. Events Orca deleted before they were read (it
+# keeps a week) can't be listed, so the script says so and the items need
+# reading again.
 #
 # Prints a first line, then one line per matching event, oldest first:
 #   orca <workspace> changed <events> at <cursor>
@@ -30,11 +32,16 @@
 # after three failed reads in a row otherwise. 64 on a usage error.
 #
 # Usage: orca-wait-changes.sh <workspace-id> [--decision <id>]... [--task <id>]...
-#          [--project <id>]... [--event <TYPE>]...
+#          [--project <id>]... [--event <TYPE>]... [--ignore-author-label <label>]
 # Watch at least one decision, task or project, by ID rather than display ID:
 # a display ID stops matching once its task is deleted or the workspace's slug
 # changes. IDs of different kinds match any of them; --event narrows that to
 # event types such as DECISION_CHANGED, TASK_CHANGED or COMMENT_ADDED.
+# --ignore-author-label skips comments whose author label is <label>, such as
+# the caller's own notes, with the changed event the same comment recorded for
+# its task, project or decision. The wait goes on past them, so the caller's
+# own comments don't wake it. Its other writes still do: the feed doesn't say
+# who made a change.
 # ORCA_TOKEN: a session token from Orca's `login` mutation. The tokens the
 # /mcp endpoint's OAuth gives don't work on /graphql. Sent in a curl config on
 # stdin, so it doesn't show in the process list.
@@ -61,7 +68,7 @@ else
 fi
 
 usage() {
-  echo "usage: orca-wait-changes.sh <workspace-id> [--decision <id>]... [--task <id>]... [--project <id>]... [--event <TYPE>]..." >&2
+  echo "usage: orca-wait-changes.sh <workspace-id> [--decision <id>]... [--task <id>]... [--project <id>]... [--event <TYPE>]... [--ignore-author-label <label>]" >&2
   exit 64
 }
 
@@ -72,6 +79,7 @@ decisions=()
 tasks=()
 projects=()
 events=()
+IGNORE_LABEL=""
 while [ $# -gt 0 ]; do
   [ $# -ge 2 ] && [ -n "$2" ] || usage
   case "$1" in
@@ -81,6 +89,7 @@ while [ $# -gt 0 ]; do
     --event)
       case "$2" in *[!A-Z_]*) echo "orca-wait-changes: an event type is upper case, such as DECISION_CHANGED" >&2; exit 64 ;; esac
       events+=("$2") ;;
+    --ignore-author-label) IGNORE_LABEL=$2 ;;
     *) usage ;;
   esac
   shift 2
@@ -132,22 +141,36 @@ FILTERS=$(jq -cn \
   --argjson e "$(json_list ${events[@]+"${events[@]}"})" \
   '{w: $w, decisionIds: $d, taskIds: $t, projectIds: $p, events: $e}') || exit 2
 
-# The cursor file holds the cursor and a fingerprint of the workspace and the
-# filters it was read with. A cursor read with other filters has moved past
-# events those filters skipped, so a wait on a new list starts from Orca's
-# current cursor instead, and the new list's items need one read from the
-# caller (orca.md). The fingerprint doesn't depend on the order of the IDs.
-WATCH=$(printf '%s' "$FILTERS" | jq -cS 'map_values(if type == "array" then sort else . end)' | cksum | cut -d' ' -f1) || exit 2
+# The cursor file's first line holds the cursor and a fingerprint of the
+# workspace and the filters it was read with, and its second line the filters
+# themselves. A cursor read with other filters has moved past events those
+# filters skipped, so a wait that adds an ID or an event type starts from
+# Orca's current cursor instead, and the new list's items need one read from
+# the caller (orca.md). A wait on fewer IDs or event types keeps the cursor:
+# whatever the smaller list matches, the larger one matched too, so nothing it
+# matches was skipped. Neither depends on the order of the IDs.
+SORTED=$(printf '%s' "$FILTERS" | jq -cS 'map_values(if type == "array" then sort else . end)') || exit 2
+WATCH=$(printf '%s' "$SORTED" | cksum | cut -d' ' -f1) || exit 2
 cursor=""
 if [ -n "$CURSOR_FILE" ] && [ -f "$CURSOR_FILE" ]; then
   saved=$(head -n 1 "$CURSOR_FILE")
+  saved_filters=$(sed -n 2p "$CURSOR_FILE")
   case "$saved" in
     *" $WATCH") cursor=${saved% *} ;;
+    *" "*)
+      # Each kind of ID, and the event types, no more than were saved. No
+      # event types means all of them.
+      if [ -n "$saved_filters" ] && jq -en --argjson s "$saved_filters" --argjson n "$SORTED" '
+          def within($k): (($n[$k] // []) - ($s[$k] // [])) == [];
+          $s.w == $n.w and within("decisionIds") and within("taskIds") and within("projectIds")
+          and ($s.events == null or ($n.events != null and within("events")))' >/dev/null 2>&1; then
+        cursor=${saved%% *}
+      fi ;;
   esac
   case "$cursor" in *[!0-9]*) cursor="" ;; esac
 fi
 # shellcheck disable=SC2016 # GraphQL variables, not shell ones
-QUERY='query($w: ID!, $after: String, $events: [WebhookEventType!], $taskIds: [ID!], $projectIds: [ID!], $decisionIds: [ID!]) { changes(workspaceId: $w, after: $after, events: $events, taskIds: $taskIds, projectIds: $projectIds, decisionIds: $decisionIds, first: 200) { events { cursor event occurredAt taskId projectId decisionId } cursor hasMore missedEvents } }'
+QUERY='query($w: ID!, $after: String, $events: [WebhookEventType!], $taskIds: [ID!], $projectIds: [ID!], $decisionIds: [ID!]) { changes(workspaceId: $w, after: $after, events: $events, taskIds: $taskIds, projectIds: $projectIds, decisionIds: $decisionIds, first: 200) { events { cursor event occurredAt taskId projectId decisionId data } cursor hasMore missedEvents } }'
 
 # read_feed <after>: one call. Sets ANSWER to the changes object and returns 0;
 # otherwise sets ERROR, and ERROR_CODE to the GraphQL error code if any, and
@@ -190,7 +213,7 @@ read_feed() {
 save_cursor() {
   cursor=$1
   [ -n "$CURSOR_FILE" ] || return 0
-  if ! { printf '%s %s\n' "$cursor" "$WATCH" > "$CURSOR_FILE.tmp.$$" && mv -f "$CURSOR_FILE.tmp.$$" "$CURSOR_FILE"; }; then
+  if ! { printf '%s %s\n%s\n' "$cursor" "$WATCH" "$SORTED" > "$CURSOR_FILE.tmp.$$" && mv -f "$CURSOR_FILE.tmp.$$" "$CURSOR_FILE"; }; then
     rm -f "$CURSOR_FILE.tmp.$$"
     echo "orca-wait-changes: couldn't save the cursor to $CURSOR_FILE" >&2
   fi
@@ -208,7 +231,28 @@ finish() {
   exit "$1"
 }
 
+# event_lines <label>: an event line for each event in pending, less the
+# comments whose author label is <label> and the changed event each of those
+# recorded. A comment records its task's, project's or decision's changed event
+# first, in the same write, so that event comes just before it, at the same
+# time. An empty <label> skips nothing.
+event_lines() {
+  printf '%s' "$pending" | jq -r --arg skip "$1" '
+    def own: $skip != "" and .event == "COMMENT_ADDED"
+      and ((.data // "" | fromjson? // {}) | .authorLabel?) == $skip;
+    def recorded_by($c): .occurredAt == $c.occurredAt
+      and (.cursor | tonumber? // -1) == ($c.cursor | tonumber? // -1) - 1
+      and (($c.decisionId != null and .event == "DECISION_CHANGED" and .decisionId == $c.decisionId)
+        or ($c.taskId != null and .event == "TASK_CHANGED" and .taskId == $c.taskId)
+        or ($c.projectId != null and .event == "PROJECT_CHANGED" and .projectId == $c.projectId));
+    [.[] | select(own)] as $own
+    | .[] | . as $e
+    | select((own | not) and ([$own[] | select(. as $c | $e | recorded_by($c))] | length) == 0)
+    | "event \(.cursor) \(.event) \(.occurredAt) task \(.taskId // "-") project \(.projectId // "-") decision \(.decisionId // "-")"'
+}
+
 found=""
+pending="[]"
 nfound=0
 missed=0
 read_fails=0
@@ -237,20 +281,24 @@ while :; do
   had_cursor=$cursor
   save_cursor "$(printf '%s' "$ANSWER" | jq -r .cursor)"
   if [ -n "$had_cursor" ]; then
-    lines=$(printf '%s' "$ANSWER" | jq -r '.events[]
-      | "event \(.cursor) \(.event) \(.occurredAt) task \(.taskId // "-") project \(.projectId // "-") decision \(.decisionId // "-")"')
-    if [ -n "$lines" ]; then
-      found="$found${found:+
-}$lines"
-      nfound=$((nfound + $(printf '%s\n' "$lines" | wc -l)))
-    fi
+    # On stdin, since a page of events can be longer than one argument may be.
+    pending=$(printf '%s\n%s\n' "$pending" "$ANSWER" | jq -cs '.[0] + (.[1].events // [])') || exit 2
+    nfound=$(printf '%s' "$pending" | jq length)
     if [ "$(printf '%s' "$ANSWER" | jq -r .missedEvents)" = true ]; then missed=1; fi
     # More matched than one answer holds: read on at once, up to 1,000 events.
     # Past that, report what is in hand; the cursor saved carries on from it.
     if [ "$(printf '%s' "$ANSWER" | jq -r .hasMore)" = true ] && [ "$nfound" -lt 1000 ]; then continue; fi
   fi
+  if [ "$nfound" -gt 0 ]; then
+    found=$(event_lines "$IGNORE_LABEL") || found=$(event_lines "")
+  fi
   if [ "$missed" = 1 ]; then finish 1 "orca $WORKSPACE missed events at $cursor"; fi
-  if [ "$nfound" -gt 0 ]; then finish 0 "orca $WORKSPACE changed $nfound at $cursor"; fi
+  if [ -n "$found" ]; then
+    finish 0 "orca $WORKSPACE changed $(printf '%s\n' "$found" | wc -l | tr -d ' ') at $cursor"
+  fi
+  # No events, or only ignored comments, whose cursor is saved: wait on.
+  pending="[]"
+  nfound=0
   now=$(date +%s)
   if [ $((now - start + INTERVAL)) -gt "$TIMEOUT" ]; then
     finish 3 "orca $WORKSPACE no change after $(((now - start) / 60))m at $cursor"
