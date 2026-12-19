@@ -1205,6 +1205,13 @@ hook 2 "reviewer runs resolve-thread.sh directly" "$(bash_in 'cd /tmp && ./resol
 hook 0 "author resolves a thread with resolve-thread.sh" "$(bash_in 'bash plugins/cold-review/skills/cold-review/resolve-thread.sh https://github.com/o/r/pull/1 5001' "$REPO" author)"
 hook 0 "reviewer reads with git" "$(bash_in 'git log --oneline -5 && git diff origin/main...HEAD' "$REPO" cold-reviewer)"
 hook 0 "reviewer adds a detached worktree" "$(bash_in 'git worktree add --detach /tmp/rv abc123' "$REPO" cold-reviewer)"
+# Issue 119: the reviewer tests the PR merged with current main, through a
+# trial merge that moves no ref (REVIEW.md step 4); a real merge stays refused.
+hook 0 "reviewer fetches main and checks the head has it" "$(bash_in 'git fetch origin main && git merge-base --is-ancestor def456 abc123' "$REPO" cold-reviewer)"
+hook 0 "reviewer makes a trial merge tree" "$(bash_in 'git merge-tree --write-tree abc123 def456' "$REPO" cold-reviewer)"
+hook 0 "reviewer wraps the trial merge in a commit no branch points to" "$(bash_in 'git commit-tree 0a1b2c -p abc123 -p def456 -m "review: trial merge"' "$REPO" cold-reviewer)"
+hook 0 "reviewer fetches the host's trial merge" "$(bash_in 'git fetch origin refs/pull/7/merge' "$REPO" cold-reviewer)"
+hook 2 "reviewer merges main into the checkout" "$(bash_in 'git merge --no-commit def456' "$REPO" cold-reviewer)"
 hook 0 "reviewer writes its review body by heredoc" "$(bash_in "cat > /tmp/review.json <<'JSON'
 {\"body\": \"npm run deploy is risky <!-- loop-review: {} -->\"}
 JSON" "$REPO" cold-reviewer)"
@@ -1290,6 +1297,15 @@ case "$*" in
   *"pr view"*) cat "$FAKE_GH/pr.json"; [ ! -f "$FAKE_GH/pr-next.json" ] || mv "$FAKE_GH/pr-next.json" "$FAKE_GH/pr.json" ;;
   *"/reviews"*) cat "$FAKE_GH/reviews.json" ;;
   *compare*behind_by*) cat "$FAKE_GH/behind" ;;
+  # main-since.json: the compare of the PR's head with main (main's commits
+  # since the branch point); main-commit-<sha>.json one of those commits.
+  # Missing means the read fails. The caller's --jq applies, as gh does.
+  *"compare/abc...main"*|*"/commits/m"[0-9]*)
+    expr=""; prev=""
+    for a in "$@"; do [ "$prev" != --jq ] || expr=$a; prev=$a; done
+    case "$*" in *compare*) f=main-since.json ;; *) all="$*"; sha=${all#*/commits/}; sha=${sha%% *}; f=main-commit-$sha.json ;; esac
+    [ -f "$FAKE_GH/$f" ] || exit 1
+    jq -r "${expr:-.}" "$FAKE_GH/$f" ;;
   *compare*) all="$*"; sha=${all##*...}; sha=${sha%% *}; cat "$FAKE_GH/changes-$sha" 2>/dev/null || echo "[\"$sha\"]" ;;
   # Another commit's check runs, such as those of the head of the PR whose
   # merge made main's latest commit (pulls-<sha>.json, below): runs-<sha>.json,
@@ -1423,6 +1439,42 @@ behind_ok MERGEABLE; pr_set '.statusCheckRollup[0].status="IN_PROGRESS"'; gate 1
 behind_ok MERGEABLE; pr_set '.headRefOid="def"'; echo '["changed"]' > "$FAKE/changes-def"; gate 1 "behind main, clean, review on older changes"
 behind_ok MERGEABLE; echo '{"check_runs":[{"name":"build","status":"completed","conclusion":"failure"}]}' > "$FAKE/main-runs.json"; gate 1 "behind main, clean, main red"
 good_state; echo null > "$FAKE/behind"; gate 1 "a compare that isn't a number"
+# Issue 119: a branch behind main whose CI started before main changed a file
+# the PR touches gets a warning, not a refusal.
+moved_state() {
+  behind_ok MERGEABLE
+  pr_set '.statusCheckRollup[0].startedAt="2026-12-01T10:00:00Z" | .statusCheckRollup[1].startedAt="2026-12-01T09:00:00Z"'
+  cat > "$FAKE/main-since.json" <<'J'
+{"files":[{"filename":"src/a.ts"},{"filename":"docs/b.md"},{"filename":"src/new.ts","previous_filename":"src/old.ts"}],
+ "commits":[{"sha":"m1","commit":{"committer":{"date":"2026-12-01T09:30:00Z"}}},
+            {"sha":"m2","commit":{"committer":{"date":"2026-12-01T11:00:00Z"}}}]}
+J
+  echo '{"files":[{"filename":"src/a.ts"}]}' > "$FAKE/main-commit-m1.json"
+  echo '{"files":[{"filename":"src/a.ts"},{"filename":"docs/b.md"}]}' > "$FAKE/main-commit-m2.json"
+}
+moved() {
+  local want=$1 pattern=$2 desc=$3
+  out=$(PATH="$FAKE/bin:$PATH" "$HARNESS/merge-gate.sh" 7 "$REPO" 2>&1); code=$?
+  if [ "$code" = "$want" ] && { if [ -n "$pattern" ]; then printf '%s\n' "$out" | grep -qE "$pattern"; else ! printf '%s\n' "$out" | grep -q 'main moved'; fi; }; then ok
+  else bad "merge gate: $desc (exit $code, want $want)" "$out"; fi
+}
+moved_state; moved 0 '^main moved: src/a\.ts changed on main after the PR.s CI started \(2026-12-01T10:00:00Z\).*This doesn.t refuse the merge\.$' "main changed a file the PR touches after its CI started: warns and passes"
+moved_state; echo '{"files":[{"filename":"docs/b.md"}]}' > "$FAKE/main-commit-m2.json"
+moved 0 '' "main changed the PR's file only before its CI started: no warning"
+moved_state; jq '.commits[1].commit.committer.date="2026-12-01T09:45:00Z"' "$FAKE/main-since.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/main-since.json"
+moved 0 '' "every main commit came before the PR's CI started: no warning"
+moved_state; echo '{"files":[{"filename":"docs/b.md"}],"commits":[{"sha":"m2","commit":{"committer":{"date":"2026-12-01T11:00:00Z"}}}]}' > "$FAKE/main-since.json"
+moved 0 '' "main changed only files the PR doesn't touch: no warning"
+moved_state; rm -f "$FAKE/main-since.json"; moved 0 '' "the compare read fails: no warning, no refusal"
+moved_state; rm -f "$FAKE/main-commit-m2.json"; moved 0 '' "a commit read fails: no warning, no refusal"
+moved_state; pr_set '.statusCheckRollup |= map(del(.startedAt))'; moved 0 '' "no start time on the PR's CI: no warning"
+moved_state; echo 0 > "$FAKE/behind"; moved 0 '' "a branch up to date with main: no warning"
+moved_state; printf '%s' '[{"filename":"src/new.ts","previous_filename":"src/old.ts","status":"renamed","changes":0}]' > "$FAKE/files.json"
+echo '{"files":[{"filename":"src/new.ts","previous_filename":"src/old.ts"}]}' > "$FAKE/main-commit-m2.json"
+moved 0 '^main moved: src/new\.ts' "a renamed file main also changed: warns"
+moved_state; pr_set '.statusCheckRollup[0].conclusion="FAILURE"'; moved 1 '^main moved: src/a\.ts' "the warning prints beside a refusal"
+moved_state; up_to_date "yes [given]"; moved 1 '' "require-up-to-date: yes already asks for the rebase: no warning"
+rm -f "$FAKE/main-since.json" "$FAKE"/main-commit-*.json
 good_state
 good_state; jq '.isDraft=true' "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"; gate 1 "draft"
 good_state; jq '.statusCheckRollup[0].conclusion="FAILURE"' "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"; gate 1 "failed check"

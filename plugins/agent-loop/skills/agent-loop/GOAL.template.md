@@ -92,6 +92,7 @@ A cadence written with the source `default` or `settings: default` follows the p
 
 - Goal item ID. **infer**, set at intake
 - Overrides of any repo field for this goal only. **given**
+- Paths this goal owns: the folders and files its tasks change, one `- owns: <path or glob>` line each, such as `- owns: ios/** [inferred: decomposition]`. Intake warns when another active run on the repo claims the same paths (LOOP.md, "Starting a run": Several loops on one repo). They mark where loops are likely to conflict, and lock nothing. **infer** from the decomposition, then **confirm** when another loop runs on the repo. **default:** none, which claims nothing
 - Extra ask-first steps for this goal. **given**
 - Turn or time limit. **default:** 200 turns
 - Parent context limit: past it, the parent finishes the round and stops with status restart, so a fresh session carries the run on (LOOP.md, "Keeping your context small"). **default:** 250k tokens
