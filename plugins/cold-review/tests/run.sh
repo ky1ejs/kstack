@@ -259,6 +259,21 @@ jq '(.[] | select(.id == 5002) | .body) |= "**blocking** · correctness\n\nIt dr
   "$RELABEL/comments.json" >"$RELABEL/c3.json" && mv "$RELABEL/c3.json" "$RELABEL/comments.json"
 expect "ignores a re-label from another account" "$(GH_FIXTURE_DIR="$RELABEL" bash "$THREADS" "$URL" 2>/dev/null | jq -r '.threads[1].label')" blocking
 
+# The reviewer's "· sweep" mark: only a non-blocking finding whose opening line
+# ends with it may be recorded and closed (ACTION.md step 3).
+SWEEP="$T/sweep"
+cp -R "$GH_FIXTURE_DIR" "$SWEEP"
+jq '. + [
+  {"id": 5701, "pull_request_review_id": 777001, "in_reply_to_id": null, "path": "src/notifier.ts", "line": 31, "body": "**non-blocking** · docs · sweep\r\n\n**What is wrong:** a typo.", "user": {"login": "reviewer-bot"}},
+  {"id": 5702, "pull_request_review_id": 777001, "in_reply_to_id": null, "path": "src/notifier.ts", "line": 32, "body": "**non-blocking** · docs\n\nMentions sweep · sweep only further down.", "user": {"login": "reviewer-bot"}},
+  {"id": 5703, "pull_request_review_id": 777001, "in_reply_to_id": null, "path": "src/notifier.ts", "line": 33, "body": "**non-blocking** · naming · sweep", "user": {"login": "reviewer-bot"}},
+  {"id": 5704, "pull_request_review_id": 777001, "in_reply_to_id": 5703, "body": "**now blocking**: it renames a public API.", "user": {"login": "reviewer-bot"}},
+  {"id": 5705, "pull_request_review_id": 777001, "in_reply_to_id": null, "path": "src/notifier.ts", "line": 34, "body": "**blocking** · correctness · sweep", "user": {"login": "reviewer-bot"}}
+]' "$GH_FIXTURE_DIR/comments.json" >"$SWEEP/comments.json"
+expect "sweep is set only on a marked non-blocking finding" \
+  "$(GH_FIXTURE_DIR="$SWEEP" bash "$THREADS" "$URL" 2>/dev/null | jq -c '[.threads[] | {(.commentId | tostring): .sweep}] | add')" \
+  '{"5001":false,"5002":false,"5701":true,"5702":false,"5703":false,"5705":false}'
+
 # Timestamps: a re-label newer than the newest cold review came from a reviewer
 # that posted no review (REVIEW.md posts re-labels before the review), which is
 # how an agent loop finds them after a restart without keeping a list.

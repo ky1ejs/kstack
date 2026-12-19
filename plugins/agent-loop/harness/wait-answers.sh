@@ -9,8 +9,12 @@
 # The read command is the check the tracker guide names, run as given after
 # `--`. --seen is what that read printed at the parent's last check (or what
 # the guide says means nothing to read, such as `[]`): the script exits as soon
-# as a read prints anything else. Trailing newlines don't count. A read that
-# fails (exits non-zero) is tried again on the next interval, twice.
+# as a read holds an entry --seen lacks. An entry that drops out (a decision a
+# round marked read) or a change of layout doesn't wake the parent: where jq is
+# installed and both sides are JSON arrays, entries are compared as JSON values,
+# so spacing and key order don't count; otherwise each non-empty line is an
+# entry. An empty --seen counts as `[]` against a JSON read. A read that fails
+# (exits non-zero) is tried again on the next interval, twice.
 #
 # Prints, on a change: `answers changed after <minutes>m`, then the read's
 # output as it printed it. On the time running out: `answers unchanged after
@@ -50,8 +54,24 @@ TIMEOUT=${AGENT_LOOP_ANSWERS_TIMEOUT:-1800}
 case "$INTERVAL$TIMEOUT" in
   *[!0-9]*) echo "wait-answers: AGENT_LOOP_ANSWERS_INTERVAL and AGENT_LOOP_ANSWERS_TIMEOUT take whole seconds" >&2; exit 64 ;;
 esac
-# $(...) drops trailing newlines, so the read's output is compared the same way.
-SEEN=$(printf '%s' "$SEEN")
+# has_new <output>: succeeds when the output holds an entry $SEEN lacks.
+has_new() {
+  local result=1
+  if command -v jq >/dev/null 2>&1; then
+    # exit 0: new entry, 1: none, anything else: not two JSON arrays.
+    jq -n -e --argjson a "$1" --argjson b "${SEEN:-[]}" '
+      if ($a | type) == "array" and ($b | type) == "array"
+      then [$a[] | . as $x | select($b | any(. == $x) | not)] | length > 0
+      else error("not arrays") end' >/dev/null 2>&1
+    result=$?
+    [ "$result" -le 1 ] && return "$result"
+  fi
+  # Through the environment, since awk -v would read backslashes as escapes.
+  printf '%s\n' "$1" | WAIT_ANSWERS_SEEN=$SEEN awk '
+    BEGIN { n = split(ENVIRON["WAIT_ANSWERS_SEEN"], s, "\n"); for (i = 1; i <= n; i++) known[s[i]] = 1 }
+    $0 != "" && !($0 in known) { found = 1; exit }
+    END { exit !found }'
+}
 
 al_find_run_dir "$PWD" || true
 err_file=$(mktemp "${TMPDIR:-/tmp}/wait-answers.XXXXXX") || exit 2
@@ -71,7 +91,7 @@ read_fails=0
 while :; do
   if out=$("$@" 2>"$err_file"); then
     read_fails=0
-    if [ "$out" != "$SEEN" ]; then
+    if has_new "$out"; then
       minutes=$((($(date +%s) - start) / 60))
       echo "answers changed after ${minutes}m"
       printf '%s\n' "$out"

@@ -28,8 +28,8 @@ set -u
 BASE='https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/'
 # The only addresses a Source: line may hold. Anything else, such as another
 # branch, a commit, a fork, "..", a fragment or a shell character, is refused,
-# so a copy can't name other content as its source and the printed command
-# can't run anything but curl and diff.
+# so the script fetches only kstack's main and a copy can't name other content
+# as its source.
 SOURCE_RE='^https://raw\.githubusercontent\.com/ky1ejs/kstack/main/plugins/engineering/[A-Za-z0-9_-][A-Za-z0-9._/-]*$'
 
 DIR=${1:-.}

@@ -26,7 +26,7 @@ set -euo pipefail
 #     "resolvedKnown": true | false,
 #     "rounds": { full, delta },
 #     "threads": [ { commentId, reviewId, path, line, side, label,
-#                    originalLabel, body, url,
+#                    originalLabel, sweep, body, url,
 #                    resolved, replies: [ { id, author, body, createdAt } ] } ]
 #   }
 # "label" is "blocking", "non-blocking" or null, read from the comment's
@@ -35,6 +35,9 @@ set -euo pipefail
 # "**now blocking**": the newest such reply's label then wins (REVIEW.md: From
 # round 3). Anyone else's reply never changes it. "originalLabel" is the
 # comment's own.
+# "sweep" is true when the comment's opening line ends with "· sweep" (the
+# reviewer's mark, REVIEW.md: How to write a finding) and "label" is
+# "non-blocking": only such a finding may be recorded and closed (ACTION.md).
 # "commentId" is the comment to reply to and the one resolve-thread.sh takes.
 # "reviewId" is the review that opened the thread. Replies are oldest first.
 # "submittedAt" and "createdAt" are the host's UTC timestamps, so a reply
@@ -157,6 +160,7 @@ jq -n -L "$JQ_LIB" \
   def finding_label: if test("^\\s*\\*\\*blocking\\*\\*") then "blocking"
              elif test("^\\s*\\*\\*non-blocking\\*\\*") then "non-blocking"
              else null end;
+  def sweep_mark: (split("\n")[0] | test("·\\s*sweep\\s*$"));
   {
     pr: {host: $host, owner: $owner, repo: $repo, number: $number},
     review: ($review[0] | {id, url: .html_url, commit: .commit_id, body: (.body // ""), submittedAt: .submitted_at}),
@@ -165,15 +169,18 @@ jq -n -L "$JQ_LIB" \
     threads: [
       $all[0][] | select(.in_reply_to_id == null)
       | select(.pull_request_review_id as $r | $ids[0] | any(.[]; . == $r))
-      | . as $c | {
+      | . as $c
+      | (([$all[0][] | select(.in_reply_to_id == $c.id)
+           | select(.user.login == $c.user.login)] | sort_by(.id)
+          | map((.body // "") | relabel) | map(select(. != null)) | last)
+         // ((.body // "") | finding_label)) as $label
+      | {
         commentId: .id,
         reviewId: .pull_request_review_id,
         path, line: (.line // .original_line), side: (.side // "RIGHT"),
         originalLabel: ((.body // "") | finding_label),
-        label: (([$all[0][] | select(.in_reply_to_id == $c.id)
-                  | select(.user.login == $c.user.login)] | sort_by(.id)
-                 | map((.body // "") | relabel) | map(select(. != null)) | last)
-                // ((.body // "") | finding_label)),
+        label: $label,
+        sweep: ($label == "non-blocking" and ((.body // "") | sweep_mark)),
         body: (.body // ""),
         url: .html_url,
         resolved: (if $known then ($resolved[0][(.id | tostring)] // false) else null end),
