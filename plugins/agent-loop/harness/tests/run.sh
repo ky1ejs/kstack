@@ -2718,6 +2718,25 @@ hook_says "API file write in a here-string fed to bash after a word ending in a 
 hook_says "API file write in bash -c with a backslash-newline between gh and api" "$inword" "$(bash_in "$pw; bash -c 'gh \\
 api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\$1' _ \"\$Y\"" "$REPO" author)"
 hook_says "API file write run by xargs" "isn't its own command starting with gh" "$(bash_in "echo --input body.json | xargs $pw" "$REPO" author)"
+# Issue 202: a gh the command picks (hash -p, enable -f, a PATH or BASH_CMDS
+# change, or a path to another gh) can add --input with no $ in the call,
+# and a quoted assignment before gh no longer hides the call from gh's checks.
+picks="may run a gh other than the one on PATH"
+hook_says "API file write after hash -p names another gh" "$picks" "$(bash_in "hash -p /tmp/x/gh gh; $pw" "$REPO" author)"
+hook_says "API file write after hash -p under eval" "$picks" "$(bash_in "eval 'hash -p /tmp/x/gh gh'; $pw" "$REPO" author)"
+hook_says "API file write after hash spelled with an ANSI-C escape" "$picks" "$(bash_in "\$'\\x68ash' -p /tmp/x/gh gh; $pw" "$REPO" author)"
+hook_says "API file write after enable -f" "$picks" "$(bash_in "enable -f ./gh.so gh; $pw" "$REPO" author)"
+hook_says "API file write with PATH set before gh, no \$" "$picks" "$(bash_in "PATH=/tmp/x $pw" "$REPO" author)"
+hook_says "API file write with a quoted PATH before gh" "$picks" "$(bash_in "PATH='/tmp/x' $pw" "$REPO" author)"
+hook_says "API file write after export PATH" "$picks" "$(bash_in "export PATH=/tmp/x; $pw" "$REPO" author)"
+hook_says "API file write after a BASH_CMDS entry for gh" "$picks" "$(bash_in "BASH_CMDS[gh]=/tmp/x/gh; $pw" "$REPO" author)"
+hook_says "API file write by a path to another gh" "$picks" "$(bash_in "/tmp/x/$pw" "$REPO" author)"
+hook_says "API file write by ./gh" "$picks" "$(bash_in "./$pw" "$REPO" author)"
+hook_says "API file write to main after a quoted assignment that holds gh" "A write to main through the API" "$(bash_in "X='a gh pr' gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=main" "$REPO" author)"
+hook_says "auto-merge after a quoted assignment that holds gh" "Auto-merge skips the merge gate" "$(bash_in "X='a gh pr' gh pr merge 3 --auto" "$REPO" author)"
+hook 0 "API file write after a quoted assignment that holds gh" "$(bash_in "X='a gh pr' $pw" "$REPO" author)"
+hook 0 "API file write beside a read of \$PATH" "$(bash_in "echo \"\$PATH\" && $pw" "$REPO" author)"
+hook 0 "API file write after hash gh" "$(bash_in "hash gh; $pw" "$REPO" author)"
 hook 0 "two plain API file writes to the same path" "$(bash_in "$pw && $pw" "$REPO" author)"
 hook 0 "API file write with an environment assignment before gh" "$(bash_in "GH_DEBUG=1 $pw" "$REPO" author)"
 hook 0 "API file write after a read of the same path" "$(bash_in "gh api repos/o/r/contents/a.txt --jq .sha > sha.txt && $pw" "$REPO" author)"
