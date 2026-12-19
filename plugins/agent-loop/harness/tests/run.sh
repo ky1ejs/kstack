@@ -2320,6 +2320,23 @@ hook_says "API file write with a substitution after a loop branch" "with a \$ or
 hook_says "API file write with a backtick that prints --input" "with a \$ or backtick in its words" "$(bash_in 'gh api -X PUT repos/o/r/contents/a.txt -f branch=loop/x`printf " --input body.json"`' "$REPO" author)"
 hook_says "API file write with a variable in double quotes" "with a \$ or backtick in its words" "$(bash_in 'gh api -X PUT repos/o/r/contents/a.txt -F content=@"$TMP/a.b64" -f message=m -f branch=loop/goal/task-1' "$REPO" author)"
 hook 2 "API file write under eval with a variable" "$(bash_in 'eval "gh api -X PUT repos/o/r/contents/a.txt -f branch=loop/\$X"' "$REPO" author)"
+# PR 176 review: the call is decided on its own, so a plain write to the same
+# path doesn't hide one under eval, bash -c or sh -c, and a write gh doesn't
+# run straight from its command's first word (xargs adds its input) counts.
+pw='gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/goal/task-1'
+hook_says "API file write under eval after a plain write to the same path" "isn't its own command starting with gh" "$(bash_in "X='x --input b.json'; $pw; eval \"gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\\\$X\"" "$REPO" author)"
+hook_says "API file write under bash -c after a plain write to the same path" "isn't its own command starting with gh" "$(bash_in "X='x --input b.json'; $pw; bash -c 'gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\$1' _ \"\$X\"" "$REPO" author)"
+hook_says "API file write after a cd in bash -c, beside a plain write" "isn't its own command starting with gh" "$(bash_in "X='x --input b.json'; $pw; bash -c 'cd .; gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\$1' _ \"\$X\"" "$REPO" author)"
+hook 2 "API file write under sh -c after a plain write to the same path" "$(bash_in "X='x --input b.json'; $pw && sh -c \"gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\$X\"" "$REPO" author)"
+hook 2 "API file write under an unquoted eval" "$(bash_in "eval gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\\\$X" "$REPO" author)"
+hook 2 "API file write in a heredoc fed to bash, beside a plain write" "$(bash_in "$pw; bash <<'EOF'
+gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\$X
+EOF" "$REPO" author)"
+hook_says "API file write run by xargs" "isn't its own command starting with gh" "$(bash_in "echo --input body.json | xargs $pw" "$REPO" author)"
+hook 0 "two plain API file writes to the same path" "$(bash_in "$pw && $pw" "$REPO" author)"
+hook 0 "API file write with an environment assignment before gh" "$(bash_in "GH_DEBUG=1 $pw" "$REPO" author)"
+hook 0 "API file write after a read of the same path" "$(bash_in "gh api repos/o/r/contents/a.txt --jq .sha > sha.txt && $pw" "$REPO" author)"
+hook 0 "API file write in an if" "$(bash_in "if true; then $pw; fi" "$REPO" author)"
 hook 0 "API file write in the documented form" "$(bash_in 'gh api -X PUT repos/o/r/contents/t/a.png -F content=@a.b64 -f message="[skip ci] Add t/a.png" -f branch=loop/goal/task-1' "$REPO" author)"
 hook 0 "API file write with a \$ in a single-quoted message" "$(bash_in "gh api -X PUT repos/{owner}/{repo}/contents/a.txt -F content=@a.b64 -f message='Costs \$5' -f branch=loop/goal/task-1" "$REPO" author)"
 hook 0 "API file read with a variable in the endpoint" "$(bash_in 'gh api repos/o/r/contents/$F --jq .sha' "$REPO" author)"
