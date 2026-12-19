@@ -1259,7 +1259,8 @@ case "$*" in
   *compare*) all="$*"; sha=${all##*...}; sha=${sha%% *}; cat "$FAKE_GH/changes-$sha" 2>/dev/null || echo "[\"$sha\"]" ;;
   # Another commit's check runs, such as those of the head of the PR whose
   # merge made main's latest commit (pulls-<sha>.json, below): runs-<sha>.json,
-  # missing means the read fails. Its statuses are none.
+  # missing means the read fails. Its statuses: statuses-<sha>.json, missing
+  # means none; statuses-fail makes the read fail.
   *"/commits/main/check-runs"*|*actions/runs*)
     case "$*" in *check-runs*) base=main-runs ;; *) base=main-workflow-runs ;; esac
     [ -f "$FAKE_GH/$base.json" ] || { echo "fake gh: no $base.json" >&2; exit 1; }
@@ -1269,11 +1270,14 @@ case "$*" in
   *"/commits/"*"/check-runs"*) all="$*"; sha=${all#*/commits/}; sha=${sha%%/*}
     [ -f "$FAKE_GH/runs-$sha.json" ] || exit 1
     jq_out "$FAKE_GH/runs-$sha.json" || exit 1 ;;
-  *"/commits/"*"/status"*) case "$*" in *"/commits/main/status"*) ;; *) exit 0 ;; esac
+  *"/commits/main/status"*)
     # A line with no state is a failing context.
     { cat "$FAKE_GH/main-status"
       case "$*" in *--paginate*) [ ! -f "$FAKE_GH/main-status-2" ] || cat "$FAKE_GH/main-status-2" ;; esac
     } | awk -F'\t' 'NF { print (NF > 1 ? $0 : $1 "\tfailure") }' ;;
+  *"/commits/"*"/status"*) [ ! -f "$FAKE_GH/statuses-fail" ] || exit 1; all="$*"; sha=${all#*/commits/}; sha=${sha%%/*}
+    f="$FAKE_GH/statuses-$sha.json"; [ -f "$f" ] || { f="$FAKE_GH/no-statuses.json"; echo '{"statuses":[]}' > "$f"; }
+    jq_out "$f" || exit 1 ;;
   # main-rules.json and main-prot.json answer the rules and classic protection
   # reads; missing means the read fails, as a 404 or a refused token does.
   # main-rules-2.json is the second page.
@@ -1326,7 +1330,7 @@ J
   : > "$FAKE/main-status"
   echo '{"workflow_runs":[]}' > "$FAKE/main-workflow-runs.json"
   rm -f "$FAKE/main-runs-2.json" "$FAKE/main-workflow-runs-2.json" "$FAKE/main-status-2"
-  rm -f "$FAKE/main-rules.json" "$FAKE/main-rules-2.json" "$FAKE/main-prot.json" "$FAKE"/pulls-*.json "$FAKE"/runs-*.json "$FAKE/main-commit.json" "$FAKE/pr-list.json" "$FAKE/pr-list-fail"
+  rm -f "$FAKE/main-rules.json" "$FAKE/main-rules-2.json" "$FAKE/main-prot.json" "$FAKE"/pulls-*.json "$FAKE"/runs-*.json "$FAKE/main-commit.json" "$FAKE/pr-list.json" "$FAKE/pr-list-fail" "$FAKE"/statuses-*.json "$FAKE/statuses-fail" "$FAKE/pulls-fail"
   sed -i.bak '/gate-main-check/d' "$RUN/GOAL.md"
   echo 0 > "$FAKE/threads"
   printf '%s' '[{"filename":"src/a.ts","status":"modified","changes":2,"patch":"@@ -1 +1 @@\n-a\n+b"}]' > "$FAKE/files.json"
@@ -1603,6 +1607,24 @@ upload_red; rules "$REQ_TEST"; pr_upload_ran prhead; printf '%s' '{"sha":"m2","c
 gate 1 "the merged PR is found from main's latest commit sha"
 upload_red; rules "$REQ_TEST"; pr_upload_ran prhead; printf '%s' '{"sha":"m2","commit":{"message":"x"}}' > "$FAKE/main-commit.json"; merged_pr mainsha
 gate 0 "another commit's merged PR doesn't gate main's checks"
+# A commit status that ran on the merged PR gates, read through the gate's
+# own filter; one that didn't run there stays report-only.
+status_red() { good_state; rules "$REQ_TEST"; echo ci/deploy > "$FAKE/main-status"; merged_pr; echo '{"check_runs":[]}' > "$FAKE/runs-prhead.json"; }
+status_red; printf '%s' '{"statuses":[{"context":"ci/deploy","state":"success"}]}' > "$FAKE/statuses-prhead.json"; gate_out
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'main is red: ci/deploy'; then ok; else bad "merge gate: a failed status on main that ran on the merged PR refuses (exit $code)" "$out"; fi
+status_red; printf '%s' '{"statuses":[{"context":"ci/other","state":"success"}]}' > "$FAKE/statuses-prhead.json"; gate_out
+if [ "$code" = 0 ] && printf '%s' "$out" | grep -q 'main: report-only check failing: ci/deploy'; then ok; else bad "merge gate: a failed status on main that didn't run on the merged PR is report-only (exit $code)" "$out"; fi
+# A failed read of the merged PR's checks can't show that a check is
+# report-only, so every failed check holds merges, and the refusal says so.
+merged_unread() {
+  gate_out
+  if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'main is red: upload' \
+    && printf '%s' "$out" | grep -q "Couldn't read the checks that ran on the PR merged into main, so every failed check on main holds merges"; then ok; else bad "merge gate: $1 makes every failed check on main refuse and says so (exit $code)" "$out"; fi
+}
+upload_red; rules "$REQ_TEST"; touch "$FAKE/pulls-fail"; merged_unread "a failed read of main's commit's PRs"
+upload_red; rules "$REQ_TEST"; merged_pr; merged_unread "a failed read of the merged PR's check runs"
+upload_red; rules "$REQ_TEST"; merged_pr; echo '{"check_runs":[]}' > "$FAKE/runs-prhead.json"; touch "$FAKE/statuses-fail"; merged_unread "a failed read of the merged PR's statuses"
+upload_red; rules "$REQ_TEST"; echo '{}' > "$FAKE/main-commit.json"; merged_unread "a read of main's commit with no sha"
 # The rules are read across pages.
 upload_red; rules "$REQ_TEST"
 printf '%s' '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"upload"}]}}]' > "$FAKE/main-rules-2.json"
@@ -1627,6 +1649,14 @@ if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'main is red: test' && ! prin
   && printf '%s' "$out" | grep -q "couldn't read the open PRs' checks, so every failed check makes main red"; then ok; else bad "loop-status: a failed read of the open PRs' checks makes every failed check red and says so (exit $code)" "$out"; fi
 not_required_red; printf '%s' 'not json' > "$FAKE/pr-list.json"; status_out
 if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'main is red: test' && printf '%s' "$out" | grep -q "couldn't read the open PRs' checks"; then ok; else bad "loop-status: an open-PR list that isn't JSON counts as a failed read (exit $code)" "$out"; fi
+# So does a failed read of the PR merged into main.
+not_required_red; touch "$FAKE/pulls-fail"; status_out
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'main is red: test' && ! printf '%s' "$out" | grep -q 'report-only, failing' \
+  && printf '%s' "$out" | grep -q "couldn't read the checks of the PR merged into main, so every failed check makes main red"; then ok; else bad "loop-status: a failed read of the merged PR's checks makes every failed check red and says so (exit $code)" "$out"; fi
+not_required_red; merged_pr; status_out
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q "couldn't read the checks of the PR merged into main"; then ok; else bad "loop-status: a failed read of the merged PR's check runs counts as a failed read (exit $code)" "$out"; fi
+not_required_red; status_out
+if ! printf '%s' "$out" | grep -q "couldn't read the checks of the PR merged into main"; then ok; else bad "loop-status: main's commit from no merged PR isn't a failed read" "$out"; fi
 good_state
 
 # CI files in the PR: the second look after the hook.
