@@ -148,7 +148,7 @@ The default branch's ruleset, with a `--check` for every CI job that must pass, 
 checks/check-github-repo.sh --print-ruleset --check build --check test | gh api -X POST repos/OWNER/REPO/rulesets --input -
 ```
 
-If the branch already has a ruleset, change that one instead, so two don't overlap. `--update-ruleset` merges the template's rules into it and keeps its branches, its other rules and the checks it already requires; it also limits its bypass list to admins through a pull request. Read what it prints before you pipe it. Find its ID:
+If the branch already has a ruleset, change that one instead, so two don't overlap. `--update-ruleset` merges the template's rules into it and keeps its branches, its other rules and the checks it already requires. Where the ruleset is stricter than the template, it keeps the ruleset's value: a higher approval count, a pull request setting the template leaves off, fewer merge methods. It sets the bypass list to admins through a pull request, which adds one where the ruleset had none, and stops requiring branches to be up to date, as `github.md` says. It prints the new ruleset, and on stderr a line for each value it changes or keeps and a warning for each required check that no workflow on the default branch seems to produce. Read both before you pipe it. Find its ID:
 
 ```
 gh api repos/OWNER/REPO/rulesets --jq '.[] | select(.target == "branch") | "\(.id) \(.name)"'
@@ -157,6 +157,22 @@ gh api repos/OWNER/REPO/rulesets --jq '.[] | select(.target == "branch") | "\(.i
 ```
 checks/check-github-repo.sh --repo OWNER/REPO --update-ruleset RULESET_ID | gh api -X PUT repos/OWNER/REPO/rulesets/RULESET_ID --input -
 ```
+
+### Replacing a required check
+
+To replace one required check with another, such as an older review workflow's check with `review-gate`, keep one of them required throughout, in this order:
+
+1. Merge the new workflow to the default branch, leaving the old one in place.
+2. Open a pull request and see the new check report on it, under the name the checks list shows.
+3. Make the new check required and drop the old one in one ruleset write. `--drop-check` takes the old check's name, and `--check` the new one's unless it is `review-gate`, which the template always requires:
+
+```
+checks/check-github-repo.sh --repo OWNER/REPO --update-ruleset RULESET_ID --drop-check OLD_CHECK | gh api -X PUT repos/OWNER/REPO/rulesets/RULESET_ID --input -
+```
+
+4. Delete the old workflow last, in a pull request.
+
+Dropping the old check first leaves a window in which no check is required. Deleting its workflow while the check is still required holds every pull request, since the check never reports; the audit warns about such a check.
 
 The tag ruleset:
 
@@ -176,4 +192,4 @@ gh api -X DELETE repos/OWNER/REPO/branches/DEFAULT_BRANCH/protection
 checks/check-github-repo.sh --repo OWNER/REPO --check build --check test
 ```
 
-It exits 0 when every rule holds. A rule that still shows as unknown is one only an admin can read: run it signed in as one. Then open a small pull request as an admin and confirm the gate passes and the approver app approves it.
+It exits 0 when every rule holds. A `warning:` line names a required check that no workflow on the default branch seems to produce, a guess from the workflows' text that doesn't change the exit code: see Replacing a required check above. A check that any app may set can come from another service, such as CircleCI or Codecov: if one reports it on pull requests, keep it. A rule that still shows as unknown is one only an admin can read: run it signed in as one. Then open a small pull request as an admin and confirm the gate passes and the approver app approves it.

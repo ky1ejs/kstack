@@ -1002,13 +1002,15 @@ good_repo() { # every setting as github.md wants it
   fix 'repos/o/r/environments/release/deployment-branch-policies?&per_page=100&page=1' '{"branch_policies": [{"name": "main", "type": "branch"}]}'
   fix 'repos/o/r/environments/release/secrets?per_page=1' '{"total_count": 1, "secrets": [{"name": "KEY"}]}'
   fix_file .github/dependabot.yml 'version: 2\nupdates:\n  - package-ecosystem: "github-actions"\n    directory: /\n    cooldown:\n      default-days: 7\n'
-  fix 'repos/o/r/contents/.github/workflows?ref=main' '[{"type": "file", "name": "ci.yml", "path": ".github/workflows/ci.yml"}]'
-  fix_file .github/workflows/ci.yml 'on: pull_request\npermissions:\n  contents: read\njobs: {}\n'
+  fix 'repos/o/r/contents/.github/workflows?ref=main' '[{"type": "file", "name": "ci.yml", "path": ".github/workflows/ci.yml"}, {"type": "file", "name": "review-gate.yml", "path": ".github/workflows/review-gate.yml"}]'
+  fix_file .github/workflows/ci.yml 'on: pull_request\npermissions:\n  contents: read\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - name: lint\n        run: make\n'
+  fix_file .github/workflows/review-gate.yml 'on:\n  workflow_run:\npermissions: {}\njobs:\n  gate:\n    permissions:\n      statuses: write\n    steps:\n      - name: Set the review-gate status\n'
   fix 'repos/o/r/contents/.github?ref=main' '[{"type": "dir", "name": "workflows", "path": ".github/workflows"}, {"type": "file", "name": "pull_request_template.md", "path": ".github/pull_request_template.md"}]'
 }
 
 good_repo
 expect "repo set up as the rules say" 0 "$G" --repo o/r --check build
+if grep -q "warning" "$WORK/out"; then FAILS=$((FAILS + 1)); echo "FAIL: a produced check was warned about"; cat "$WORK/out"; else PASS=$((PASS + 1)); fi
 expect "a required check the ruleset lacks" 1 "$G" --repo o/r --check build --check lint
 expect_out "names the missing check" "missing: required check: lint"
 
@@ -1183,11 +1185,25 @@ expect "environment secrets unreadable" 3 "$G" --repo o/r
 # Second review: printed commands keep what the repo has, and lists are paged.
 good_repo
 fix repos/o/r/rulesets/1 '{"id": 1, "name": "protect", "target": "branch", "enforcement": "active", "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH", "refs/heads/release/*"], "exclude": []}}, "bypass_actors": [], "rules": [{"type": "required_linear_history"}, {"type": "pull_request", "parameters": {"required_approving_review_count": 2, "required_reviewers": []}}, {"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": true, "required_status_checks": [{"context": "build", "integration_id": 99}, {"context": "review-gate", "integration_id": 15368}]}}]}'
-expect "merge into the repo's ruleset" 0 "$G" --repo o/r --update-ruleset 1 --check lint
-cp "$WORK/out" "$WORK/merged.json"
+update_ruleset() { # update_ruleset <name> <args...>: --update-ruleset's JSON to merged.json, its notes to notes
+  local name=$1
+  shift
+  if "$G" "$@" >"$WORK/merged.json" 2>"$WORK/notes"; then
+    PASS=$((PASS + 1))
+  else
+    FAILS=$((FAILS + 1)); echo "FAIL: $name (exit $?)"; sed 's/^/    /' "$WORK/notes"
+  fi
+}
 merged() { # merged <name> <jq test on the printed ruleset>
   if jq -e "$2" "$WORK/merged.json" >/dev/null; then PASS=$((PASS + 1)); else FAILS=$((FAILS + 1)); echo "FAIL: $1"; cat "$WORK/merged.json"; fi
 }
+noted() { # noted <name> <text the notes hold>
+  if grep -Fq -- "$2" "$WORK/notes"; then PASS=$((PASS + 1)); else FAILS=$((FAILS + 1)); echo "FAIL: $1 (no \"$2\")"; sed 's/^/    /' "$WORK/notes"; fi
+}
+not_noted() { # not_noted <name> <text the notes lack>
+  if grep -Fq -- "$2" "$WORK/notes"; then FAILS=$((FAILS + 1)); echo "FAIL: $1 (\"$2\")"; sed 's/^/    /' "$WORK/notes"; else PASS=$((PASS + 1)); fi
+}
+update_ruleset "merge into the repo's ruleset" --repo o/r --update-ruleset 1 --check lint
 merged "keeps the ruleset's branches" '.conditions.ref_name.include == ["~DEFAULT_BRANCH", "refs/heads/release/*"] and .name == "protect"'
 merged "keeps its other rules" 'any(.rules[]; .type == "required_linear_history")'
 merged "keeps its required checks" '[.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] == ["build", "review-gate", "lint"]'
@@ -1195,6 +1211,72 @@ merged "keeps a check's app" 'any(.rules[].parameters.required_status_checks[]?;
 merged "keeps pull request settings the template doesn't name" 'any(.rules[]; .type == "pull_request" and .parameters.required_reviewers == [] and .parameters.require_last_push_approval == true)'
 merged "one rule of each type" '[.rules[].type] | length == (unique | length)'
 merged "no read-only fields" 'has("id") | not'
+# Issue 91: never loosen silently, say each change, and swap a check in one write.
+merged "keeps a higher approval count" 'any(.rules[]; .type == "pull_request" and .parameters.required_approving_review_count == 2)'
+noted "says it kept the approval count" "keep: pull_request.required_approving_review_count stays 2, stricter than the template's 1"
+merged "stops requiring up-to-date branches" 'any(.rules[]; .type == "required_status_checks" and .parameters.strict_required_status_checks_policy == false)'
+noted "names the up-to-date change and why" "change: required_status_checks.strict_required_status_checks_policy: true -> false (intended: github.md says not to require branches to be up to date"
+noted "names bypass actors added where there were none" "change: bypass_actors: none -> the repository admin role, for pull requests only (adds bypass actors where there were none"
+noted "names a pull request setting it turns on" "change: pull_request.dismiss_stale_reviews_on_push: unset -> true"
+noted "names an added check" "add: required check lint"
+noted "names an added rule" "add: rule deletion"
+noted "warns about a required check no workflow produces" "warning: required check lint: no workflow on main seems to produce it"
+not_noted "no warning for a job's check" "warning: required check build"
+not_noted "no warning for a status a workflow sets" "warning: required check review-gate"
+if [ "$(jq -r .name "$WORK/merged.json" 2>/dev/null)" = protect ]; then PASS=$((PASS + 1)); else FAILS=$((FAILS + 1)); echo "FAIL: notes leaked into the printed JSON"; cat "$WORK/merged.json"; fi
+
+good_repo
+fix repos/o/r/rulesets/1 '{"id": 1, "name": "main", "target": "branch", "enforcement": "active", "conditions": {}, "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request"}], "rules": [{"type": "deletion"}, {"type": "non_fast_forward"}, {"type": "pull_request", "parameters": {"required_approving_review_count": 0, "dismiss_stale_reviews_on_push": true, "require_code_owner_review": true, "require_last_push_approval": false, "required_review_thread_resolution": true, "allowed_merge_methods": ["squash"]}}, {"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": false, "do_not_enforce_on_create": false, "required_status_checks": [{"context": "loop-review"}, {"context": "build"}, {"context": "deploy", "integration_id": 42}]}}]}'
+update_ruleset "swap the review check in one write" --repo o/r --update-ruleset 1 --drop-check loop-review
+merged "drops the named check and keeps the rest" '[.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] == ["build", "deploy", "review-gate"]'
+merged "keeps code owner review on" 'any(.rules[]; .type == "pull_request" and .parameters.require_code_owner_review == true)'
+merged "keeps fewer merge methods" 'any(.rules[]; .type == "pull_request" and .parameters.allowed_merge_methods == ["squash"])'
+merged "raises a lower approval count" 'any(.rules[]; .type == "pull_request" and .parameters.required_approving_review_count == 1)'
+noted "says it dropped the check" "drop: required check loop-review"
+noted "says it added the new check" "add: required check review-gate"
+noted "says it kept code owner review" "keep: pull_request.require_code_owner_review stays true"
+noted "says it kept the merge methods" 'keep: pull_request.allowed_merge_methods stays ["squash"]'
+noted "says it raised the approval count" "change: pull_request.required_approving_review_count: 0 -> 1"
+noted "says it turned last-push approval on" "change: pull_request.require_last_push_approval: false -> true"
+not_noted "no note for a bypass list already the template's" "bypass_actors"
+not_noted "no note for a rule it already had" "add: rule"
+not_noted "no warning for a check another app sets" "required check deploy"
+not_noted "no warning for a dropped check" "required check loop-review:"
+
+update_ruleset "keep the old check while the new one waits" --repo o/r --update-ruleset 1
+noted "warns about a check whose workflow is gone" "warning: required check loop-review: no workflow on main seems to produce it; unless another app or service sets it, every pull request would wait for it; if its workflow is gone, drop it with --update-ruleset 1 --drop-check \"loop-review\""
+update_ruleset "drop a check the ruleset doesn't require" --repo o/r --update-ruleset 1 --drop-check gone
+noted "says nothing was dropped" "warning: --drop-check gone: the ruleset doesn't require it"
+expect "drop review-gate" 3 "$G" --repo o/r --update-ruleset 1 --drop-check review-gate
+expect "drop a check it also adds" 3 "$G" --repo o/r --update-ruleset 1 --check lint --drop-check lint
+expect "drop a check outside --update-ruleset" 3 "$G" --repo o/r --drop-check loop-review
+expect "--drop-check with no name" 3 "$G" --repo o/r --update-ruleset 1 --drop-check
+
+# The audit warns about a required check nothing produces, without failing for it.
+good_repo
+fix repos/o/r/rules/branches/main '[{"type": "deletion", "ruleset_id": 1, "ruleset_source_type": "Repository"}, {"type": "non_fast_forward", "ruleset_id": 1, "ruleset_source_type": "Repository"}, {"type": "pull_request", "ruleset_id": 1, "ruleset_source_type": "Repository", "parameters": {"required_approving_review_count": 1, "dismiss_stale_reviews_on_push": true, "require_last_push_approval": true, "required_review_thread_resolution": true}}, {"type": "required_status_checks", "ruleset_id": 1, "ruleset_source_type": "Repository", "parameters": {"required_status_checks": [{"context": "review-gate", "integration_id": 15368}, {"context": "build"}, {"context": "loop-review"}, {"context": "test (ubuntu-latest, 22)"}, {"context": "Lint app"}, {"context": "Unit macos"}, {"context": "call / inner"}, {"context": "Build (release)"}, {"context": "Lint / format"}, {"context": "lint"}, {"context": "deploy", "integration_id": 42}, {"context": "verdict"}]}}]'
+fix 'repos/o/r/contents/.github/workflows?ref=main' '[{"type": "file", "name": "ci.yml", "path": ".github/workflows/ci.yml"}, {"type": "file", "name": "review-gate.yml", "path": ".github/workflows/review-gate.yml"}, {"type": "file", "name": "notes.yml", "path": ".github/workflows/notes.yml"}]'
+# shellcheck disable=SC2016 # workflow text, not shell
+fix_file .github/workflows/ci.yml 'on: pull_request\npermissions:\n  contents: read\njobs:\n  build:\n    runs-on: ubuntu-latest\n  test:\n    strategy:\n      matrix:\n        os: [ubuntu-latest]\n    steps:\n      - name: lint\n  "lint-job":\n    name: "Lint app" # the check'"'"'s name\n  unit:\n    name: Unit ${{ matrix.os }}\n  call:\n    uses: ./.github/workflows/inner.yml\n  release:\n    name: Build (release)\n  format:\n    name: Lint / format\n'
+fix_file .github/workflows/notes.yml 'on: push\npermissions:\n  contents: read\njobs:\n  echo:\n    steps:\n      - run: echo loop-review verdict\n'
+expect "a required check nothing produces is a warning" 0 "$G" --repo o/r
+expect_out "names the check" "warning: required check loop-review: no workflow on main seems to produce it"
+expect_out "names a step's name that isn't a job" "warning: required check lint: no workflow on main seems to produce it"
+expect_out "names a word in a workflow that sets no status" "warning: required check verdict:"
+expect_out "says how to drop it" "drop it with --update-ruleset 1 --drop-check \"loop-review\""
+# A check any app may set can come from another service (CircleCI, Codecov), so
+# its warning says so; one pinned to GitHub Actions can only come from a workflow.
+expect_out "says another service may set a check open to any app" "warning: required check loop-review: no workflow on main seems to produce it; unless another app or service sets it, every pull request waits for it"
+for c in "review-gate" "build" "test (ubuntu-latest, 22)" "Lint app" "Unit macos" "call / inner" "Build (release)" "Lint / format" "deploy"; do
+  if grep -Fq "warning: required check $c:" "$WORK/out"; then FAILS=$((FAILS + 1)); echo "FAIL: warned about $c"; cat "$WORK/out"; else PASS=$((PASS + 1)); fi
+done
+fix_file .github/workflows/notes.yml 'on: push\npermissions:\n  contents: read\njobs:\n  status:\n    permissions:\n      statuses: write\n    steps:\n      - run: gh api repos/o/r/statuses/x -f context=loop-review\n'
+expect "a status a workflow sets" 0 "$G" --repo o/r
+if grep -Fq "warning: required check loop-review:" "$WORK/out"; then FAILS=$((FAILS + 1)); echo "FAIL: warned about a status a workflow sets"; cat "$WORK/out"; else PASS=$((PASS + 1)); fi
+fix 'repos/o/r/contents/.github/workflows?ref=main' '[]'
+expect "no review gate workflow" 0 "$G" --repo o/r
+expect_out "says to copy the review gate" "warning: required check review-gate: no workflow on main seems to produce it, so every pull request waits for it; copy the review gate's workflows"
+expect_out "a check open to any app still gets the service caveat" "warning: required check loop-review: no workflow on main seems to produce it; unless another app or service sets it"
 expect "unreadable ruleset" 3 "$G" --repo o/r --update-ruleset 9
 
 good_repo
