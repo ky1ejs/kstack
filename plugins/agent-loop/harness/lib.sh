@@ -455,8 +455,10 @@ al_run_id() {
   # Only the script holding the lock moves the old run aside; the others wait
   # for it, then read the new id. The lock is .run-id.lock, a name an export's
   # run-id.* glob for earlier runs' ids doesn't match. Earlier
-  # versions used run-id.lock (a folder, then a file); one left is empty.
+  # versions used run-id.lock (a folder, then a file) and, without perl or
+  # flock, a run-id.lock.d folder; one left is empty.
   [ ! -d "$f.lock" ] || rmdir "$f.lock" 2>/dev/null
+  [ ! -d "$f.lock.d" ] || rmdir "$f.lock.d" 2>/dev/null
   [ ! -f "$f.lock" ] || [ -s "$f.lock" ] || rm -f "$f.lock" 2>/dev/null
   [ ! -s "$f" ] || al_locked "$AL_RUN_DIR/.run-id.lock" sh -c "$AL_ROTATE_SH" sh "$f" "$AL_RUN_DIR" "${AL_MARKER:-}"
   if [ -s "$f" ] && al_run_id_current "$f"; then
