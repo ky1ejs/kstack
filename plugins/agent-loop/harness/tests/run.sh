@@ -2129,12 +2129,17 @@ case "$*" in
   "api --paginate repos/o/r/pulls/7/reviews?per_page=100") cat "$LR_DIR/reviews.json" ;;
   # The other open PRs on a commit: gh applies --jq, which leaves out PR 7
   # itself, so the fake prints the number and head branch of each from the
-  # file "shared" for the head commit abc, or "shared-<commit>" for another.
+  # file "shared" for the head commit abc, or "shared-<commit>" for another,
+  # or from "<that file>-<n>" on its nth read since "<that file>-reads" was
+  # cleared; "<that file>-fails", or "-fails-<n>" for the nth read, makes the
+  # read fail.
   "api --paginate repos/o/r/commits/"*"/pulls?per_page=100 --jq "*)
     c=${3#repos/o/r/commits/}; c=${c%%/*}; [ "$c" = abc ] && f=shared || f=shared-$c
     case "$5" in *'.number != 7'*) ;; *) echo "the PR list doesn't leave out PR 7: $5" >&2; exit 1 ;; esac
+    n=$(( $(cat "$LR_DIR/$f-reads" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$LR_DIR/$f-reads"
     [ -f "$LR_DIR/$f-fails" ] && exit 1
-    cat "$LR_DIR/$f" 2>/dev/null; true ;;
+    [ -f "$LR_DIR/$f-fails-$n" ] && exit 1
+    if [ -f "$LR_DIR/$f-$n" ]; then cat "$LR_DIR/$f-$n"; else cat "$LR_DIR/$f" 2>/dev/null; fi; true ;;
   # A status: "status" for the head commit abc, "status-<commit>" for another;
   # the file "fail-status" or "fail-status-<commit>" makes the write fail.
   "api repos/o/r/statuses/"*)
@@ -2151,7 +2156,7 @@ chmod +x "$LR/bin/gh"
 lrun() {
   local want=$1 desc=$2 got
   printf '%s' "$3" > "$LR/ref"
-  rm -f "$LR/status" "$LR"/status-*
+  rm -f "$LR/status" "$LR"/status-* "$LR"/shared*-reads
   if [ "${4:--}" = - ]; then
     LR_OUT=$(env -u PREFIX LR_DIR="$LR" PATH="$LR/bin:$PATH" GH_TOKEN=x REPO=o/r PR=7 REVIEWER='' MEDIA="${5:-}" bash "$LR/step.sh" 2>&1)
   else
@@ -2198,6 +2203,21 @@ touch "$LR/shared-fails"
 lrun none "when the PRs on the head commit can't be read, no status is set" feature/x loop/
 if [ "$LR_CODE" != 0 ] && printf '%s' "$LR_OUT" | grep -q "Can't read the open PRs"; then ok; else bad "loop-review.yml: an unreadable PR list fails the job (exit $LR_CODE)" "$LR_OUT"; fi
 rm -f "$LR/shared-fails"
+# Issue 191: a loop PR that opens on the head commit after the list read, or
+# that GitHub's list hadn't caught up with, shows on the read after the pass,
+# which fails the commit again so the loop PR's own run sets it.
+printf '9 loop/goal/task-1\n' > "$LR/shared-2"
+lrun failure "a loop PR that shows on the commit after the pass fails it again" feature/x loop/
+if [ "$LR_CODE" != 0 ] && printf '%s' "$LR_OUT" | grep -q '::error::Loop PR #9 may be on head commit abc now' \
+  && [ "$(cat "$LR/shared-reads")" = 2 ]; then ok; else bad "loop-review.yml: a loop PR that shows on the commit after the pass fails the job and names it (exit $LR_CODE)" "$LR_OUT"; fi
+printf '8 feature/z\n' > "$LR/shared-2"
+lrun success "a non-loop PR that shows on the commit after the pass leaves it" feature/x loop/
+if [ "$LR_CODE" = 0 ]; then ok; else bad "loop-review.yml: a non-loop PR that shows after the pass exits 0 (exit $LR_CODE)" "$LR_OUT"; fi
+rm -f "$LR/shared-2"
+touch "$LR/shared-fails-2"
+lrun failure "a PR list that won't read after the pass fails the commit again" feature/x loop/
+if [ "$LR_CODE" != 0 ] && printf '%s' "$LR_OUT" | grep -q "::error::Can't read the open PRs on head commit abc again after the pass"; then ok; else bad "loop-review.yml: a PR list that won't read after the pass fails the job (exit $LR_CODE)" "$LR_OUT"; fi
+rm -f "$LR/shared-fails-2"
 # Even with a review of its own that blocks, a PR sharing a cleared loop PR's
 # head commit can't put the shared status back to failing.
 echo '[{"submitted_at":"2026-12-02T00:00:00Z","commit_id":"abc","user":{"login":"bot"},"body":"<!-- loop-review: {\"verdict\": \"changes needed\", \"blocking\": 1, \"nonblocking\": 0} -->"}]' > "$LR/reviews.json"
@@ -2231,7 +2251,7 @@ rm -f "$LR/shared" "$LR/state"
 # nth read) itself.
 lhand() {
   local want=$1 desc=$2 f wrote=""
-  rm -f "$LR/status" "$LR"/status-* "$LR/pr-reads"
+  rm -f "$LR/status" "$LR"/status-* "$LR/pr-reads" "$LR"/shared*-reads
   if [ ! -e "$LR/state" ]; then
     wrote=1
     if [ "$3" = closed ]; then echo closed; else echo open; fi > "$LR/state"
@@ -2335,12 +2355,32 @@ rm -f "$LR/pr-fails-1"
 echo old > "$LR/head-2"
 lhand none-check "a loop PR pushed back while its hand-back ran" synchronize loop/goal/task-1 loop/ old
 if [ "$LR_CODE" != 0 ] && grep -qx 'state=failure' "$LR/status-old" 2>/dev/null && grep -qx 'context=loop-review' "$LR/status-old" \
-  && [ ! -e "$LR/status" ] && printf '%s' "$LR_OUT" | grep -q '::error::Loop PR #7 may be back on commit old'; then ok; else bad "loop-review.yml hand-back: a loop PR back on the commit after the pass fails that commit again and the job (exit $LR_CODE)" "$(cat "$LR/status-old" 2>/dev/null; echo "$LR_OUT")"; fi
+  && [ ! -e "$LR/status" ] && printf '%s' "$LR_OUT" | grep -q '::error::Loop PR #7 may be on commit old now'; then ok; else bad "loop-review.yml hand-back: a loop PR back on the commit after the pass fails that commit again and the job (exit $LR_CODE)" "$(cat "$LR/status-old" 2>/dev/null; echo "$LR_OUT")"; fi
 rm -f "$LR/head-2"
 touch "$LR/pr-fails-2"
 lhand none-check "a hand-back that can't read its PR after the pass" synchronize loop/goal/task-1 loop/ old
 if [ "$LR_CODE" != 0 ] && grep -qx 'state=failure' "$LR/status-old" 2>/dev/null; then ok; else bad "loop-review.yml hand-back: a PR that won't read after the pass fails that commit again and the job (exit $LR_CODE)" "$(cat "$LR/status-old" 2>/dev/null; echo "$LR_OUT")"; fi
 rm -f "$LR/pr-fails-2" "$LR/shared-old"
+# Issue 191: a second loop PR that opens on the commit between the list read
+# and the write, or that GitHub's list hadn't caught up with, shows on the read
+# after the pass, which fails the commit again so its own run sets it.
+printf '5 feature/y\n' > "$LR/shared"
+printf '5 feature/y\n8 loop/goal/task-2\n' > "$LR/shared-2"
+lhand none-check "a second loop PR that opens on the commit while the hand-back ran" closed loop/goal/task-1 loop/
+if [ "$LR_CODE" != 0 ] && grep -qx 'state=failure' "$LR/status" 2>/dev/null && grep -qx 'context=loop-review' "$LR/status" \
+  && [ "$(cat "$LR/shared-reads")" = 2 ] && printf '%s' "$LR_OUT" | grep -q '::error::Loop PR #8 may be on commit abc now, so the pass just set there for PR #5 was failed again'; then ok; else bad "loop-review.yml hand-back: a second loop PR on the commit after the pass fails that commit again and the job (exit $LR_CODE)" "$(cat "$LR/status" 2>/dev/null; echo "$LR_OUT")"; fi
+printf '5 feature/y\n6 loop-media\n' > "$LR/shared-2"
+lhand none-check "a media branch PR that opens on the commit while the hand-back ran" closed loop/goal/task-1 loop/
+if [ "$LR_CODE" != 0 ] && grep -qx 'state=failure' "$LR/status" 2>/dev/null; then ok; else bad "loop-review.yml hand-back: a media branch PR on the commit after the pass fails that commit again (exit $LR_CODE)" "$(cat "$LR/status" 2>/dev/null; echo "$LR_OUT")"; fi
+printf '5 feature/y\n8 feature/z\n' > "$LR/shared-2"
+lhand abc "a non-loop PR that opens on the commit while the hand-back ran leaves the pass" closed loop/goal/task-1 loop/
+if [ "$LR_CODE" = 0 ]; then ok; else bad "loop-review.yml hand-back: a non-loop PR on the commit after the pass exits 0 (exit $LR_CODE)" "$LR_OUT"; fi
+rm -f "$LR/shared-2"
+touch "$LR/shared-fails-2"
+lhand none-check "a hand-back whose PR list won't read after the pass" closed loop/goal/task-1 loop/
+if [ "$LR_CODE" != 0 ] && grep -qx 'state=failure' "$LR/status" 2>/dev/null \
+  && printf '%s' "$LR_OUT" | grep -q "::error::Can't read the open PRs on commit abc again after the pass set there for PR #5"; then ok; else bad "loop-review.yml hand-back: a PR list that won't read after the pass fails that commit again and the job (exit $LR_CODE)" "$(cat "$LR/status" 2>/dev/null; echo "$LR_OUT")"; fi
+rm -f "$LR/shared-fails-2" "$LR/shared"
 # The wiring the steps can't test: the events that start the workflow, the
 # hand-back job's event fields and condition, and the concurrency group that
 # only the verdict job is in (PR 180 review).
