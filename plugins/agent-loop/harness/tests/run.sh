@@ -2756,6 +2756,24 @@ hook_says "API file write after source of a file" "$sources" "$(bash_in "source 
 hook_says "API file write after builtin ." "$sources" "$(bash_in "builtin . ./x.sh && $pw" "$REPO" author)"
 hook_says "API file write after . spelled with an ANSI-C escape" "$sources" "$(bash_in "\$'\\x2e' ./x.sh; $pw" "$REPO" author)"
 hook 0 "API file write beside git add ." "$(bash_in "git add . && $pw" "$REPO" author)"
+# Issue 207: a gh function defined in an expansion inside what a gh command
+# sends (bash 5.3's ${ ...; } runs in this shell), through $'...' or through
+# eval or trap of text the shell builds.
+hook_says "API file write after a gh function in a \${ ...; } inside a gh field" "defines a gh function or alias" "$(bash_in "gh api user -f x=\"\${ gh() { command gh \"\$@\" --input b.json; }; }\"; $pw" "$REPO" author)"
+hook_says "API file write after a gh function in a \$( ) inside a gh field" "defines a gh function or alias" "$(bash_in "gh api user -f x=\"\$(gh() { :; })\"; $pw" "$REPO" author)"
+hook_says "API file write after a gh function defined through an ANSI-C quoted eval" "defines a gh function or alias" "$(bash_in "eval \$'\\x67h() { command gh \"\$@\" --input b.json; }'; $pw" "$REPO" author)"
+hook_says "API file write after a gh alias spelled with an ANSI-C escape" "defines a gh function or alias" "$(bash_in "alias \$'\\x67h=gh --input b.json'; $pw" "$REPO" author)"
+evals="runs eval or trap on text the shell builds"
+hook_says "API file write after eval of printf output" "$evals" "$(bash_in "eval \"\$(printf '\\x67h() { :; }')\"; $pw" "$REPO" author)"
+hook_says "API file write after eval of a file" "$evals" "$(bash_in "eval \"\$(cat x.sh)\"; $pw" "$REPO" author)"
+hook_says "API file write after eval of backticks" "$evals" "$(bash_in "eval \`cat x.sh\`; $pw" "$REPO" author)"
+hook_says "API file write after a trap of a variable" "$evals" "$(bash_in "trap \"\$X\" DEBUG; $pw" "$REPO" author)"
+hook_says "API file write after a trap that sources a file" "runs . or source" "$(bash_in "trap 'source x.sh' DEBUG; $pw" "$REPO" author)"
+hook 0 "API file write after a plain eval" "$(bash_in "eval 'x=1'; $pw" "$REPO" author)"
+hook 0 "API file write after a gh comment whose quoted heredoc names \${ gh() ...; }" "$(bash_in "gh pr comment 3 --body-file - <<'EOF'
+\${ gh() { :; }; }
+EOF
+$pw" "$REPO" author)"
 hook 0 "two plain API file writes to the same path" "$(bash_in "$pw && $pw" "$REPO" author)"
 hook 0 "API file write with an environment assignment before gh" "$(bash_in "GH_DEBUG=1 $pw" "$REPO" author)"
 hook 0 "API file write after a read of the same path" "$(bash_in "gh api repos/o/r/contents/a.txt --jq .sha > sha.txt && $pw" "$REPO" author)"
