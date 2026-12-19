@@ -1,4 +1,4 @@
-# NNNN: check-copies.sh prints the diff it counts, with pins and line endings left out
+# 0029: check-copies.sh prints the diff it counts, with pins and line endings left out
 
 Date: 2026-12-18
 
