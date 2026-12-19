@@ -1282,6 +1282,7 @@ hook 0 "reviewer adds a detached worktree" "$(bash_in 'git worktree add --detach
 hook 0 "reviewer fetches main and checks the head has it" "$(bash_in 'git fetch origin main && git merge-base --is-ancestor def456 abc123' "$REPO" cold-reviewer)"
 hook 0 "reviewer makes a trial merge tree" "$(bash_in 'git merge-tree --write-tree abc123 def456' "$REPO" cold-reviewer)"
 hook 0 "reviewer wraps the trial merge in a commit no branch points to" "$(bash_in 'git commit-tree 0a1b2c -p abc123 -p def456 -m "review: trial merge"' "$REPO" cold-reviewer)"
+hook 0 "reviewer gives the trial merge commit an identity on the command line" "$(bash_in 'git -c user.name=cold-review -c user.email=cold-review@invalid commit-tree 0a1b2c -p abc123 -p def456 -m "review: trial merge"' "$REPO" cold-reviewer)"
 hook 0 "reviewer fetches the host's trial merge" "$(bash_in 'git fetch origin refs/pull/7/merge' "$REPO" cold-reviewer)"
 hook 2 "reviewer merges main into the checkout" "$(bash_in 'git merge --no-commit def456' "$REPO" cold-reviewer)"
 # REVIEW.md step 4: a plain clone in a scratch folder under the run's work/ folder, checked and removed.
@@ -1401,12 +1402,13 @@ case "$*" in
   *"/reviews"*) cat "$FAKE_GH/reviews.json" ;;
   *compare*behind_by*) cat "$FAKE_GH/behind" ;;
   # main-since.json: the compare of the PR's head with main (main's commits
-  # since the branch point); main-commit-<sha>.json one of those commits.
-  # Missing means the read fails. The caller's --jq applies, as gh does.
+  # since the branch point; a read of one of them is the bare /commits/m<N>
+  # case below). Missing means the read fails. The caller's --jq applies, as
+  # gh does.
   *"compare/abc...main"*)
     expr=""; prev=""
     for a in "$@"; do [ "$prev" != --jq ] || expr=$a; prev=$a; done
-    case "$*" in *compare*) f=main-since.json ;; *) all="$*"; sha=${all#*/commits/}; sha=${sha%% *}; f=main-commit-$sha.json ;; esac
+    f=main-since.json
     [ -f "$FAKE_GH/$f" ] || exit 1
     jq -r "${expr:-.}" "$FAKE_GH/$f" ;;
   *compare*) all="$*"; sha=${all##*...}; sha=${sha%% *}; cat "$FAKE_GH/changes-$sha" 2>/dev/null || echo "[\"$sha\"]" ;;
@@ -1589,6 +1591,23 @@ echo '{"files":[{"filename":"src/new.ts","previous_filename":"src/old.ts"}]}' > 
 moved 0 '^main moved: src/new\.ts' "a renamed file main also changed: warns"
 moved_state; pr_set '.statusCheckRollup[0].conclusion="FAILURE"'; moved 1 '^main moved: src/a\.ts' "the warning prints beside a refusal"
 moved_state; up_to_date "yes [given]"; moved 1 '' "require-up-to-date: yes already asks for the rebase: no warning"
+# Past 20 newer commits the gate reads none of them, and every file main
+# changed since the branch point counts. With no main-commit file a read would
+# fail and silence the warning, so a warning here shows that none ran.
+moved_state; rm -f "$FAKE"/main-commit-*.json
+jq -n '{files: [{filename: "src/a.ts"}, {filename: "docs/b.md"}],
+  commits: [range(1; 22) | {sha: "m\(.)", commit: {committer: {date: "2026-12-01T11:00:00Z"}}}]}' > "$FAKE/main-since.json"
+moved 0 '^main moved: src/a\.ts changed on main' "21 newer commits on main: warns from the compare alone"
+jq '.commits |= .[0:20]' "$FAKE/main-since.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/main-since.json"
+moved 0 '' "20 newer commits on main: each is read, and a failed read silences the warning"
+# More than five shared files: five are named, then "and N more".
+moved_state
+jq -n '[range(1; 8) | {filename: "src/f\(.).ts", status: "modified", changes: 1}]' > "$FAKE/files.json"
+jq -n '{files: [range(1; 8) | {filename: "src/f\(.).ts"}], commits: [{sha: "m2", commit: {committer: {date: "2026-12-01T11:00:00Z"}}}]}' > "$FAKE/main-since.json"
+jq -n '{files: [range(1; 8) | {filename: "src/f\(.).ts"}]}' > "$FAKE/main-commit-m2.json"
+moved 0 '^main moved: src/f1\.ts, src/f2\.ts, src/f3\.ts, src/f4\.ts, src/f5\.ts and 2 more changed on main' "seven shared files: five named and 2 more"
+jq -n '[range(1; 6) | {filename: "src/f\(.).ts", status: "modified", changes: 1}]' > "$FAKE/files.json"
+moved 0 '^main moved: src/f1\.ts, src/f2\.ts, src/f3\.ts, src/f4\.ts, src/f5\.ts changed on main' "exactly five shared files: no and-more suffix"
 rm -f "$FAKE/main-since.json" "$FAKE"/main-commit-*.json
 good_state
 good_state; jq '.isDraft=true' "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"; gate 1 "draft"

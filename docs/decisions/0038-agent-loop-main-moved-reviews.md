@@ -27,6 +27,8 @@ Decision 0007 lets the loop merge a PR that is behind main when its CI passed an
 
 - The reviewer runs tests on the merge result, and on the head too when the merge result fails, so a failing review costs more test time.
 - The warning reads time stamps: it assumes CI ran on the host's merge of the PR with main as main stood when CI started (GitHub Actions' `pull_request` event). CI that runs only on the head is tested against none of main's newer commits, and the warning can miss those. Commits that landed between the CI event and its start can raise a warning CI did cover.
+- The CI start time is the earliest check's `startedAt` on the head. A re-run job reports a new start but still tests the merge it first tested, so main's commits in between can be missed. A commit pushed straight to main carries its local committer date, which can predate CI's start, so it can be missed too.
+- The gate also runs inside the hard-stop hook at every merge, so the compare and up to 20 commit reads add to that hook's time, well inside its timeout.
 - The free reviews let a task take up to two more full reviews than the limit before the human hears of it.
 - `- owns:` lines rest on the parent's reading of the decomposition, and other clones' runs are seen only when the human names them.
 
