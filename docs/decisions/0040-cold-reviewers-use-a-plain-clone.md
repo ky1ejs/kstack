@@ -12,8 +12,8 @@ Two fixes were open: let a reviewer remove a worktree it made under the run's `w
 
 - A reviewer whose checkout isn't at the PR's head makes a plain clone, never a git worktree. The folder is the one whoever started it names (an agent loop names `<run-dir>/work/<task>/review-<n>/`), or else a new temp folder.
 - It runs `mkdir -p <scratch dir>`, then `gh repo clone <owner>/<repo> <scratch dir>/repo -- --branch <head branch>`, as two commands with the folder named in full and passed to the clone, then checks `git -C <scratch dir>/repo rev-parse HEAD` against the head SHA it read, and removes the whole folder with `rm -rf` when it finishes.
-- `fetch-pr.sh` prints `headRepo` (the head's `owner/repo`, null when the fork is gone), so a PR from a fork clones the fork.
-- `hard-stops.sh` keeps its worktree rule as it was, and its hint to a reviewer refused a checkout now points at the clone. For the reviewer it refuses a `git branch` that makes, moves or deletes a branch in the loop's repo or its worktrees, and a clone with no target folder or into a working tree of the repo, so the trial merge's `review-merge` branch and the clone stay in the scratch folder.
+- `fetch-pr.sh` prints `headRepo` (the head's `owner/repo`, null when the fork is gone), so a PR from a fork clones the fork. When it is null, the reviewer clones the base repo and fetches the head from `refs/pull/<number>/head`, which the host keeps after the fork is deleted, names it with a `review-head` branch and clones that beside it.
+- `hard-stops.sh` keeps its worktree rule as it was, and its hint to a reviewer refused a checkout now points at the clone. For the reviewer it refuses a `git branch` that makes, moves or deletes a branch in the loop's repo or its worktrees (one that names its repo with `--git-dir`, `--work-tree`, `GIT_DIR=` or `GIT_WORK_TREE=` counts as the loop's repo), and a clone with no target folder or into a working tree of the repo (a relative target read from the `-C` folder), so the trial merge's `review-merge` branch and the clone stay in the scratch folder.
 
 ## Reason
 
@@ -25,7 +25,7 @@ Two fixes were open: let a reviewer remove a worktree it made under the run's `w
 
 - A clone costs a full fetch per review, where a worktree shared the repo's objects.
 - `--branch` checks out the branch's current head, so a push between the PR read and the clone puts the clone ahead of what was read. The `rev-parse` check catches it, and the reviewer reads the PR again.
-- A PR whose fork was deleted can't be cloned; the reviewer reviews from the diff, as it does when it can't get the code.
+- A PR whose fork was deleted takes a clone of the base repo and a fetch of `refs/pull/<number>/head`, one more step than a live fork. Where the host keeps no such ref, the `rev-parse` check fails and the reviewer reviews from the diff, as it does when it can't get the code.
 
 ## What would reopen it
 
