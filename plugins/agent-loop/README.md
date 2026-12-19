@@ -27,6 +27,7 @@ agent-loop/
     lib.sh
     hard-stops.sh                    pre-tool hook: a short deny list, reviewer limits, merge gate
     branch-rules.sh                  checks the repo host's rules on main, prints a ruleset
+    config-preflight.sh              lists the secrets and variables main's workflows need and the repo lacks
     merge-gate.sh                    every merge check the repo host can show
     review-verdict.sh                the latest loop-review verdict as JSON
     loop-status.sh                   the repo host's part of the STATUS block
@@ -187,6 +188,8 @@ The loop may write CI workflows, so set things up in this order before a goal th
 3. Give the token the loop pushes with permission to write workflows: the `workflow` scope on a classic token, "Workflows: Read and write" on a fine-grained token, or the `workflows` permission on a GitHub App. Without it, the host refuses any push that changes a workflow.
 
 Give the token the loop runs with read access to Actions too: "Actions: Read" on a fine-grained token, or `actions: read` on a GitHub App (a classic token with `repo` has it). The merge gate and `loop-status.sh` read main's workflow runs to tell main's own CI from runs that other events attach to main's latest commit, such as a review gate on `workflow_run`. Without it every run counts, and a cancelled review gate run on main holds every merge.
+
+Intake, and every PR that adds or changes a workflow that runs on main, also run `harness/config-preflight.sh --repo <owner/repo>`: it lists every secret and variable those workflows reference, with each job's environment, and prints the names the repository, its organization or that environment lacks, grouped by where each must be set, so you set them all at once instead of one failed run at a time. It reads names only, never values, and changes nothing. Listing names needs "Secrets: Read", "Variables: Read" and "Environments: Read" on a fine-grained token, or the same read permissions on a GitHub App; without them it exits 2 and intake asks you for them.
 
 The required `loop-review` check is only as strong as the workflows a loop PR can add, since any workflow in the repo posts statuses as GitHub Actions. The hook and the merge gate refuse a workflow change that mentions statuses or check runs, grants a write permission, names `loop-review`, or adds a workflow with no top-level `permissions:`. A workflow already on main with no `permissions:` keeps the repo's default token when the loop edits it, so set the default workflow permissions to read-only in the repo's Actions settings. The checks read text, so a determined workaround can get past them. Where that matters, have a GitHub App post `loop-review` and pin the required check to that App in the ruleset.
 
