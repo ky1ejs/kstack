@@ -3752,6 +3752,23 @@ hook 0 "remove a file named run-id after a cd elsewhere, in a case after time \\
 # after it starts a command.
 hook 2 "remove the run id after a cd, in a case after an escaped backslash and a newline inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; echo \\\\
 case a in a) rm run-id;; esac)")"
+# PR 194 review, round 2: a comment ends at its newline, even after a
+# backslash, and so does a heredoc's body, so the case after either starts a
+# command. A # in quotes opens no comment, so a backslash-newline after it
+# is still deleted.
+hook 2 "remove the run id after a cd, in a case after a comment that ends in a backslash inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; # note \\
+case a in a) rm run-id;; esac)")"
+hook 0 "remove a file named run-id after a cd elsewhere, in a case after a comment that ends in a backslash inside \$( )" "$(bash_in "x=\$(cd /tmp; # note \\
+case a in a) rm run-id;; esac)")"
+hook 2 "remove the run id after a cd, in a case after a comment line that ends in a backslash inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal
+# note \\
+case a in a) rm run-id;; esac)")"
+hook 2 "remove the run id after a cd, in a case after a heredoc whose delimiter ends in a backslash inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; cat <<'E\\'
+b
+E\\
+case a in a) rm run-id;; esac)")"
+hook 2 "remove the run id after a cd, in a case in coproc \\ newline C { } after a quoted # inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; echo \" #\"; coproc \\
+C { case a in a) rm run-id;; esac; }; wait)")"
 # \c takes the low five bits of the byte after it, so a byte such as the
 # first of a UTF-8 character can make a NUL that ends the text; a \U of
 # 0x80000000 or more adds nothing.

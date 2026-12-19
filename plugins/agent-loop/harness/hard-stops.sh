@@ -600,11 +600,14 @@ function kw(s, n, j, w,   e) {
 # deletes a backslash-newline before it reads words, so coproc \ then a
 # newline then C reads as coproc C); the index of the first other character,
 # b or less when there is none. A newline after an even run of backslashes
-# is a real one, and stays.
+# is a real one, and stays. So is one that ends a comment (a backslash
+# there is part of the comment) or the body of a heredoc: closer marks those
+# in CMT as it reads past them, before it calls cmdpos after them.
 function back(s, k, b,   i) {
   while (k > b) {
     if (substr(s, k, 1) ~ /[ \t]/) { k--; continue }
     if (substr(s, k, 1) != "\n") break
+    if (CMT[k]) break
     i = k - 1
     while (i > b && substr(s, i, 1) == "\\") i--
     if ((k - 1 - i) % 2 == 0) break
@@ -688,7 +691,7 @@ function closer(s, n, j,   op, cl, depth, dq, ch, k, b, ar, nh, hl, hd, cs, cm, 
     }
     if (ch == "#" && op == "(" && j > b + 1 && substr(s, j - 1, 1) ~ /[ \t\n;&|(]/) {
       k = index(substr(s, j), "\n"); if (!k) return 0
-      j += k - 1; continue
+      j += k - 1; CMT[j] = 1; continue
     }
     if (op == "(" && !ar) {
       # A heredoc: note its delimiter, and at the end of the line skip its
@@ -722,7 +725,7 @@ function closer(s, n, j,   op, cl, depth, dq, ch, k, b, ar, nh, hl, hd, cs, cm, 
             if (hd[k]) sub(/^\t+/, "", line)
           } while (line != hl[k])
         }
-        nh = 0; continue
+        CMT[j - 1] = 1; nh = 0; continue
       }
       # case: from in, each pattern up to its ) (after an optional (), then
       # its commands up to ;; ;& or ;;&, until esac.
