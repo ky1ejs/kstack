@@ -5,7 +5,8 @@ documented inputs from the outside world: GitHub's API, and each agent's hook
 input. The plugins' own tests (`plugins/*/tests/`) check the scripts against
 hand-written fakes; these check them against what the outside world actually
 sends, so a fake that drifted from reality can't hide a bug. CI runs them on
-every pull request. They call no model and need only bash, git and jq.
+each pull request that changes a file they read (see AGENTS.md). They call no
+model and need only bash, git and jq.
 
 ```sh
 evals/run.sh

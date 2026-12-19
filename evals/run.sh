@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Runs every eval suite and fails if any fails. CI runs it on every pull request.
+# Runs every eval suite and fails if any fails. CI runs it when a pull request
+# changes a file the evals read (see AGENTS.md).
 #
 #   evals/run.sh            all suites
 #   evals/run.sh <suite>    one suite: merge-gate, review-rounds or hook-inputs
