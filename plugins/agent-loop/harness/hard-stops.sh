@@ -600,28 +600,61 @@ function tick(s, n, j,   q) {
   while (j <= n && substr(s, j, 1) != q) { if (substr(s, j, 1) == "\\") j++; j++ }
   return j > n ? 0 : j
 }
-# kw: the word at j is w, standing alone.
-function kw(s, n, j, w,   e) {
-  if (substr(s, j, length(w)) != w) return 0
-  if (j > 1 && substr(s, j - 1, 1) !~ /[ \t\n;&|()]/) return 0
-  e = j + length(w)
-  return e > n || substr(s, e, 1) ~ /[ \t\n;&|()]/
+# kw: the word at j is w, standing alone, read as the shell reads it, with
+# its backslash-newlines deleted (ca\ then a newline then se is case); the
+# index just past it, 0 when it is not w.
+function kw(s, n, j, w,   i, e) {
+  e = prevc(s, j, 0)
+  if (e >= 1 && substr(s, e, 1) !~ /[ \t\n;&|()]/) return 0
+  e = j
+  for (i = 1; i <= length(w); i++) {
+    while (substr(s, e, 2) == "\\\n") e += 2
+    if (substr(s, e, 1) != substr(w, i, 1)) return 0
+    e++
+  }
+  while (substr(s, e, 2) == "\\\n") e += 2
+  return (e > n || substr(s, e, 1) ~ /[ \t\n;&|()]/) ? e : 0
+}
+# joined: the newline at k is one the shell deletes along with the backslash
+# before it. A newline after an even run of backslashes is a real one. So is
+# one that ends a comment (a backslash there is part of the comment) or the
+# body of a heredoc: closer marks those in CMT as it reads past them, before
+# it looks back over them.
+function joined(s, k, b,   i) {
+  if (substr(s, k, 1) != "\n" || CMT[k]) return 0
+  i = k - 1
+  while (i > b && substr(s, i, 1) == "\\") i--
+  return (k - 1 - i) % 2
+}
+# prevc: the index of the character before j, past the backslash-newlines
+# the shell deletes; b when there is none.
+function prevc(s, j, b,   k) {
+  k = j - 1
+  while (k > b && joined(s, k, b)) k -= 2
+  return k
+}
+# wordback: the word that ends at e, read back to a blank, a real newline, an
+# operator or b, with its backslash-newlines deleted (co\ then a newline
+# then proc is coproc); WB_K is the index before its first character.
+function wordback(s, e, b,   k, w, c) {
+  k = e; w = ""
+  while (k > b) {
+    if (joined(s, k, b)) { k -= 2; continue }
+    c = substr(s, k, 1)
+    if (c ~ /[ \t\n;&|()]/) break
+    w = c w; k--
+  }
+  WB_K = k
+  return w
 }
 # back: from k, step back past blanks and backslash-newlines (the shell
 # deletes a backslash-newline before it reads words, so coproc \ then a
-# newline then C reads as coproc C); the index of the first other character,
-# b or less when there is none. A newline after an even run of backslashes
-# is a real one, and stays. So is one that ends a comment (a backslash
-# there is part of the comment) or the body of a heredoc: closer marks those
-# in CMT as it reads past them, before it calls cmdpos after them.
-function back(s, k, b,   i) {
+# newline then C reads as coproc C; see joined); the index of the first
+# other character, b or less when there is none.
+function back(s, k, b) {
   while (k > b) {
     if (substr(s, k, 1) ~ /[ \t]/) { k--; continue }
-    if (substr(s, k, 1) != "\n") break
-    if (CMT[k]) break
-    i = k - 1
-    while (i > b && substr(s, i, 1) == "\\") i--
-    if ((k - 1 - i) % 2 == 0) break
+    if (!joined(s, k, b)) break
     k -= 2
   }
   return k
@@ -641,22 +674,15 @@ function cmdpos(s, j, b, cs,   k, e, c, w) {
   if (c == ")") {
     k = back(s, k - 1, b)
     if (k <= b || substr(s, k, 1) != "(") return 0
-    k = back(s, k - 1, b)
-    e = k
-    while (k > b && substr(s, k, 1) !~ /[ \t\n;&|()]/) k--
-    if (e == k) return 0
+    if (wordback(s, back(s, k - 1, b), b) == "") return 0
+    k = WB_K
     return cmdpos(s, k + 1, b, cs) || fname(s, k + 1, b, cs)
   }
-  e = k
-  while (k > b && substr(s, k, 1) !~ /[ \t\n;&|()]/) k--
-  w = substr(s, k + 1, e - k)
+  w = wordback(s, k, b); k = WB_K
   if (fname(s, k + 1, b, cs)) return 1
   if (w == "-p") {
-    e = back(s, k, b)
-    k = e
-    while (k > b && substr(s, k, 1) !~ /[ \t\n;&|()]/) k--
-    if (substr(s, k + 1, e - k) != "time") return 0
-    w = "time"
+    if (wordback(s, back(s, k, b), b) != "time") return 0
+    k = WB_K; w = "time"
   }
   # then, do, else and elif count wherever they stand, since the shell reads
   # them as keywords straight after a compound command too: (...) then,
@@ -668,18 +694,14 @@ function cmdpos(s, j, b, cs,   k, e, c, w) {
   # starts a command when coproc does.
   e = back(s, k, b)
   if (e == k || e <= b) return 0
-  k = e
-  while (k > b && substr(s, k, 1) !~ /[ \t\n;&|()]/) k--
-  return substr(s, k + 1, e - k) == "coproc" && cmdpos(s, k + 1, b, cs)
+  return wordback(s, e, b) == "coproc" && cmdpos(s, WB_K + 1, b, cs)
 }
 # fname: the word at j follows the keyword function, and that keyword starts
 # a command, so the word is the name of a function being defined.
-function fname(s, j, b, cs,   k, e) {
+function fname(s, j, b, cs,   k) {
   k = back(s, j - 1, b)
   if (k == j - 1 || k <= b) return 0
-  e = k
-  while (k > b && substr(s, k, 1) !~ /[ \t\n;&|()]/) k--
-  return substr(s, k + 1, e - k) == "function" && cmdpos(s, k + 1, b, cs)
+  return wordback(s, k, b) == "function" && cmdpos(s, WB_K + 1, b, cs)
 }
 function closer(s, n, j,   op, cl, depth, dq, ch, k, b, ar, nh, hl, hd, cs, cm, cd, ps, w, e, line) {
   op = substr(s, j, 1); cl = (op == "(") ? ")" : "}"; depth = 0; dq = 0; b = j
@@ -700,7 +722,10 @@ function closer(s, n, j,   op, cl, depth, dq, ch, k, b, ar, nh, hl, hd, cs, cm, 
       k = index(substr(s, j + 1), "\047"); if (!k) return 0
       j += k + 1; continue
     }
-    if (ch == "#" && op == "(" && j > b + 1 && substr(s, j - 1, 1) ~ /[ \t\n;&|(]/) {
+    # A # opens a comment at the start of a word: after a blank, an
+    # operator or the ( itself, past any backslash-newline (echo a\ then a
+    # newline then #b is echo a#b).
+    if (ch == "#" && op == "(" && substr(s, prevc(s, j, b), 1) ~ /[ \t\n;&|(]/) {
       k = index(substr(s, j), "\n"); if (!k) return 0
       j += k - 1; CMT[j] = 1; continue
     }
@@ -742,7 +767,7 @@ function closer(s, n, j,   op, cl, depth, dq, ch, k, b, ar, nh, hl, hd, cs, cm, 
       # its commands up to ;; ;& or ;;&, until esac.
       if (cs && cm[cs] == "p" && ps) {
         if (ch == " " || ch == "\t" || ch == "\n") { j++; continue }
-        if (kw(s, n, j, "esac")) { cs--; j += 4; continue }
+        if ((k = kw(s, n, j, "esac"))) { cs--; j = k; continue }
         ps = 0
         if (ch == "(") { j++; continue }
       }
@@ -752,10 +777,10 @@ function closer(s, n, j,   op, cl, depth, dq, ch, k, b, ar, nh, hl, hd, cs, cm, 
           j += 2; if (substr(s, j, 1) == "&") j++
           cm[cs] = "p"; ps = 1; continue
         }
-        if (kw(s, n, j, "esac") && cmdpos(s, j, b, cs)) { cs--; j += 4; continue }
+        if ((k = kw(s, n, j, "esac")) && cmdpos(s, j, b, cs)) { cs--; j = k; continue }
       }
-      if (cs && cm[cs] == "w" && kw(s, n, j, "in")) { cm[cs] = "p"; ps = 1; j += 2; continue }
-      if (kw(s, n, j, "case") && cmdpos(s, j, b, cs)) { cs++; cm[cs] = "w"; cd[cs] = depth; j += 4; continue }
+      if (cs && cm[cs] == "w" && (k = kw(s, n, j, "in"))) { cm[cs] = "p"; ps = 1; j = k; continue }
+      if ((k = kw(s, n, j, "case")) && cmdpos(s, j, b, cs)) { cs++; cm[cs] = "w"; cd[cs] = depth; j = k; continue }
     }
     if (ch == op) depth++
     else if (ch == cl) { depth--; if (depth == 0) return j }
