@@ -161,8 +161,10 @@ EOF_NEXT
   # .outputs.<name> they read, and calls to a workflow or action in this repo
   # (read in their own right) are dropped, because a job, step, output or
   # action called dead-code isn't a checker.
+  # Each file ends with a newline, so one with no final newline doesn't glue
+  # onto the next file's first line.
   WF=$(printf '%s\n' "$READ" | while IFS= read -r w; do
-    [ -n "$w" ] && tr -d '\r' <"$w"
+    [ -n "$w" ] && { tr -d '\r' <"$w"; echo; }
   done | awk '
     # strip <line> <quotes>: the line up to its comment. With quotes set, a
     # quote opens only at the start of a word (after a space, :, =, a bracket

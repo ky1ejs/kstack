@@ -2,6 +2,8 @@
 
 Date: 2026-12-13
 
+The printed diff command is superseded by [0029](0029-check-copies-prints-the-diff-it-counts.md): `check-copies.sh` prints the diff it counted instead.
+
 ## Context
 
 The engineering plugin's rules reach a repo by reference, but two kinds of thing are copied in:
