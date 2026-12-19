@@ -3018,25 +3018,39 @@ TREES_EOF
 # clones stay out of the loop's repo. A branch it makes, moves or deletes must
 # be in a clone of its own, named with git -C <full path>; a clone must name its
 # target folder, outside every working tree of the repo (the run's work/ folder
-# is in the git folder, so it passes).
+# is in the git folder, so it passes). A branch write that names its repo
+# another way (--git-dir, --work-tree, GIT_DIR=, GIT_WORK_TREE=) is read as the
+# loop's repo, whatever -C says, and a clone's relative target is read from the
+# -C folder, where git puts it.
 check_reviewer_places() {
-  local rws=$1 w prev="" after="" sub="" target="" dash=0 n=0 write=0 list=0 repo="" common skip=0
-  # git [-C <dir>]... branch|clone ...
+  local rws=$1 w prev="" after="" sub="" target="" dash=0 n=0 write=0 list=0 repo="" cdir="" pinned=0 common skip=0
+  # [GIT_DIR=<dir>] git [-C <dir>] [--git-dir <dir>]... branch|clone ...
   if has_word 'git|.*/git' "$rws"; then
     for w in $rws; do
-      if [ -z "$after" ]; then case "$w" in git|*/git) after=git ;; esac; continue; fi
-      if [ -z "$sub" ]; then
-        if [ "$skip" = 1 ]; then skip=0; [ "$prev" = -C ] && case "$w" in /*) repo=$w ;; *) repo="${repo:+$repo/}$w" ;; esac; prev=""; continue; fi
+      if [ -z "$after" ]; then
         case "$w" in
-          -C|-c) skip=1; prev=$w ;;
-          --git-dir|--git-dir=*|--work-tree|--work-tree=*) repo='$' ;;
+          git|*/git) after=git ;;
+          GIT_DIR=*|GIT_WORK_TREE=*|GIT_COMMON_DIR=*) pinned=1 ;;
+        esac
+        continue
+      fi
+      if [ -z "$sub" ]; then
+        if [ "$skip" = 1 ]; then skip=0; [ "$prev" = -C ] && case "$w" in /*) cdir=$w ;; *) cdir="${cdir:+$cdir/}$w" ;; esac; prev=""; continue; fi
+        case "$w" in
+          -C|-c|--git-dir|--work-tree) skip=1; prev=$w ;;
+          --git-dir=*|--work-tree=*) ;;
           -*) ;;
           *) sub=$w ;;
         esac
+        case "$w" in --git-dir|--git-dir=*|--work-tree|--work-tree=*) pinned=1 ;; esac
         continue
       fi
       case "$sub" in
         branch)
+          if [ "$skip" = 1 ]; then skip=0; continue; fi
+          case "$w" in
+            --sort|--format) list=1; skip=1; continue ;;
+          esac
           case "$w" in
             -d|-D|--delete|-m|-M|--move|-c|-C|--copy|-f|--force|-u|--set-upstream-to|--set-upstream-to=*|--unset-upstream|--edit-description|-t|--track|--track=*|--no-track|--create-reflog) write=1 ;;
             -l|--list|--contains|--no-contains|--merged|--no-merged|--points-at|--sort|--format) list=1 ;;
@@ -3057,6 +3071,7 @@ check_reviewer_places() {
         *) break ;;
       esac
     done
+    if [ "$pinned" = 1 ]; then repo='$'; else repo=$cdir; fi
     if [ "$sub" = branch ] && { [ "$write" = 1 ] || { [ "$n" -gt 0 ] && [ "$list" = 0 ]; }; }; then
       case "$repo" in
         *'$'*|*'`'*|*'*'*|*'?'*) common=$COMMON ;;
@@ -3096,7 +3111,15 @@ check_reviewer_places() {
   case "$target" in
     *'$'*|*'`'*|*'*'*|*'?'*|\~*) al_add_reason "The cold reviewer only comments: a clone whose target folder the hard stops can't read. Name the scratch folder in full."; return ;;
     /*) ;;
-    *) if [ "$MOVES" = 1 ]; then al_add_reason "The cold reviewer only comments: a clone into a relative folder after cd. Name the scratch folder in full."; return; fi ;;
+    *)
+      if [ "$MOVES" = 1 ]; then al_add_reason "The cold reviewer only comments: a clone into a relative folder after cd. Name the scratch folder in full."; return; fi
+      # git -C <dir> clone <url> <relative>: git puts it under <dir>.
+      if [ -n "$cdir" ]; then
+        case "$cdir" in
+          *'$'*|*'`'*|*'*'*|*'?'*|\~*) al_add_reason "The cold reviewer only comments: a clone whose target folder the hard stops can't read. Name the scratch folder in full."; return ;;
+        esac
+        target="$cdir/$target"
+      fi ;;
   esac
   if in_loop_tree "$(abs_path "$target")"; then
     al_add_reason "The cold reviewer only comments: a clone into the repo's working tree ($target). Clone into your scratch folder, outside the repo, as REVIEW.md step 4 says."
