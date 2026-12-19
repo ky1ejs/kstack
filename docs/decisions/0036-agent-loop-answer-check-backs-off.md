@@ -1,4 +1,4 @@
-# NNNN: The agent loop's check for answers backs off while it finds nothing
+# 0036: The agent loop's check for answers backs off while it finds nothing
 
 Date: 2026-12-18
 
