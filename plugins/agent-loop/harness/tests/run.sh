@@ -4041,13 +4041,20 @@ chmod +x "$OC/bin/curl"
 export OC
 oc_calls() { rm -f "$OC"/n "$OC"/argv.* "$OC"/config.* "$OC"/req.* "$OC"/resp.* "$OC"/code.* "$OC"/fail.*; }
 oc_reset() { oc_calls; rm -f "$WORK/orca.cursor"; }
-saved_cursor() { cut -d' ' -f1 "${1:-$WORK/orca.cursor}" 2>&1; }
+saved_cursor() { head -n 1 "${1:-$WORK/orca.cursor}" 2>&1 | cut -d' ' -f1; }
 # feed <n> <cursor> <events JSON> [hasMore] [missedEvents]
 feed() {
   jq -cn --arg c "$2" --argjson e "$3" --argjson h "${4:-false}" --argjson m "${5:-false}" \
     '{data: {changes: {events: $e, cursor: $c, hasMore: $h, missedEvents: $m}}}' > "$OC/resp.$1"
 }
-ev() { jq -cn --arg c "$1" --arg e "$2" --arg d "${3:-}" '{cursor: $c, event: $e, occurredAt: "2026-12-19T01:00:00.000Z", taskId: null, projectId: "p1", decisionId: (if $d == "" then null else $d end)}'; }
+ev() { jq -cn --arg c "$1" --arg e "$2" --arg d "${3:-}" '{cursor: $c, event: $e, occurredAt: "2026-12-19T01:00:00.000Z", taskId: null, projectId: "p1", decisionId: (if $d == "" then null else $d end), data: "{}"}'; }
+# dev <cursor> <EVENT> <decision> <seconds> [author label]: an event about a
+# decision at 01:00:<seconds>; a comment's data carries its author label.
+dev() {
+  jq -cn --arg c "$1" --arg e "$2" --arg d "$3" --arg s "$4" --arg l "${5:-}" \
+    '{cursor: $c, event: $e, occurredAt: "2026-12-19T01:00:\($s).000Z", taskId: null, projectId: null, decisionId: $d,
+      data: ({id: "x\($c)", decisionId: $d, authorLabel: (if $l == "" then null else $l end)} | tojson)}'
+}
 # orcaw <dir> [args...]: runs the script from <dir> with the fake curl, a token, no waiting.
 orcaw() {
   local dir=$1
@@ -4088,13 +4095,49 @@ else bad "orca-wait-changes: carries on from the saved cursor, whatever the orde
 
 # A cursor saved for other filters, or another workspace, isn't used: it has
 # moved past events those filters skipped.
-for other in "ws1 --task t1 --project p1 --decision d9" "ws2 --task t1 --project p1" "ws1 --task t1 --project p1 --event TASK_CHANGED"; do
-  seed 5 ws1 --task t1 --project p1; feed 1 30 '[]'
+for other in "ws1 --task t1 --project p1 --decision d9" "ws2 --task t1 --project p1" "ws1 --task t1 --project p1 --event TASK_CHANGED|--event DECISION_CHANGED" "ws1 --task t1 --project p1|--event TASK_CHANGED"; do
+  # After a "|", what the saved wait also had.
+  case "$other" in *"|"*) also=${other#*|}; other=${other%|*} ;; *) also="" ;; esac
+  # shellcheck disable=SC2086 # split on purpose
+  seed 5 ws1 --task t1 --project p1 $also; feed 1 30 '[]'
   # shellcheck disable=SC2086 # split on purpose
   out=$(OW_TIMEOUT=0 orcaw "$WORK" $other); code=$?
   if [ "$code" = 3 ] && jq -e '.variables.after == null' "$OC/req.1.json" >/dev/null && [ "$(saved_cursor)" = 30 ]; then ok
-  else bad "orca-wait-changes: '$other' starts from Orca's current cursor, not one saved for other filters (exit $code)" "$out; $(cat "$OC/req.1.json")"; fi
+  else bad "orca-wait-changes: '$other' after '$also' starts from Orca's current cursor, not one saved for other filters (exit $code)" "$out; $(cat "$OC/req.1.json")"; fi
 done
+
+# The order of the IDs doesn't matter, in a cursor file of the current form or
+# in one an earlier version wrote, which holds only the first line.
+for form in current first-line; do
+  seed 5 ws1 --decision d1 --decision d2 --decision d3; feed 1 7 '[]'
+  if [ "$form" = first-line ]; then head -n 1 "$WORK/orca.cursor" > "$WORK/orca.cursor.1" && mv "$WORK/orca.cursor.1" "$WORK/orca.cursor"; fi
+  out=$(OW_TIMEOUT=0 orcaw "$WORK" ws1 --decision d3 --decision d1 --decision d2); code=$?
+  if [ "$code" = 3 ] && jq -e '.variables.after == "5" and .variables.decisionIds == ["d3","d1","d2"]' "$OC/req.1.json" >/dev/null; then ok
+  else bad "orca-wait-changes: IDs in another order carry on from the saved cursor ($form)" "$out; $(cat "$OC/req.1.json")"; fi
+done
+
+# A list that only shrinks keeps the cursor: whatever it matches, the larger
+# list matched too. The file then holds the smaller list, so growing it again
+# starts afresh.
+for smaller in "--decision d2" "--task t1" "--decision d1 --decision d2 --event COMMENT_ADDED"; do
+  seed 5 ws1 --decision d1 --decision d2 --task t1; feed 1 7 '[]'
+  # shellcheck disable=SC2086 # split on purpose
+  out=$(OW_TIMEOUT=0 orcaw "$WORK" ws1 $smaller); code=$?
+  if [ "$code" = 3 ] && jq -e '.variables.after == "5"' "$OC/req.1.json" >/dev/null && [ "$(saved_cursor)" = 7 ]; then ok
+  else bad "orca-wait-changes: '$smaller' is part of the saved list and carries on from its cursor (exit $code)" "$out; $(cat "$OC/req.1.json")"; fi
+done
+seed 5 ws1 --decision d1 --event DECISION_CHANGED --event COMMENT_ADDED; feed 1 7 '[]'
+out=$(OW_TIMEOUT=0 orcaw "$WORK" ws1 --decision d1 --event COMMENT_ADDED); code=$?
+if [ "$code" = 3 ] && jq -e '.variables.after == "5"' "$OC/req.1.json" >/dev/null; then ok
+else bad "orca-wait-changes: fewer event types carry on from the saved cursor (exit $code)" "$out; $(cat "$OC/req.1.json")"; fi
+oc_calls; feed 1 9 '[]'
+out=$(OW_TIMEOUT=0 orcaw "$WORK" ws1 --decision d1 --event COMMENT_ADDED --event DECISION_CHANGED); code=$?
+if [ "$code" = 3 ] && jq -e '.variables.after == null' "$OC/req.1.json" >/dev/null; then ok
+else bad "orca-wait-changes: after a smaller list, the larger one starts afresh (exit $code)" "$out; $(cat "$OC/req.1.json")"; fi
+seed 5 ws1 --decision d1 --decision d2; printf '5 0\nnot json\n' > "$WORK/orca.cursor"; feed 1 7 '[]'
+out=$(OW_TIMEOUT=0 orcaw "$WORK" ws1 --decision d1); code=$?
+if [ "$code" = 3 ] && jq -e '.variables.after == null' "$OC/req.1.json" >/dev/null; then ok
+else bad "orca-wait-changes: a cursor file it can't read starts afresh (exit $code)" "$out; $(cat "$OC/req.1.json")"; fi
 
 # hasMore reads on at once and reports every event.
 seed 5 ws1 --decision d1 --decision d2; feed 1 8 "[$(ev 6 COMMENT_ADDED d1),$(ev 8 DECISION_CHANGED d1)]" true; feed 2 9 "[$(ev 9 DECISION_CHANGED d2)]"
@@ -4102,6 +4145,41 @@ out=$(OW_TIMEOUT=0 orcaw "$WORK" ws1 --decision d1 --decision d2); code=$?
 ocheck "$code" 0 "$out" '^orca ws1 changed 3 at 9$' "hasMore reads on before it reports"
 if [ "$(printf '%s\n' "$out" | grep -c '^event ')" = 3 ] && jq -e '.variables.after == "8"' "$OC/req.2.json" >/dev/null; then ok
 else bad "orca-wait-changes: every page's events are printed, the next page after the last cursor" "$out"; fi
+
+# --ignore-author-label skips those comments and the changed event each one
+# recorded just before it, at the same time, and waits on past them.
+LOOPC="$(dev 11 DECISION_CHANGED d1 05),$(dev 12 COMMENT_ADDED d1 05 '[loop]')"
+oc_reset; feed 1 10 '[]'; feed 2 12 "[$LOOPC]"; feed 3 14 "[$(dev 13 DECISION_CHANGED d1 09),$(dev 14 COMMENT_ADDED d1 09)]"
+out=$(orcaw "$WORK" ws1 --decision d1 --ignore-author-label '[loop]'); code=$?
+ocheck "$code" 0 "$out" '^orca ws1 changed 2 at 14$' "the loop's own comment doesn't end the wait; the next one does"
+if ! printf '%s\n' "$out" | grep -qE '^event 1[12] ' && printf '%s\n' "$out" | grep -q '^event 14 COMMENT_ADDED' \
+  && jq -e '.variables.after == "12"' "$OC/req.3.json" >/dev/null && [ "$(saved_cursor)" = 14 ]; then ok
+else bad "orca-wait-changes: the skipped events aren't printed, and the next read is after them" "$out"; fi
+oc_reset; feed 1 10 '[]'; feed 2 12 "[$(dev 11 DECISION_CHANGED d1 04),$(dev 12 COMMENT_ADDED d1 05 '[loop]')]"
+out=$(orcaw "$WORK" ws1 --decision d1 --ignore-author-label '[loop]'); code=$?
+ocheck "$code" 0 "$out" '^orca ws1 changed 1 at 12$' "a change the comment didn't record still ends the wait"
+ocheck "$code" 0 "$out" '^event 11 DECISION_CHANGED ' "it prints the change, not the comment"
+oc_reset; feed 1 10 '[]'; feed 2 13 "[$(dev 11 DECISION_CHANGED d2 05),$(dev 12 DECISION_CHANGED d1 05),$(dev 13 COMMENT_ADDED d1 05 '[human]')]"
+out=$(orcaw "$WORK" ws1 --decision d1 --decision d2 --ignore-author-label '[loop]'); code=$?
+ocheck "$code" 0 "$out" '^orca ws1 changed 3 at 13$' "another author's comment ends the wait"
+# A comment whose data is JSON but not an object has no author label to
+# match: it is printed, never dropped.
+for data in '"x"' '[1]' '1'; do
+  oc_reset; feed 1 10 '[]'
+  feed 2 11 "[$(dev 11 COMMENT_ADDED d1 05 | jq -c --arg d "$data" '.data = $d')]"
+  out=$(orcaw "$WORK" ws1 --decision d1 --ignore-author-label '[loop]'); code=$?
+  ocheck "$code" 0 "$out" '^event 11 COMMENT_ADDED ' "a comment with data $data is printed"
+done
+oc_reset; feed 1 10 '[]'; feed 2 12 "[$LOOPC]"
+out=$(orcaw "$WORK" ws1 --decision d1); code=$?
+ocheck "$code" 0 "$out" '^orca ws1 changed 2 at 12$' "without --ignore-author-label, the loop's comment ends the wait"
+seed 10 ws1 --decision d1; feed 1 12 "[$LOOPC]"
+out=$(OW_TIMEOUT=0 orcaw "$WORK" ws1 --decision d1 --ignore-author-label '[loop]'); code=$?
+ocheck "$code" 3 "$out" '^orca ws1 no change after 0m at 12$' "only skipped comments: the time runs out"
+if [ "$(saved_cursor)" = 12 ]; then ok; else bad "orca-wait-changes: the skipped comments' cursor is saved" "$(cat "$WORK/orca.cursor")"; fi
+oc_reset; feed 1 10 '[]'; feed 2 12 "[$LOOPC]" false true
+out=$(orcaw "$WORK" ws1 --decision d1 --ignore-author-label '[loop]'); code=$?
+ocheck "$code" 1 "$out" '^orca ws1 missed events at 12$' "missed events still exit 1 with only skipped comments"
 
 # Missed events: the items need reading again.
 seed 5 ws1 --decision d1; feed 1 40 "[$(ev 39 DECISION_CHANGED d1)]" false true
@@ -4138,7 +4216,7 @@ out=$(AGENT_LOOP_ORCA_CURSOR='' orcaw "$REPO" ws1 --decision d1); code=$?
 ocheck "$code" 0 "$out" '^orca ws1 changed 1 at 21$' "a change ends the wait in a run"
 if [ "$(saved_cursor "$RUN/orca-changes.cursor")" = 21 ] && tail -n 1 "$RUN/events.jsonl" | jq -e '.event == "orca_wait" and .result == "orca ws1 changed 1 at 21"' >/dev/null; then ok
 else bad "orca-wait-changes: the run folder holds the cursor and the event log the end" "$(ls "$RUN"; tail -n 1 "$RUN/events.jsonl")"; fi
-hook 0 "running the Orca wait in a run" "$(bash_in "$OW ws1 --decision d1 --event DECISION_CHANGED")"
+hook 0 "running the Orca wait in a run" "$(bash_in "$OW ws1 --decision d1 --event DECISION_CHANGED --event COMMENT_ADDED --ignore-author-label '[loop]'")"
 
 # Usage errors.
 for args in "" "--decision d1" "ws1" "ws1 --decision" "ws1 --decision d1 --event decision_changed" "ws1 --bogus x"; do
