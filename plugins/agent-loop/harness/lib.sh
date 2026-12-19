@@ -228,8 +228,10 @@ al_settings() {
 # labeller then shows on main, often cancelled by its own concurrency group.
 # Those runs say nothing about main's code, so a GitHub Actions run counts
 # only when its event is push, schedule, workflow_dispatch or
-# repository_dispatch. Runs from other apps, and Actions runs whose event
-# can't be found, always count. Also left out:
+# repository_dispatch. Runs with the event "dynamic" come from setups the host
+# manages, such as code scanning's default setup, not the repo's workflows, so
+# they don't count either (issue 63). Runs from other apps, and Actions runs
+# whose event can't be found, always count. Also left out:
 #   - checks named by "- ignore-main-check: <name>" lines in GOAL.md
 #   - a cancelled run, when a counted run of the same name finished later on
 #     the same commit and passed

@@ -1222,9 +1222,27 @@ cat > "$FAKE/bin/gh" <<'GH'
 #!/usr/bin/env bash
 # Answers from files in $FAKE_GH: pr.json, reviews.json (REST reviews), behind, main-runs.json,
 # main-workflow-runs.json (main's Actions runs; missing means the read fails),
-# main-status (failing status contexts on main, one per line), threads. With --paginate,
+# main-status (failing status contexts on main, one per line), threads, and the
+# others named beside their cases below. JSON responses go through the caller's
+# --jq, as gh's do (jq_out). With --paginate,
 # main-runs-2.json, main-workflow-runs-2.json and main-status-2 are the second pages.
 [ -z "${FAKE_GH_LOG:-}" ] || printf '%s\n' "$*" >> "$FAKE_GH_LOG"
+args=("$@")
+# jq_out <file>...: prints each recorded response through the caller's --jq,
+# as gh does: a string prints raw, null as an empty line, anything else as
+# compact JSON. With no --jq, the body prints as it is.
+jq_out() {
+  local expr="" prev="" a f
+  for a in "${args[@]}"; do
+    case "$prev" in --jq|-q) expr=$a ;; esac
+    case "$a" in --jq=*) expr=${a#--jq=} ;; esac
+    prev=$a
+  done
+  for f in "$@"; do
+    if [ -z "$expr" ]; then cat "$f"; continue; fi
+    jq -r "($expr) | if type == \"string\" then . elif type == \"null\" then \"\" else tojson end" "$f" || return 1
+  done
+}
 # changes-<sha> files hold a commit's changes against the base (head: changes-abc).
 case "$*" in
   # A re-read of mergeability answers from mergeable-again when it exists.
@@ -1239,26 +1257,19 @@ case "$*" in
   *"/reviews"*) cat "$FAKE_GH/reviews.json" ;;
   *compare*behind_by*) cat "$FAKE_GH/behind" ;;
   *compare*) all="$*"; sha=${all##*...}; sha=${sha%% *}; cat "$FAKE_GH/changes-$sha" 2>/dev/null || echo "[\"$sha\"]" ;;
-  # The PR whose merge made main's latest commit: merged-pr says there is one,
-  # and pr-runs.json holds its check runs (head sha "prhead").
-  *"commits/prhead/check-runs"*)
-    expr=""; prev=""
-    for a in "$@"; do [ "$prev" != --jq ] || expr=$a; prev=$a; done
-    [ -f "$FAKE_GH/pr-runs.json" ] || exit 1
-    jq -rc "${expr:-.}" "$FAKE_GH/pr-runs.json" ;;
-  *"commits/prhead/status"*) : ;;
-  *check-runs*|*actions/runs*)
-    # Applies the caller's --jq to each page, as gh does.
-    expr=""; prev=""
-    for a in "$@"; do [ "$prev" != --jq ] || expr=$a; prev=$a; done
+  # Another commit's check runs, such as those of the head of the PR whose
+  # merge made main's latest commit (pulls-<sha>.json, below): runs-<sha>.json,
+  # missing means the read fails. Its statuses are none.
+  *"/commits/main/check-runs"*|*actions/runs*)
     case "$*" in *check-runs*) base=main-runs ;; *) base=main-workflow-runs ;; esac
     [ -f "$FAKE_GH/$base.json" ] || { echo "fake gh: no $base.json" >&2; exit 1; }
     pages=("$FAKE_GH/$base.json")
     case "$*" in *--paginate*) [ ! -f "$FAKE_GH/$base-2.json" ] || pages+=("$FAKE_GH/$base-2.json") ;; esac
-    for page in "${pages[@]}"; do
-      jq -c "${expr:-.}" "$page" || exit 1
-    done ;;
-  *"/status"*)
+    jq_out "${pages[@]}" || exit 1 ;;
+  *"/commits/"*"/check-runs"*) all="$*"; sha=${all#*/commits/}; sha=${sha%%/*}
+    [ -f "$FAKE_GH/runs-$sha.json" ] || exit 1
+    jq_out "$FAKE_GH/runs-$sha.json" || exit 1 ;;
+  *"/commits/"*"/status"*) case "$*" in *"/commits/main/status"*) ;; *) exit 0 ;; esac
     # A line with no state is a failing context.
     { cat "$FAKE_GH/main-status"
       case "$*" in *--paginate*) [ ! -f "$FAKE_GH/main-status-2" ] || cat "$FAKE_GH/main-status-2" ;; esac
@@ -1268,14 +1279,21 @@ case "$*" in
   # main-rules-2.json is the second page.
   *"/rules/branches/"*) [ -f "$FAKE_GH/main-rules.json" ] || { echo '{"message":"Not Found"}'; exit 1; }; cat "$FAKE_GH/main-rules.json"
     case "$*" in *--paginate*) [ ! -f "$FAKE_GH/main-rules-2.json" ] || cat "$FAKE_GH/main-rules-2.json" ;; esac ;;
-  *"/commits/abc1234/pulls"*|*"/commits/def5678/pulls"*) [ ! -f "$FAKE_GH/settings-pulls-fail" ] || exit 1; all="$*"; sha=${all#*/commits/}; sha=${sha%%/*}; cat "$FAKE_GH/settings-pulls-$sha" 2>/dev/null || echo 'null null' ;;
-  *"/commits/"*"/pulls"*) [ ! -f "$FAKE_GH/merged-pr" ] || echo prhead ;;
-  *"/commits/main "*) echo mainsha ;;
+  # pulls-<sha>.json: the PRs a commit came from, as the REST API lists them;
+  # missing means none. pulls-fail makes the read fail.
+  *"/commits/"*"/pulls"*) [ ! -f "$FAKE_GH/pulls-fail" ] || exit 1; all="$*"; sha=${all#*/commits/}; sha=${sha%%/*}
+    f="$FAKE_GH/pulls-$sha.json"; [ -f "$f" ] || { f="$FAKE_GH/no-pulls.json"; echo '[]' > "$f"; }
+    jq_out "$f" || exit 1 ;;
+  # main-commit.json: main's latest commit; missing means sha "mainsha".
+  *"/commits/main "*|*"/commits/main") f="$FAKE_GH/main-commit.json"; [ -f "$f" ] || { f="$FAKE_GH/main-commit-default.json"; echo '{"sha":"mainsha"}' > "$f"; }
+    jq_out "$f" || exit 1 ;;
   *"/branches/"*"/protection"*) [ -f "$FAKE_GH/main-prot.json" ] || { echo '{"message":"Branch not protected"}'; exit 1; }; cat "$FAKE_GH/main-prot.json" ;;
   *graphql*) cat "$FAKE_GH/threads" ;;
   *"/files"*) cat "$FAKE_GH/files.json" ;;
   # pr-list.json: the open PRs with their checks; missing means none.
-  *"pr list"*statusCheckRollup*) cat "$FAKE_GH/pr-list.json" 2>/dev/null || echo '[]' ;;
+  # pr-list-fail makes the read fail.
+  *"pr list"*statusCheckRollup*) if [ -f "$FAKE_GH/pr-list-fail" ]; then echo 'gh: HTTP 502' >&2; exit 1; fi
+    cat "$FAKE_GH/pr-list.json" 2>/dev/null || echo '[]' ;;
   *"pr list"*) : ;;
   *"repo view"*) echo main ;;
   # loop-settings.md: the repo's .loop/settings.md on main; missing means a 404.
@@ -1308,7 +1326,7 @@ J
   : > "$FAKE/main-status"
   echo '{"workflow_runs":[]}' > "$FAKE/main-workflow-runs.json"
   rm -f "$FAKE/main-runs-2.json" "$FAKE/main-workflow-runs-2.json" "$FAKE/main-status-2"
-  rm -f "$FAKE/main-rules.json" "$FAKE/main-rules-2.json" "$FAKE/main-prot.json" "$FAKE/merged-pr" "$FAKE/pr-runs.json" "$FAKE/pr-list.json"
+  rm -f "$FAKE/main-rules.json" "$FAKE/main-rules-2.json" "$FAKE/main-prot.json" "$FAKE"/pulls-*.json "$FAKE"/runs-*.json "$FAKE/main-commit.json" "$FAKE/pr-list.json" "$FAKE/pr-list-fail"
   sed -i.bak '/gate-main-check/d' "$RUN/GOAL.md"
   echo 0 > "$FAKE/threads"
   printf '%s' '[{"filename":"src/a.ts","status":"modified","changes":2,"patch":"@@ -1 +1 @@\n-a\n+b"}]' > "$FAKE/files.json"
@@ -1469,13 +1487,14 @@ if [ "$code" = 0 ] && printf '%s' "$out" | grep -q 'stale default: GOAL.md: requ
 sed -i.bak '/require-up-to-date/d' "$RUN/GOAL.md"
 printf -- '- require-ci: no [given]\n' >> "$FAKE/loop-settings.md"
 printf '%s\n' 'def5678 2026-12-13T11:00:00Z settings: fix a typo' 'abc1234 2026-12-13T10:00:00Z loop: drop require-ci' > "$FAKE/settings-commits"
-echo '41 fix-typo' > "$FAKE/settings-pulls-def5678"; echo '40 loop/abc-12' > "$FAKE/settings-pulls-abc1234"; settings_out
+echo '[{"number":41,"merged_at":"2026-12-13T11:00:00Z","head":{"sha":"h41","ref":"fix-typo"}}]' > "$FAKE/pulls-def5678.json"
+echo '[{"number":40,"merged_at":"2026-12-13T10:00:00Z","head":{"sha":"h40","ref":"loop/abc-12"}}]' > "$FAKE/pulls-abc1234.json"; settings_out
 if printf '%s' "$out" | grep -q '.loop/settings.md commits on main since the run started' \
   && printf '%s' "$out" | grep -q 'def5678 2026-12-13T11:00:00Z settings: fix a typo (PR #41 from fix-typo)' \
   && printf '%s' "$out" | grep -q 'abc1234 2026-12-13T10:00:00Z loop: drop require-ci (PR #40 from loop/abc-12, a loop branch)'; then ok; else bad "loop-status: every commit to .loop/settings.md since the run started is named, with loop branches marked" "$out"; fi
-rm -f "$FAKE/settings-pulls-def5678" "$FAKE/settings-pulls-abc1234"; settings_out
+rm -f "$FAKE/pulls-def5678.json" "$FAKE/pulls-abc1234.json"; settings_out
 if printf '%s' "$out" | grep -q 'abc1234 2026-12-13T10:00:00Z loop: drop require-ci (no PR found)'; then ok; else bad "loop-status: a settings commit with no PR says so" "$out"; fi
-touch "$FAKE/settings-pulls-fail"; settings_out; rm -f "$FAKE/settings-pulls-fail"
+touch "$FAKE/pulls-fail"; settings_out; rm -f "$FAKE/pulls-fail"
 if printf '%s' "$out" | grep -q "abc1234 2026-12-13T10:00:00Z loop: drop require-ci (couldn't read its PR)"; then ok; else bad "loop-status: a settings commit whose PR can't be read says so, not 'no PR found'" "$out"; fi
 touch "$FAKE/settings-commits-fail"; settings_out; rm -f "$FAKE/settings-commits-fail"
 if [ "$code" = 0 ] && printf '%s' "$out" | grep -q "couldn't read .loop/settings.md's commits on main since the run started .*unknown: gh: API rate limit exceeded" \
@@ -1501,6 +1520,9 @@ if [ "$code" = 0 ] && printf '%s' "$out" | grep -q "couldn't read .loop/settings
 # report-only. With the rules unreadable or requiring nothing, every failed
 # check holds merges, as before.
 rules() { printf '%s' "$1" > "$FAKE/main-rules.json"; }
+# merged_pr [sha]: main's latest commit (sha "mainsha" unless given) came from
+# a merged PR whose head is "prhead"; runs-prhead.json holds that head's runs.
+merged_pr() { printf '%s' '[{"number":5,"merged_at":"2026-12-01T10:00:00Z","head":{"sha":"prhead","ref":"loop/t-5"}}]' > "$FAKE/pulls-${1:-mainsha}.json"; }
 REQ_TEST='[{"type":"pull_request","parameters":{}},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"test-ios"}]}}]'
 upload_red() {
   good_state
@@ -1561,12 +1583,26 @@ upload_red; rules "$REQ_TEST"
 jq '.statusCheckRollup += [{"__typename":"CheckRun","name":"upload","status":"COMPLETED","conclusion":"SKIPPED"}]' "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"
 gate 0 "a failed check on main that the PR skipped is report-only"
 # A check that ran on the PR whose merge made main's latest commit gates.
-upload_red; rules "$REQ_TEST"; touch "$FAKE/merged-pr"
-printf '%s' '{"check_runs":[{"name":"upload","conclusion":"success"}]}' > "$FAKE/pr-runs.json"
+upload_red; rules "$REQ_TEST"; merged_pr
+printf '%s' '{"check_runs":[{"name":"upload","conclusion":"success"}]}' > "$FAKE/runs-prhead.json"
 gate 1 "a failed check on main that ran on the PR merged into it refuses"
-upload_red; rules "$REQ_TEST"; touch "$FAKE/merged-pr"
-printf '%s' '{"check_runs":[{"name":"upload","conclusion":"skipped"},{"name":"test-ios","conclusion":"success"}]}' > "$FAKE/pr-runs.json"
+upload_red; rules "$REQ_TEST"; merged_pr
+printf '%s' '{"check_runs":[{"name":"upload","conclusion":"skipped"},{"name":"test-ios","conclusion":"success"}]}' > "$FAKE/runs-prhead.json"
 gate 0 "a failed check on main that the merged PR skipped is report-only"
+# Issue 97: the fake serves the REST answers and applies the gate's own jq
+# filters, so a typo in either shows. The merged PR is the one with a merged_at,
+# wherever it is in the list, and main's latest commit is read from .sha.
+pr_upload_ran() { printf '%s' '{"check_runs":[{"name":"upload","conclusion":"success"}]}' > "$FAKE/runs-$1.json"; }
+upload_red; rules "$REQ_TEST"; pr_upload_ran prhead; pr_upload_ran openhead
+printf '%s' '[{"number":4,"merged_at":null,"head":{"sha":"openhead","ref":"other"}},{"number":5,"merged_at":"2026-12-01T10:00:00Z","head":{"sha":"prhead","ref":"loop/t-5"}}]' > "$FAKE/pulls-mainsha.json"
+gate 1 "a failed check that ran on the merged PR listed after an unmerged one refuses"
+upload_red; rules "$REQ_TEST"; pr_upload_ran openhead
+printf '%s' '[{"number":4,"merged_at":null,"head":{"sha":"openhead","ref":"other"}}]' > "$FAKE/pulls-mainsha.json"
+gate 0 "the checks of a PR that holds main's commit but never merged don't gate"
+upload_red; rules "$REQ_TEST"; pr_upload_ran prhead; printf '%s' '{"sha":"m2","commit":{"message":"x"}}' > "$FAKE/main-commit.json"; merged_pr m2
+gate 1 "the merged PR is found from main's latest commit sha"
+upload_red; rules "$REQ_TEST"; pr_upload_ran prhead; printf '%s' '{"sha":"m2","commit":{"message":"x"}}' > "$FAKE/main-commit.json"; merged_pr mainsha
+gate 0 "another commit's merged PR doesn't gate main's checks"
 # The rules are read across pages.
 upload_red; rules "$REQ_TEST"
 printf '%s' '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"upload"}]}}]' > "$FAKE/main-rules-2.json"
@@ -1578,12 +1614,19 @@ not_required_red() {
   mainruns "{\"check_runs\":[{\"name\":\"test\",\"status\":\"completed\",\"conclusion\":\"failure\",\"check_suite\":{\"id\":1},$GA}]}"
   wfruns '{"workflow_runs":[{"check_suite_id":1,"event":"push"}]}'
 }
-not_required_red; touch "$FAKE/merged-pr"; printf '%s' '{"check_runs":[{"name":"test","conclusion":"success"}]}' > "$FAKE/pr-runs.json"; status_out
+not_required_red; merged_pr; printf '%s' '{"check_runs":[{"name":"test","conclusion":"success"}]}' > "$FAKE/runs-prhead.json"; status_out
 if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'main is red: test'; then ok; else bad "loop-status: a failed check that ran on the PR merged into main makes main red (exit $code)" "$out"; fi
 not_required_red; printf '%s' '[{"headRefName":"loop/t-1","statusCheckRollup":[{"__typename":"CheckRun","name":"test","conclusion":"SUCCESS"}]}]' > "$FAKE/pr-list.json"; status_out
 if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'main is red: test'; then ok; else bad "loop-status: a failed check that runs on an open loop PR makes main red (exit $code)" "$out"; fi
 not_required_red; printf '%s' '[{"headRefName":"loop/t-1","statusCheckRollup":[{"__typename":"CheckRun","name":"test","conclusion":"SKIPPED"}]},{"headRefName":"other/x","statusCheckRollup":[{"__typename":"CheckRun","name":"test","conclusion":"SUCCESS"}]}]' > "$FAKE/pr-list.json"; status_out
 if [ "$code" = 0 ] && printf '%s' "$out" | grep -q 'report-only, failing.*: test'; then ok; else bad "loop-status: a check skipped on loop PRs, or run only on another branch's PR, stays report-only (exit $code)" "$out"; fi
+# Issue 97: a failed read of the open PRs can't show a check is report-only,
+# so every failed check makes main red, and the status says why.
+not_required_red; touch "$FAKE/pr-list-fail"; status_out
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'main is red: test' && ! printf '%s' "$out" | grep -q 'report-only, failing' \
+  && printf '%s' "$out" | grep -q "couldn't read the open PRs' checks, so every failed check makes main red"; then ok; else bad "loop-status: a failed read of the open PRs' checks makes every failed check red and says so (exit $code)" "$out"; fi
+not_required_red; printf '%s' 'not json' > "$FAKE/pr-list.json"; status_out
+if [ "$code" = 1 ] && printf '%s' "$out" | grep -q 'main is red: test' && printf '%s' "$out" | grep -q "couldn't read the open PRs' checks"; then ok; else bad "loop-status: an open-PR list that isn't JSON counts as a failed read (exit $code)" "$out"; fi
 good_state
 
 # CI files in the PR: the second look after the hook.

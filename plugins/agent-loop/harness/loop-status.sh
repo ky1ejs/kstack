@@ -84,12 +84,22 @@ if [ -n "$failed" ]; then
   al_main_required "" "{owner}/{repo}" "$main" || rules_read=no
   on_prs=""
   ! al_main_merged_checks "" "{owner}/{repo}" "$main" || on_prs=$AL_MAIN_MERGED_CHECKS
-  # A check skipped on a PR didn't run there.
-  open_checks=$(gh pr list --state open --limit 100 --json headRefName,statusCheckRollup 2>/dev/null \
-    | jq -r --arg p "$prefix" '.[] | select(.headRefName | startswith($p)) | (.statusCheckRollup // [])[]
+  # A check skipped on a PR didn't run there. A failed read can't show that
+  # a check is report-only, so then every failed check makes main red, as the
+  # merge gate would refuse a loop PR that runs it (issue 97).
+  open_read=yes
+  if ! open_raw=$(gh pr list --state open --limit 100 --json headRefName,statusCheckRollup 2>/dev/null) \
+    || ! open_checks=$(printf '%s' "$open_raw" | jq -r --arg p "$prefix" '.[] | select(.headRefName | startswith($p)) | (.statusCheckRollup // [])[]
         | if .__typename == "StatusContext" then .context
-          elif .conclusion == "SKIPPED" then empty else .name end' 2>/dev/null)
+          elif .conclusion == "SKIPPED" then empty else .name end' 2>/dev/null); then
+    open_read=no
+    open_checks=""
+  fi
   al_main_split "$failed" "$(printf '%s\n%s\n' "$on_prs" "$open_checks")"
+  if [ "$open_read" = no ]; then
+    AL_MAIN_GATING=$(printf '%s\n' "$failed" | awk 'NF')
+    AL_MAIN_REPORT=""
+  fi
   join_lines() { awk 'NF { printf "%s%s", (n++ ? ", " : ""), $0 } END { if (n) print "" }'; }
   if [ -n "$AL_MAIN_GATING" ]; then
     echo "  $main is red: $(printf '%s\n' "$AL_MAIN_GATING" | join_lines)"
@@ -99,6 +109,7 @@ if [ -n "$failed" ]; then
     echo "  report-only, failing (not required on PRs, doesn't hold merges): $(printf '%s\n' "$AL_MAIN_REPORT" | join_lines)"
   fi
   [ "$rules_read" = yes ] || echo "  (couldn't read the checks $main's rules require on pull requests, or they require none, so every failed check makes main red)"
+  [ "$open_read" = yes ] || echo "  (couldn't read the open PRs' checks, so every failed check makes main red)"
 fi
 
 echo
