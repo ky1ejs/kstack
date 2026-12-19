@@ -13,6 +13,14 @@
 #
 # Prints one line per rule, "ok: ..." or "missing: ...". Exit 0 when nothing
 # is missing, 1 when something is, 3 when the rules can't be read.
+#
+# It also prints a "warning: ..." line, which doesn't change the exit code,
+# for each workflow on the branch that runs on pull requests only for some
+# paths (paths: or paths-ignore: under pull_request). A job in such a
+# workflow never reports on a PR outside those paths, so if it is a required
+# check, that PR can't merge (issue 129). The warning names the --check
+# values and the checks the branch already requires that the file seems to
+# define, by job id or name, read as text, and which of them are required.
 # --print-ruleset prints templates/rulesets/github-main.json with the checks
 # filled in, for the human to apply in the repo's settings.
 #
@@ -177,5 +185,43 @@ if prot '.url != null'; then
     report missing "branch protection binds admins"
   fi
 fi
+
+# Path-filtered pull request workflows: a required job in one never reports
+# on a PR outside its paths. Read as text, so it only warns. A repo with no
+# workflows folder, or one the token can't read, gets no warning.
+pr_path_filtered() { # <file>: exit 0 when pull_request has paths filters
+  awk '
+    { line = $0; gsub(/["\047]/, "", line) }
+    line ~ /^[[:space:]]*#/ || line !~ /[^[:space:]]/ { next }
+    { match(line, /^ */); ind = RLENGTH }
+    ind == 0 { inon = (line ~ /^on:[[:space:]]*(#.*)?$/); ev = ""; evind = -1; next }
+    !inon { next }
+    evind < 0 { evind = ind }
+    ind == evind { ev = line; sub(/^ */, "", ev); sub(/:.*/, "", ev); next }
+    ind > evind && (ev == "pull_request" || ev == "pull_request_target") && line ~ /^ *(paths|paths-ignore):/ { found = 1; exit }
+    END { exit !found }' "$1"
+}
+WF_DIR=$(mktemp -d)
+trap 'rm -rf "$WF_DIR"' EXIT
+wf_paths=$(gh api "repos/$REPO/contents/.github/workflows?ref=$BRANCH" --jq '.[] | select(.type == "file") | select(.name | test("\\.ya?ml$")) | .path' 2>/dev/null) || wf_paths=""
+while IFS= read -r wf; do
+  [ -n "$wf" ] || continue
+  gh api -H "Accept: application/vnd.github.raw+json" "repos/$REPO/contents/$wf?ref=$BRANCH" > "$WF_DIR/wf" 2>/dev/null || continue
+  pr_path_filtered "$WF_DIR/wf" || continue
+  named=""
+  held=""
+  while IFS= read -r c; do
+    [ -n "$c" ] || continue
+    if grep -Eq "^[[:space:]]+(name:[[:space:]]*)?[\"']?$(printf '%s' "$c" | sed 's/[][\\.^$*+?(){}|/]/\\&/g')[\"']?:?[[:space:]]*(#.*)?$" "$WF_DIR/wf"; then
+      named="$named${named:+, }$c"
+      if printf '%s\n' "$REQUIRED" | grep -Fxq -- "$c"; then held="$held${held:+, }$c"; fi
+    fi
+  done <<CHECKS_EOF
+$(printf '%s\n%s\n' "$CHECKS" "$REQUIRED" | grep -v '^$' | sort -u)
+CHECKS_EOF
+  echo "warning: $wf runs on pull requests only for some paths, so its jobs never report on a PR outside them; a required check from it holds such a PR forever${named:+ (it seems to define $named}${held:+; $held already required on $BRANCH}${named:+)}. Require a job that always runs instead, such as one that skips its work when nothing it covers changed"
+done <<WF_EOF
+$wf_paths
+WF_EOF
 
 exit "$MISSING"

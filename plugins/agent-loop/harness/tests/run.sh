@@ -1030,7 +1030,7 @@ hook_says "author posts a re-label reply file after a header that spells -X GET"
 hook_says "author writes a file without a branch after a quoted header" "goes to the default branch" "$(bash_in "gh api -H 'X: y' repos/o/r/contents/a.txt -X PUT -f message=m -f content=YQ==" "$REPO" author)"
 hook 0 "author reads review comments after a quoted header with a space" "$(bash_in "gh api -H 'Accept: application/vnd.github+json' repos/o/r/pulls/3/comments" "$REPO" author)"
 hook 0 "author replies after a quoted header with a space" "$(bash_in "gh api -H 'Accept: application/vnd.github+json' $r57 -f body='Fixed.'" "$REPO" author)"
-hook 0 "author writes a file to a branch after a quoted header" "$(bash_in "gh api -H 'X: y' repos/o/r/contents/a.txt -X PUT -f message=m -f content=YQ== -f branch=feat" "$REPO" author)"
+hook 0 "author writes a file to a branch after a quoted header" "$(bash_in "gh api -H 'X: y' repos/o/r/contents/a.txt -X PUT -f message=m -f content=YQ== -f branch=loop/goal/task-1" "$REPO" author)"
 # PR 108 review: the first read still drops quotes, so the README's way round
 # a refusal that rests on a quoted header is to put the header after the
 # endpoint.
@@ -2023,6 +2023,93 @@ if [ "$(printf '%s\n' "$now" | wc -l | tr -d ' ')" = 1 ]; then ok; else bad "loo
 "$HARNESS/loop-now.sh" extra >/dev/null 2>&1; code=$?
 if [ "$code" = 64 ]; then ok; else bad "loop-now: refuses an argument (exit $code, want 64)"; fi
 
+# --- templates/ci/loop-review.yml's step, run with gh faked ---------------------------------------
+# Issue 129: with LOOP_BRANCH_PREFIX set, a PR whose head branch lacks the
+# prefix passes at once; unset or empty, every PR is gated as before.
+
+LR=$WORK/lr
+mkdir -p "$LR/bin"
+awk '/^        run: \|$/ {on = 1; next} on && /^          / {sub(/^          /, ""); print; next} on && NF {exit}' \
+  "$HARNESS/../templates/ci/loop-review.yml" > "$LR/step.sh"
+cat > "$LR/bin/gh" <<'GH'
+#!/usr/bin/env bash
+case "$*" in
+  "api repos/o/r/pulls/7") jq -n --arg ref "$(cat "$LR_DIR/ref")" '{head: {sha: "abc", ref: $ref}, base: {ref: "main"}}' ;;
+  "api --paginate repos/o/r/pulls/7/reviews?per_page=100") cat "$LR_DIR/reviews.json" ;;
+  # Open PRs with head commit abc: gh applies --jq, so the fake prints the
+  # number and head branch of each, from the PR itself and the file "shared".
+  "api --paginate repos/o/r/commits/abc/pulls?per_page=100 --jq "*)
+    [ -f "$LR_DIR/shared-fails" ] && exit 1
+    printf '7 '; cat "$LR_DIR/ref"; echo; cat "$LR_DIR/shared" 2>/dev/null; true ;;
+  "api repos/o/r/statuses/abc "*) printf '%s\n' "$@" > "$LR_DIR/status" ;;
+  *) echo "unexpected gh $*" >&2; exit 1 ;;
+esac
+GH
+chmod +x "$LR/bin/gh"
+# lrun <expected state, or "none" for no status> <description> <head branch> [prefix, or "-" for unset] [media branch variable]
+# Leaves the step's output in LR_OUT and its exit code in LR_CODE.
+lrun() {
+  local want=$1 desc=$2 got
+  printf '%s' "$3" > "$LR/ref"
+  rm -f "$LR/status"
+  if [ "${4:--}" = - ]; then
+    LR_OUT=$(env -u PREFIX LR_DIR="$LR" PATH="$LR/bin:$PATH" GH_TOKEN=x REPO=o/r PR=7 REVIEWER='' MEDIA="${5:-}" bash "$LR/step.sh" 2>&1)
+  else
+    LR_OUT=$(LR_DIR="$LR" PATH="$LR/bin:$PATH" GH_TOKEN=x REPO=o/r PR=7 REVIEWER='' PREFIX="$4" MEDIA="${5:-}" bash "$LR/step.sh" 2>&1)
+  fi
+  LR_CODE=$?
+  if [ "$want" = none ]; then
+    if [ ! -e "$LR/status" ]; then ok; else bad "loop-review.yml: $desc (a status was set, want none)" "$(cat "$LR/status"; echo "$LR_OUT")"; fi
+    return
+  fi
+  got=$(grep '^state=' "$LR/status" 2>/dev/null | sed 's/^state=//')
+  if [ "$got" = "$want" ] && grep -qx 'context=loop-review' "$LR/status"; then ok; else bad "loop-review.yml: $desc (state ${got:-none}, want $want)" "$LR_OUT"; fi
+}
+if [ -s "$LR/step.sh" ] && grep -q 'statuses/\$sha' "$LR/step.sh"; then ok; else bad "loop-review.yml: the test finds the workflow's run step" "$(cat "$LR/step.sh")"; fi
+echo '[]' > "$LR/reviews.json"
+lrun failure "no prefix variable: every PR is gated" feature/x
+lrun failure "an empty prefix variable gates every PR" feature/x ""
+lrun success "a branch without the prefix passes at once" feature/x loop/
+lrun failure "a loop branch with no review is gated" loop/goal/task-1 loop/
+lrun success "the prefix is plain text, so lo* doesn't match loop/" loop/goal/task-1 'lo*'
+lrun failure "a branch that starts with a prefix holding a pattern character is gated" 'lo*/goal/task-1' 'lo*'
+lrun success "a branch that holds the prefix later on isn't a loop branch" feature/loop/x loop/
+lrun success "a branch without the prefix passes" dependabot/npm_and_yarn/x loop/
+if grep -q 'description=Not a loop branch (no loop/ prefix)' "$LR/status"; then ok; else bad "loop-review.yml: a passed non-loop PR says why" "$(cat "$LR/status")"; fi
+# PR 162 review: the media branch is the one branch without the prefix the
+# hook lets the loop push to, so a PR from it is gated.
+lrun failure "a PR from the default media branch is gated" loop-media loop/
+lrun failure "a PR from the media branch the variable names is gated" pr-media loop/ pr-media
+lrun success "with another media branch named, loop-media isn't the loop's" loop-media loop/ pr-media
+lrun success "a branch that only starts with the media branch's name passes" loop-media-x loop/
+# PR 162 review: the status sits on the commit, so a PR sharing its head
+# commit with a loop PR doesn't pass at once. Round 2: it sets no status at
+# all and leaves the loop PR's own, since a failure from this PR's reviews
+# would fail a loop PR the review cleared.
+printf '9 loop/goal/task-1\n' > "$LR/shared"
+lrun none "a PR whose head commit a loop PR shares leaves the loop PR's status" feature/x loop/
+if [ "$LR_CODE" = 0 ] && printf '%s' "$LR_OUT" | grep -q 'Loop PR #9 shares head commit abc'; then ok; else bad "loop-review.yml: a PR sharing a loop PR's head commit names it and exits 0 (exit $LR_CODE)" "$LR_OUT"; fi
+printf '9 loop-media\n' > "$LR/shared"
+lrun none "a PR whose head commit a media branch PR shares leaves its status" feature/x loop/
+printf '9 feature/y\n' > "$LR/shared"
+lrun success "a PR whose head commit only another non-loop PR shares passes" feature/x loop/
+rm -f "$LR/shared"
+touch "$LR/shared-fails"
+lrun none "when the PRs on the head commit can't be read, no status is set" feature/x loop/
+if [ "$LR_CODE" != 0 ] && printf '%s' "$LR_OUT" | grep -q "Can't read the open PRs"; then ok; else bad "loop-review.yml: an unreadable PR list fails the job (exit $LR_CODE)" "$LR_OUT"; fi
+rm -f "$LR/shared-fails"
+# Even with a review of its own that blocks, a PR sharing a cleared loop PR's
+# head commit can't put the shared status back to failing.
+echo '[{"submitted_at":"2026-12-02T00:00:00Z","commit_id":"abc","user":{"login":"bot"},"body":"<!-- loop-review: {\"verdict\": \"changes needed\", \"blocking\": 1, \"nonblocking\": 0} -->"}]' > "$LR/reviews.json"
+printf '9 loop/goal/task-1\n' > "$LR/shared"
+lrun none "a shared PR's own blocking review doesn't touch the loop PR's status" feature/x loop/
+rm -f "$LR/shared"
+echo '[{"submitted_at":"2026-12-02T00:00:00Z","commit_id":"abc","user":{"login":"bot"},"body":"<!-- loop-review: {\"verdict\": \"ok to merge\", \"blocking\": 0, \"nonblocking\": 0} -->"}]' > "$LR/reviews.json"
+lrun success "a loop branch with a clearing review on its head passes" loop/goal/task-1 loop/
+lrun success "with no prefix variable, a clearing review still passes" feature/x
+echo '[{"submitted_at":"2026-12-02T00:00:00Z","commit_id":"abc","user":{"login":"bot"},"body":"<!-- loop-review: {\"verdict\": \"changes needed\", \"blocking\": 1, \"nonblocking\": 0} -->"}]' > "$LR/reviews.json"
+lrun failure "a loop branch with blocking findings is gated" loop/goal/task-1 loop/
+
 # --- wait-checks.sh: waits for one PR's CI, then exits -----------------------------------------
 
 # waitc <expected-exit> <expected line, as a grep -E pattern> <description> [timeout]
@@ -2210,6 +2297,21 @@ fakehook 2 "reviewer runs gh pr merge" "$(bash_in 'gh pr merge 7 --squash' "$REP
 hook 2 "API file write to main with {owner}/{repo}" "$(bash_in 'gh api -X PUT repos/{owner}/{repo}/contents/a.png -F content=@a.b64 -f branch=main' "$REPO" author)"
 hook 2 "API file write with no branch" "$(bash_in 'gh api -X PUT repos/o/r/contents/a.png -F content=@a.b64 -f message=m' "$REPO" author)"
 hook 0 "API file write to loop-media" "$(bash_in 'gh api -X PUT repos/o/r/contents/t/a.png -F content=@a.b64 -f message=m -f branch=loop-media' "$REPO" author)"
+# PR 162 review: loop-review.yml passes a PR from a branch without the
+# prefix, so the API writes files only to the loop's branches, as a push does.
+hook 0 "API file write to a loop branch" "$(bash_in 'gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=refs/heads/loop/goal/task-1' "$REPO" author)"
+hook_says "API file write to a branch without the prefix" "outside the loop's loop/ branches" "$(bash_in 'gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=feature/x' "$REPO" author)"
+hook_says "API file write that names a loop branch and another" "to feature/x, outside" "$(bash_in 'gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f branch=loop/goal/task-1 -f message=m -f branch=feature/x' "$REPO" author)"
+hook 2 "API file write to a branch named like the media branch" "$(bash_in 'gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop-media-x' "$REPO" author)"
+# PR 162 round 2: with --input, gh sends the file as the body and moves -f
+# fields to the query string, so the branch is the file's.
+hook_says "API file write from --input after a loop branch field" "names its branch in the body" "$(bash_in 'gh api -X PUT repos/o/r/contents/a.txt -f branch=loop/goal/task-1 --input body.json' "$REPO" author)"
+hook_says "API file write from --input before a loop branch field" "names its branch in the body" "$(bash_in 'gh api -X PUT repos/o/r/contents/a.txt --input body.json -f branch=loop/goal/task-1' "$REPO" author)"
+hook_says "API file write from --input=<file>" "names its branch in the body" "$(bash_in 'gh api -X PUT repos/o/r/contents/a.txt --input=body.json -f branch=loop/goal/task-1' "$REPO" author)"
+hook_says "API file write from --input on stdin" "names its branch in the body" "$(bash_in "gh api -X PUT repos/o/r/contents/a.txt -f branch=loop/goal/task-1 --input - <<'JSON'
+{\"message\": \"m\", \"content\": \"eA==\", \"branch\": \"feature/x\"}
+JSON" "$REPO" author)"
+hook 2 "API file write to a pattern that starts like the prefix" "$(bash_in 'gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loo*' "$REPO" author)"
 hook 2 "API ref delete with {owner}/{repo}" "$(bash_in 'gh api -X DELETE repos/{owner}/{repo}/git/refs/heads/main' "$REPO" author)"
 hook 2 "API protection delete with {owner}/{repo}" "$(bash_in 'gh api -X DELETE repos/{owner}/{repo}/branches/main/protection' "$REPO" author)"
 hook 2 "reviewer approves with {owner}/{repo}" "$(bash_in 'gh api -X POST repos/{owner}/{repo}/pulls/3/reviews -f event=APPROVE' "$REPO" cold-reviewer)"
@@ -2313,6 +2415,10 @@ case "$*" in
   "api repos/o/r/rules/branches/main") cat "$BR_DIR/rules.json" ;;
   "api repos/o/r/branches/main/protection") [ -f "$BR_DIR/prot.json" ] && cat "$BR_DIR/prot.json" || { echo '{"message":"Branch not protected"}'; exit 1; } ;;
   "api repos/o/r/rulesets/"*) printf '%s\n' "$(cat "$BR_DIR/bypass" 2>/dev/null || echo never)" ;;
+  # The workflows folder: gh applies --jq, so the fake prints the paths it would.
+  "api repos/o/r/contents/.github/workflows?ref=main --jq "*) [ -d "$BR_DIR/wf" ] || exit 1; (cd "$BR_DIR/wf" && ls) | grep -E '\.ya?ml$' | sed 's#^#.github/workflows/#' ;;
+  "api -H Accept: application/vnd.github.raw+json repos/o/r/contents/.github/workflows/"*"?ref=main")
+    f=${4#repos/o/r/contents/.github/workflows/}; f=${f%\?ref=main}; cat "$BR_DIR/wf/$f" ;;
   *) exit 1 ;;
 esac
 GH
@@ -2364,6 +2470,53 @@ if [ "$strict" = '[true]' ]; then ok; else bad "branch-rules: --print-ruleset fo
 sed -i.bak '/require-up-to-date/d' "$RUN/GOAL.md"
 out=$(br --check ci --require-up-to-date maybe); code=$?
 if [ "$code" = 1 ]; then ok; else bad "branch-rules: a value that isn't yes counts as no (exit $code)" "$out"; fi
+
+# Issue 129: a required job in a path-filtered pull request workflow never
+# reports on a PR outside its paths. branch-rules warns, without a gap.
+cp "$BR/loose.json" "$BR/rules.json"
+mkdir -p "$BR/wf"
+cat > "$BR/wf/ci.yml" <<'Y'
+name: ci
+"on":
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - 'src/**'
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+Y
+cat > "$BR/wf/lint.yaml" <<'Y'
+on:
+  push:
+    paths-ignore: [docs/**]
+  pull_request:
+jobs:
+  lint:
+    name: "lint"
+    runs-on: ubuntu-latest
+Y
+cat > "$BR/wf/docs.yml" <<'Y'
+on:
+  pull_request_target:
+    paths-ignore: ['**.md']
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+Y
+out=$(br --check ci); code=$?
+if [ "$code" = 0 ] && printf '%s\n' "$out" | grep -q '^warning: .github/workflows/ci.yml runs on pull requests only for some paths.* (it seems to define ci; ci already required on main)' \
+  && printf '%s\n' "$out" | grep -q '^warning: .github/workflows/docs.yml runs on pull requests only for some paths.*forever\. Require' \
+  && ! printf '%s\n' "$out" | grep -q 'lint.yaml'; then ok; else bad "branch-rules: warns about path-filtered pull request workflows, not push-only filters, without a gap (exit $code)" "$out"; fi
+# PR 162 review: a job the branch already requires is the one that holds
+# PRs, so the warning names it even when no --check asks for it.
+out=$(br --check docs); code=$?
+if printf '%s\n' "$out" | grep -q '^warning: .github/workflows/ci.yml .* (it seems to define ci; ci already required on main)' \
+  && printf '%s\n' "$out" | grep -q '^warning: .github/workflows/docs.yml .* (it seems to define docs)\. Require'; then ok; else bad "branch-rules: the warning names required checks and --check values the file defines (exit $code)" "$out"; fi
+rm -rf "$BR/wf"
+out=$(br --check ci); code=$?
+if [ "$code" = 0 ] && ! printf '%s' "$out" | grep -q '^warning:'; then ok; else bad "branch-rules: no workflows folder, no warning (exit $code)" "$out"; fi
 cp "$BR/loose.json" "$BR/rules.json"
 
 echo '[]' > "$BR/rules.json"

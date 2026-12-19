@@ -2298,7 +2298,7 @@ api_words_cut() {
 }
 
 check_gh_api() {
-  local seg=$1 ep file r
+  local seg=$1 ep file r b
   gh_api_parts "$seg"
   if [ $# -ge 3 ]; then API_METHOD=$2; API_ENDPOINT=$3; fi
   ep=$API_ENDPOINT
@@ -2381,10 +2381,28 @@ check_gh_api() {
     */contents/*.github/*|*/contents/.gitlab-ci.yml*|*/contents/*/.gitlab-ci.yml*|*/contents/.circleci/*|*/contents/.buildkite/*)
       al_add_reason "A CI file written through the API skips the hard stops' checks ($API_METHOD $ep). Commit it and push the branch."; return ;;
     */contents/*)
+      # With --input, gh sends the file as the body and moves every -f/-F
+      # field to the query string, so the branch the API writes to is the
+      # file's, which this check can't see. LOOP.md sends the fields instead.
+      if has_word '--input(=.*)?' "$(words "$seg")"; then
+        al_add_reason "A file write through the API from --input names its branch in the body, which the hard stops can't read. Send the fields instead: -F content=@<file.b64> -f message=<message> -f branch=<branch>."
+        return
+      fi
       if ! printf '%s\n' "$(words "$seg")" | grep -Eq '(^| )branch=[^ ]'; then
         al_add_reason "A file write through the API without -f branch=<branch> goes to the default branch. Name the branch."
         return
       fi
+      # Only the loop's branches, as for a push: loop-review.yml passes a PR
+      # from any other branch once LOOP_BRANCH_PREFIX is set (decision 0042).
+      while IFS= read -r b; do
+        b=${b#refs/heads/}
+        if [ "$b" != "$MEDIA_BRANCH" ] && ! in_prefix "$b"; then
+          al_add_reason "A file write through the API to $b, outside the loop's ${BRANCH_PREFIX} branches. Commit it and push ${BRANCH_PREFIX}<task>."
+          return
+        fi
+      done <<BRANCHES_EOF
+$(words "$seg" | sed -n 's/^branch=//p')
+BRANCHES_EOF
       ;;
   esac
   if [ "$IS_REVIEWER" = 1 ]; then
