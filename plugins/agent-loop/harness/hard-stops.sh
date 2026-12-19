@@ -2835,6 +2835,31 @@ evals_built() {
       $1 == "W" && c[$2] && $3 ~ /^1/ { print; exit }')" ]
 }
 
+# cmd_word_built: a command's command word (past NAME=value words, the
+# shell's own words, builtin, command, exec and time) is one the shell builds,
+# with a $ or backtick in it: E=eval; $E "$X", $(echo eval) "$X", $S ./x.sh
+# or h=hash; $h -p ... run eval, source or hash -p under a name no text
+# check reads (PR 213 review). From the scan's words; when the scan fails,
+# from the segments, which cut $( ) and backticks into their own words.
+# shellcheck disable=SC2016 # awk programs, not shell
+cmd_word_built() {
+  if ! scan_text; then
+    segments "$(gh_args_cut)" | awk '{
+        i = 1
+        while (i <= NF && ($i ~ /^[A-Za-z_][A-Za-z0-9_]*[+]?=/ || $i ~ /^(!|[{]|if|then|else|elif|do|while|until|time|builtin|command|exec)$/)) i++
+        if (i <= NF && $i ~ /[$`]/) f = 1
+      } END { exit !f }'
+    return
+  fi
+  [ -n "$(scan_lines '
+      $1 == "W" && !($2 in c) {
+        v = substr($4, 2)
+        if (v == "" || v ~ /^(!|[{]|if|then|else|elif|do|while|until|time|builtin|command|exec)$/ || v ~ /^[A-Za-z_][A-Za-z0-9_]*[+]?=/) next
+        c[$2] = 1
+        if ($3 ~ /^1/) { print; exit }
+      }')" ]
+}
+
 check_gh_api() {
   local seg=$1 ep file r b
   gh_api_parts "$seg"
@@ -2958,6 +2983,12 @@ check_gh_api() {
       # that the shell builds (issue 207).
       if evals_built; then
         al_add_reason "A file write through the API in a command that runs eval or trap on text the shell builds (a \$(...), a variable or backticks), which can define a gh function or alias that changes the words gh gets, such as --input. Run the write in a command of its own: gh api -X PUT <path> -F content=@<file.b64> -f message=<message> -f branch=<branch>."
+        return
+      fi
+      # So can eval, source or hash -p run under a command word the shell
+      # builds (PR 213 review).
+      if cmd_word_built; then
+        al_add_reason "A file write through the API in a command whose command word the shell builds (\$E, \$(echo eval), \${S:-source}), which can run eval, source or hash -p under a name the hard stops can't read and so change the words gh gets, such as --input. Run the write in a command of its own: gh api -X PUT <path> -F content=@<file.b64> -f message=<message> -f branch=<branch>."
         return
       fi
       # An unquoted expansion in a value splits into more words, so

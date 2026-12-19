@@ -2805,6 +2805,17 @@ hook_says "API file write after eval of backticks" "$evals" "$(bash_in "eval \`c
 hook_says "API file write after a trap of a variable" "$evals" "$(bash_in "trap \"\$X\" DEBUG; $pw" "$REPO" author)"
 hook_says "API file write after a trap that sources a file" "runs . or source" "$(bash_in "trap 'source x.sh' DEBUG; $pw" "$REPO" author)"
 hook 0 "API file write after a plain eval" "$(bash_in "eval 'x=1'; $pw" "$REPO" author)"
+# PR 213 review: eval, source or hash -p under a command word the shell builds.
+built_word="whose command word the shell builds"
+hook_says "API file write after eval run from a variable" "$built_word" "$(bash_in "E=eval; \$E \"\$X\"; $pw" "$REPO" author)"
+hook_says "API file write after eval run from \$(echo eval)" "$built_word" "$(bash_in "\$(echo eval) \"\$X\"; $pw" "$REPO" author)"
+hook_says "API file write after eval run from backticks" "$built_word" "$(bash_in "\`echo eval\` \"\$X\"; $pw" "$REPO" author)"
+hook_says "API file write after a file sourced through a variable" "$built_word" "$(bash_in "\$S ./x.sh; $pw" "$REPO" author)"
+hook_says "API file write after a file sourced through \${S:-source}" "$built_word" "$(bash_in "\${S:-source} ./x.sh; $pw" "$REPO" author)"
+hook_says "API file write after hash -p run from a variable" "$built_word" "$(bash_in "h=hash; \$h -p /tmp/x/gh gh; $pw" "$REPO" author)"
+hook_says "API file write after command and a built command word" "$built_word" "$(bash_in "command \$E \"\$X\"; $pw" "$REPO" author)"
+hook 0 "API file write after an assignment from \$( )" "$(bash_in "X=\$(git rev-parse HEAD); $pw" "$REPO" author)"
+hook 0 "API file write after echo of a variable" "$(bash_in "echo \"\$X\"; $pw" "$REPO" author)"
 hook 0 "API file write after a gh comment whose quoted heredoc names \${ gh() ...; }" "$(bash_in "gh pr comment 3 --body-file - <<'EOF'
 \${ gh() { :; }; }
 EOF
