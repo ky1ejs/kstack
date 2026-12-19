@@ -2,6 +2,8 @@
 
 Date: 2026-12-18
 
+Superseded in part by [0048](0048-agent-loop-loop-prs-hand-back-a-shared-commit.md): a loop PR that closes or pushes a new commit hands its old head commit back, passing the other PRs it held there, so they no longer wait for a re-run. The rest of 0042 stands.
+
 ## Context
 
 agent-loop's default setup makes `loop-review` a required status check on main (`templates/rulesets/github-main.json`, the README's "Making the repo host enforce it too", LOOP.md intake and Hard stops). A ruleset's required check binds every pull request to main, not only the loop's. Once applied, a PR the owner opens by hand can't merge until a cold review clears it, and Dependabot's, Renovate's and every other automation's PRs never merge, since no cold review ever looks at them. The ruleset also has no bypass actors, so the owner can't merge around it. Issue 129 found this at intake on ky1ejs/homelab, where applying the printed ruleset would have blocked the owner's and every other session's PRs, and seven of eleven tasks waited on that decision.

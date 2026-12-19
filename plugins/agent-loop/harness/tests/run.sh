@@ -2105,28 +2105,39 @@ awk '/^        run: \|$/ {on = 1; next} on && /^          / {sub(/^          /, 
 cat > "$LR/bin/gh" <<'GH'
 #!/usr/bin/env bash
 case "$*" in
-  "api repos/o/r/pulls/7") jq -n --arg ref "$(cat "$LR_DIR/ref")" '{head: {sha: "abc", ref: $ref}, base: {ref: "main"}}' ;;
+  "api repos/o/r/pulls/7") jq -n --arg ref "$(cat "$LR_DIR/ref")" --arg state "$(cat "$LR_DIR/state" 2>/dev/null || echo open)" \
+    '{state: $state, head: {sha: "abc", ref: $ref}, base: {ref: "main"}}' ;;
   "api --paginate repos/o/r/pulls/7/reviews?per_page=100") cat "$LR_DIR/reviews.json" ;;
-  # Open PRs with head commit abc: gh applies --jq, so the fake prints the
-  # number and head branch of each, from the PR itself and the file "shared".
-  "api --paginate repos/o/r/commits/abc/pulls?per_page=100 --jq "*)
-    [ -f "$LR_DIR/shared-fails" ] && exit 1
-    printf '7 '; cat "$LR_DIR/ref"; echo; cat "$LR_DIR/shared" 2>/dev/null; true ;;
-  "api repos/o/r/statuses/abc "*) printf '%s\n' "$@" > "$LR_DIR/status" ;;
+  # The other open PRs on a commit: gh applies --jq, which leaves out PR 7
+  # itself, so the fake prints the number and head branch of each from the
+  # file "shared" for the head commit abc, or "shared-<commit>" for another.
+  "api --paginate repos/o/r/commits/"*"/pulls?per_page=100 --jq "*)
+    c=${3#repos/o/r/commits/}; c=${c%%/*}; [ "$c" = abc ] && f=shared || f=shared-$c
+    case "$5" in *'.number != 7'*) ;; *) echo "the PR list doesn't leave out PR 7: $5" >&2; exit 1 ;; esac
+    [ -f "$LR_DIR/$f-fails" ] && exit 1
+    cat "$LR_DIR/$f" 2>/dev/null; true ;;
+  # A status: "status" for the head commit abc, "status-<commit>" for another;
+  # the file "fail-status" or "fail-status-<commit>" makes the write fail.
+  "api repos/o/r/statuses/"*)
+    c=${2#repos/o/r/statuses/}; [ "$c" = abc ] && f=status || f=status-$c
+    [ -f "$LR_DIR/fail-$f" ] && exit 1
+    printf '%s\n' "$@" > "$LR_DIR/$f" ;;
   *) echo "unexpected gh $*" >&2; exit 1 ;;
 esac
 GH
 chmod +x "$LR/bin/gh"
 # lrun <expected state, or "none" for no status> <description> <head branch> [prefix, or "-" for unset] [media branch variable]
+# The event's action and old head commit come from LR_ACTION and LR_BEFORE.
 # Leaves the step's output in LR_OUT and its exit code in LR_CODE.
+LR_ACTION=opened; LR_BEFORE=
 lrun() {
   local want=$1 desc=$2 got
   printf '%s' "$3" > "$LR/ref"
-  rm -f "$LR/status"
+  rm -f "$LR/status" "$LR"/status-*
   if [ "${4:--}" = - ]; then
-    LR_OUT=$(env -u PREFIX LR_DIR="$LR" PATH="$LR/bin:$PATH" GH_TOKEN=x REPO=o/r PR=7 REVIEWER='' MEDIA="${5:-}" bash "$LR/step.sh" 2>&1)
+    LR_OUT=$(env -u PREFIX LR_DIR="$LR" PATH="$LR/bin:$PATH" GH_TOKEN=x REPO=o/r PR=7 ACTION="$LR_ACTION" BEFORE="$LR_BEFORE" REVIEWER='' MEDIA="${5:-}" bash "$LR/step.sh" 2>&1)
   else
-    LR_OUT=$(LR_DIR="$LR" PATH="$LR/bin:$PATH" GH_TOKEN=x REPO=o/r PR=7 REVIEWER='' PREFIX="$4" MEDIA="${5:-}" bash "$LR/step.sh" 2>&1)
+    LR_OUT=$(LR_DIR="$LR" PATH="$LR/bin:$PATH" GH_TOKEN=x REPO=o/r PR=7 ACTION="$LR_ACTION" BEFORE="$LR_BEFORE" REVIEWER='' PREFIX="$4" MEDIA="${5:-}" bash "$LR/step.sh" 2>&1)
   fi
   LR_CODE=$?
   if [ "$want" = none ]; then
@@ -2180,6 +2191,68 @@ lrun success "a loop branch with a clearing review on its head passes" loop/goal
 lrun success "with no prefix variable, a clearing review still passes" feature/x
 echo '[{"submitted_at":"2026-12-02T00:00:00Z","commit_id":"abc","user":{"login":"bot"},"body":"<!-- loop-review: {\"verdict\": \"changes needed\", \"blocking\": 1, \"nonblocking\": 0} -->"}]' > "$LR/reviews.json"
 lrun failure "a loop branch with blocking findings is gated" loop/goal/task-1 loop/
+# Issue 166: a loop PR that leaves a commit, by closing or by a push, hands it
+# back to the PRs it held there, and a closed PR sets no status of its own.
+# lold <description>: a status-old file was set to success for the PRs held on
+# commit "old". lnoold <description>: none was set there.
+lold() { if grep -qx 'state=success' "$LR/status-old" 2>/dev/null && grep -qx 'context=loop-review' "$LR/status-old"; then ok; else bad "loop-review.yml: $1 (want success on the old commit)" "$(cat "$LR/status-old" 2>/dev/null; echo "$LR_OUT")"; fi; }
+lnoold() { if [ ! -e "$LR/status-old" ]; then ok; else bad "loop-review.yml: $1 (a status was set on the old commit, want none)" "$(cat "$LR/status-old"; echo "$LR_OUT")"; fi; }
+echo closed > "$LR/state"; LR_ACTION=closed
+printf '5 feature/y\n' > "$LR/shared"
+lrun success "a closed loop PR passes the non-loop PR it held on its head commit" loop/goal/task-1 loop/
+if [ "$LR_CODE" = 0 ] && printf '%s' "$LR_OUT" | grep -q 'success on commit abc, which this PR left when it closed, for PR #5' \
+  && grep -q 'description=Not a loop branch (no loop/ prefix)' "$LR/status"; then ok; else bad "loop-review.yml: a closed loop PR names the PR it passed and says why (exit $LR_CODE)" "$LR_OUT"; fi
+printf '5 feature/y\n6 loop-media\n' > "$LR/shared"
+lrun none "a closed loop PR leaves the status while another loop PR is on the commit" loop/goal/task-1 loop/
+if [ "$LR_CODE" = 0 ] && printf '%s' "$LR_OUT" | grep -q 'Loop PR #6 is still on commit abc'; then ok; else bad "loop-review.yml: a closed loop PR names the loop PR still on the commit (exit $LR_CODE)" "$LR_OUT"; fi
+rm -f "$LR/shared"
+lrun none "a closed loop PR alone on its commit sets no status" loop/goal/task-1 loop/
+if [ "$LR_CODE" = 0 ] && printf '%s' "$LR_OUT" | grep -q 'PR #7 is closed'; then ok; else bad "loop-review.yml: a closed PR exits 0 and says why (exit $LR_CODE)" "$LR_OUT"; fi
+lrun none "a closed non-loop PR sets no status of its own" feature/x loop/
+printf '9 loop/goal/task-1\n' > "$LR/shared"
+lrun none "a closed non-loop PR leaves the loop PR's status on a shared commit" feature/x loop/
+rm -f "$LR/shared"
+lrun none "with no prefix variable, a closed PR sets no status" loop/goal/task-1
+touch "$LR/shared-fails"
+lrun none "a closed loop PR that can't read the PRs on its commit sets no status" loop/goal/task-1 loop/
+if [ "$LR_CODE" != 0 ] && printf '%s' "$LR_OUT" | grep -q "::error::Can't read the open PRs on commit abc"; then ok; else bad "loop-review.yml: a closed loop PR that can't read the PRs on its commit fails the job (exit $LR_CODE)" "$LR_OUT"; fi
+rm -f "$LR/shared-fails"
+printf '5 feature/y\n' > "$LR/shared"; touch "$LR/fail-status"
+lrun none "a closed loop PR whose status write fails sets none" loop/goal/task-1 loop/
+if [ "$LR_CODE" != 0 ] && printf '%s' "$LR_OUT" | grep -q "::error::Can't set the loop-review status on commit abc"; then ok; else bad "loop-review.yml: a failed status write on closing fails the job (exit $LR_CODE)" "$LR_OUT"; fi
+rm -f "$LR/fail-status"
+# A review event on a closed loop PR hands the commit back too, and can't put
+# a failure from its blocking review back on it.
+LR_ACTION=dismissed
+lrun success "a review event on a closed loop PR passes the PR it held, whatever its review says" loop/goal/task-1 loop/
+rm -f "$LR/shared" "$LR/state"
+# A push: the loop PR's old head is the event's "before" commit.
+LR_ACTION=synchronize; LR_BEFORE=old
+printf '5 feature/y\n' > "$LR/shared-old"
+lrun failure "a pushed loop PR still gets its own status on the new head" loop/goal/task-1 loop/
+lold "a pushed loop PR passes the non-loop PR it held on its old head"
+if printf '%s' "$LR_OUT" | grep -q 'success on commit old, which this PR left for a new commit, for PR #5'; then ok; else bad "loop-review.yml: a pushed loop PR names the PR it passed on its old head" "$LR_OUT"; fi
+printf '5 feature/y\n9 loop/goal/task-2\n' > "$LR/shared-old"
+lrun failure "a pushed loop PR sharing its old head with another loop PR gets its own status" loop/goal/task-1 loop/
+lnoold "a pushed loop PR leaves its old head's status while another loop PR is on it"
+printf '5 feature/y\n' > "$LR/shared-old"
+lrun success "a pushed non-loop PR passes as before" feature/x loop/
+lnoold "a pushed non-loop PR doesn't touch its old head"
+lrun failure "with no prefix variable, a pushed PR is gated" loop/goal/task-1
+lnoold "with no prefix variable, a push hands no commit back"
+touch "$LR/shared-old-fails"
+lrun failure "a pushed loop PR that can't read its old head's PRs still gets its own status" loop/goal/task-1 loop/
+lnoold "a pushed loop PR that can't read its old head's PRs sets nothing there"
+if [ "$LR_CODE" = 0 ] && printf '%s' "$LR_OUT" | grep -q "::warning::Can't read the open PRs on commit old"; then ok; else bad "loop-review.yml: an unreadable old head only warns on a push (exit $LR_CODE)" "$LR_OUT"; fi
+rm -f "$LR/shared-old-fails"
+LR_BEFORE=abc; printf '5 feature/y\n' > "$LR/shared"
+lrun failure "a push event whose old head is the current head hands nothing back" loop/goal/task-1 loop/
+if ! printf '%s' "$LR_OUT" | grep -q 'success on commit'; then ok; else bad "loop-review.yml: a push event whose old head is the current head hands nothing back" "$LR_OUT"; fi
+rm -f "$LR/shared"
+LR_ACTION=submitted; LR_BEFORE=old
+lrun failure "a review event hands no old head back" loop/goal/task-1 loop/
+lnoold "a review event doesn't touch the event's old head"
+rm -f "$LR/shared-old"; LR_ACTION=opened; LR_BEFORE=
 
 # --- wait-checks.sh: waits for one PR's CI, then exits -----------------------------------------
 

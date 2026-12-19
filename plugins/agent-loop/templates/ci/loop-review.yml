@@ -33,11 +33,15 @@
 # so a PR passes at once only when no other open PR with the same head commit
 # is the loop's. When one is, this PR's run sets no status and leaves the loop
 # PR's own: both PRs then show the loop PR's verdict, and nothing this PR does
-# can fail a loop PR the review cleared. That status stays on the commit after
-# the loop PR closes or moves to a new commit, and nothing runs for this PR
-# then, so if it was failing, re-run this job on this PR (or push to it) to
-# pass it. When the PRs on the commit can't be read, the run sets no status
-# and fails, so a new commit waits for a re-run.
+# can fail a loop PR the review cleared. When the loop PR leaves the commit,
+# by closing or by a push, its own run hands the commit back: once no open PR
+# on it is the loop's, it sets the passing status the other PRs' runs left to
+# the loop PR. A closed PR's run never sets a status of its own. When the PRs
+# on the commit can't be read, the run sets no status and fails, so a new
+# commit waits for a re-run; a loop PR that can't read the PRs on the commit it
+# left says so in a warning, or fails when it closed. Then, or when a quick
+# second push cancelled the run that would have handed a commit back, re-run
+# this job on the waiting PR (or push to it) to pass it.
 # Scoping leans on two other guards for the loop's own PRs: the hard-stops
 # hook lets the loop push, or write files through the API, only to branches
 # with the prefix and to the media branch, and the merge gate reads the review
@@ -56,7 +60,7 @@ name: loop-review
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, closed]
   pull_request_review:
     types: [submitted, edited, dismissed]
 
@@ -81,6 +85,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
+          ACTION: ${{ github.event.action }}
+          BEFORE: ${{ github.event.before }}
           REVIEWER: ${{ vars.LOOP_REVIEWER_LOGIN }}
           PREFIX: ${{ vars.LOOP_BRANCH_PREFIX }}
           MEDIA: ${{ vars.LOOP_MEDIA_BRANCH }}
@@ -96,13 +102,57 @@ jobs:
             case "$1" in "$PREFIX"*) return 0 ;; esac
             [ "$1" = "${MEDIA:-loop-media}" ]
           }
+          # The open PRs whose head is commit $1, this one aside, one
+          # "<number> <head branch>" line each.
+          open_prs_on() {
+            gh api --paginate "repos/$REPO/commits/$1/pulls?per_page=100" \
+              --jq ".[] | select(.state == \"open\" and .head.sha == \"$1\" and .number != $PR) | \"\\(.number) \\(.head.ref)\""
+          }
+          # A loop PR leaving commit $1 hands it back. The other PRs' runs set
+          # no status there while it was on it; once no open PR on the commit
+          # is the loop's, the rest would have passed at once, so pass them.
+          release() { # <commit> <how this PR left it> <error or warning>
+            local old=$1 others num other loop_left="" held="" why
+            if ! others=$(open_prs_on "$old"); then
+              echo "::$3::Can't read the open PRs on commit ${old:0:7}, which loop PR #$PR $2, so a PR there may still wait on its old status. Re-run this job on that PR."
+              return 1
+            fi
+            while read -r num other; do
+              [ -n "${other:-}" ] || continue
+              if loop_branch "$other"; then loop_left="$loop_left #$num"; else held="$held #$num"; fi
+            done <<<"$others"
+            if [ -n "$loop_left" ]; then
+              echo "Loop PR$loop_left is still on commit ${old:0:7}, which this PR $2; its status stands"
+            elif [ -n "$held" ]; then
+              why="Not a loop branch (no $PREFIX prefix): no cold review needed"
+              if ! gh api "repos/$REPO/statuses/$old" -f state=success -f context=loop-review -f description="${why:0:140}"; then
+                echo "::$3::Can't set the loop-review status on commit ${old:0:7}, which loop PR #$PR $2. Re-run this job on PR$held."
+                return 1
+              fi
+              echo "success on commit ${old:0:7}, which this PR $2, for PR$held: $why"
+            fi
+          }
+          # A closed PR sets no status of its own, since its head may be
+          # another PR's now; a loop PR's hands the commit back.
+          if [ "$(jq -r '.state' <<<"$pr")" = closed ]; then
+            if [ -n "${PREFIX:-}" ] && loop_branch "$ref"; then
+              release "$sha" "left when it closed" error || exit 1
+            fi
+            echo "PR #$PR is closed, so it sets no status of its own"
+            exit 0
+          fi
+          # A push moves a loop PR off its old head, which may hold other PRs.
+          # Failing to hand it back only warns: this run's job is the new head.
+          if [ "${ACTION:-}" = synchronize ] && [ -n "${BEFORE:-}" ] && [ "$BEFORE" != "$sha" ] \
+            && [ -n "${PREFIX:-}" ] && loop_branch "$ref"; then
+            release "$BEFORE" "left for a new commit" warning || true
+          fi
           if [ -n "${PREFIX:-}" ] && ! loop_branch "$ref"; then
             # Another open PR with this head commit shares this status. If it
             # is the loop's, its own runs set the status from its own reviews:
             # set none here, since this PR's reviews could fail a cleared loop
             # PR. Unreadable sets none either, and fails the job.
-            if ! shared=$(gh api --paginate "repos/$REPO/commits/$sha/pulls?per_page=100" \
-              --jq ".[] | select(.state == \"open\" and .head.sha == \"$sha\") | \"\\(.number) \\(.head.ref)\""); then
+            if ! shared=$(open_prs_on "$sha"); then
               echo "::error::Can't read the open PRs on head commit ${sha:0:7}, so no loop-review status was set. Re-run this job."
               exit 1
             fi
