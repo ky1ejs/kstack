@@ -1,4 +1,4 @@
-# NNNN: A repo's rule on editing CI asks for a recorded yes; only the review gate is banned outright
+# 0030: A repo's rule on editing CI asks for a recorded yes; only the review gate is banned outright
 
 Date: 2026-12-18
 
