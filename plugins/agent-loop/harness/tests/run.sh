@@ -1934,6 +1934,20 @@ if [ "$code" = 0 ] && [ "$out" = 'answers changed after 0m
 [{"number":14,"stateReason":"COMPLETED"}]' ] && [ "$reads" = 3 ]; then ok; else bad "wait-answers: a retyped --seen or an entry dropping out isn't new; a new entry is (exit $code, $reads reads)" "$out"; fi
 waita '[{"number":12,"stateReason":"NOT_PLANNED"}]' 60 --seen '[{"number":12,"stateReason":"COMPLETED"}]'
 if [ "$code" = 0 ] && [ "$reads" = 1 ]; then ok; else bad "wait-answers: an entry whose state changed is new (exit $code, $reads reads)" "$out"; fi
+# A decision the loop reopened (the read drops it) and the human closed again
+# the same way is new, since the read prints when it closed.
+waita '[]
+[{"number":12,"stateReason":"COMPLETED","closedAt":"2026-12-19T08:00:00Z"}]' 60 --seen '[{"number":12,"stateReason":"COMPLETED","closedAt":"2026-12-19T07:00:00Z"}]'
+if [ "$code" = 0 ] && [ "$reads" = 2 ]; then ok; else bad "wait-answers: a decision reopened and closed again the same way is new (exit $code, $reads reads)" "$out"; fi
+# The GitHub Issues guide's read keeps closedAt, so its re-close is new too.
+GH_ANSWERS_JQ=$(sed -n "s/^gh issue list .*--label needs-human .*--jq '\(.*\)'\$/\1/p" "$HARNESS/../skills/agent-loop/trackers/github-issues.md")
+gh_closes='[{"number":12,"stateReason":"COMPLETED","closedAt":"2026-12-19T07:00:00Z","labels":[{"name":"needs-human"}]},{"number":13,"stateReason":"COMPLETED","closedAt":"2026-12-19T07:00:00Z","labels":[{"name":"loop-read"}]}]'
+gh_first=$(printf '%s' "$gh_closes" | jq -c "$GH_ANSWERS_JQ" 2>&1)
+gh_again=$(printf '%s' "$gh_closes" | sed 's/07:00/08:00/g' | jq -c "$GH_ANSWERS_JQ" 2>&1)
+if [ -n "$GH_ANSWERS_JQ" ] && [ "$gh_first" = '[{"number":12,"stateReason":"COMPLETED","closedAt":"2026-12-19T07:00:00Z"}]' ]; then ok; else bad "the GitHub Issues guide's check prints each unread decision's number, close reason and close time" "$GH_ANSWERS_JQ -> $gh_first"; fi
+waita "[]
+$gh_again" 60 --seen "$gh_first"
+if [ "$code" = 0 ] && [ "$reads" = 2 ]; then ok; else bad "wait-answers: a re-close in the GitHub Issues guide's read is new (exit $code, $reads reads)" "$out"; fi
 waita '[]' 0 --seen ''
 if [ "$code" = 3 ]; then ok; else bad "wait-answers: an empty --seen counts as [] against a JSON read (exit $code)" "$out"; fi
 # A read that isn't JSON is compared line by line, backslashes and all.

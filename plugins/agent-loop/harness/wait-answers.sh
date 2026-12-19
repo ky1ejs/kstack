@@ -16,6 +16,11 @@
 # entry. An empty --seen counts as `[]` against a JSON read. A read that fails
 # (exits non-zero) is tried again on the next interval, twice.
 #
+# An entry --seen holds never wakes the parent, so a decision reopened and then
+# closed again the same way only reads as new where the read prints its close
+# time (the GitHub Issues read prints closedAt); otherwise the parent restarts
+# the wait with a fresh --seen after a round reopens a decision (LOOP.md).
+#
 # Prints, on a change: `answers changed after <minutes>m`, then the read's
 # output as it printed it. On the time running out: `answers unchanged after
 # <minutes>m`.
