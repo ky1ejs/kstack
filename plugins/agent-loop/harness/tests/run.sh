@@ -121,6 +121,32 @@ hook 0 "commit --allow-empty-message on a loop branch" "$(bash_in 'git commit --
 # counts too: it refuses when it can't tell.
 hook 2 "a commit that names --allow-empty only in its message" "$(bash_in 'git commit -m "docs: never use --allow-empty"')"
 hook 0 "re-run a failed job" "$(bash_in 'gh api -X POST repos/o/r/actions/runs/123/rerun-failed-jobs' "$REPO" author)"
+# Actions write is for re-running failed jobs only: the rest is the human's.
+hook 0 "re-run a failed job, run id in a variable" "$(bash_in 'gh api -X POST "repos/o/r/actions/runs/$RUN_ID/rerun-failed-jobs"')"
+hook 0 "re-run failed jobs with gh run" "$(bash_in 'gh run rerun 123 --failed')"
+hook 0 "read the latest Actions run" "$(bash_in 'gh api "repos/o/r/actions/runs?per_page=1"')"
+hook 0 "read a run's jobs with a variable" "$(bash_in 'gh api "repos/o/r/actions/runs/$RUN_ID/jobs"')"
+hook 2 "re-run every job with gh run" "$(bash_in 'gh run rerun 123')"
+hook 2 "re-run one job with gh run" "$(bash_in 'gh run rerun --job 456')"
+hook 2 "dispatch a workflow" "$(bash_in 'gh workflow run deploy.yml')"
+hook 2 "dispatch a workflow by -R" "$(bash_in 'gh -R o/r workflow run deploy.yml -f env=prod')"
+hook 2 "disable a workflow" "$(bash_in 'gh workflow disable ci.yml')"
+hook 2 "enable a workflow" "$(bash_in 'gh workflow enable ci.yml')"
+hook 2 "cancel a run" "$(bash_in 'gh run cancel 123')"
+hook 2 "delete a run" "$(bash_in 'gh run delete 123')"
+hook 2 "delete a cache" "$(bash_in 'gh cache delete --all')"
+hook 2 "dispatch a workflow through the API" "$(bash_in 'gh api -X POST repos/o/r/actions/workflows/deploy.yml/dispatches -f ref=main')"
+hook 2 "disable a workflow through the API" "$(bash_in 'gh api -X PUT repos/o/r/actions/workflows/1/disable')"
+hook 2 "re-run every job through the API" "$(bash_in 'gh api -X POST repos/o/r/actions/runs/123/rerun')"
+hook 2 "re-run one job through the API" "$(bash_in 'gh api --method POST repos/o/r/actions/jobs/456/rerun')"
+hook 2 "cancel a run through the API" "$(bash_in 'gh api -X POST /repos/o/r/actions/runs/123/cancel')"
+hook 2 "delete a run through the API" "$(bash_in 'gh api -X DELETE https://api.github.com/repos/o/r/actions/runs/123')"
+hook 2 "a rerun-failed-jobs path with more after it" "$(bash_in 'gh api -X POST repos/o/r/actions/runs/123/rerun-failed-jobs/../../../workflows/1/dispatches')"
+hook 2 "an Actions write with fields and no -X" "$(bash_in 'gh api repos/o/r/actions/workflows/1/dispatches -f ref=main')"
+case "$(bash_in 'gh workflow run deploy.yml' | "$HARNESS/hard-stops.sh" 2>&1)" in
+  *rerun-failed-jobs*) ok ;;
+  *) bad "a refused Actions write names the re-run it may make" ;;
+esac
 gitc() { git -C "$REPO" -c user.name=t -c user.email=t@example.com "$@"; }
 gitc commit -q --allow-empty -m "retry CI"
 hook 2 "push a branch that carries an empty commit" "$(bash_in 'git push origin loop/goal/task-1')"
@@ -140,6 +166,52 @@ hook 0 "push a branch whose empty commit is already on the remote" "$(bash_in 'g
 git -C "$REPO" push -q origin --delete loop/goal/task-9 2>/dev/null
 git -C "$REPO" fetch -q --prune origin
 git -C "$REPO" reset -q --hard origin/main
+
+# A force-push after a rebase pins its lease to the clone's own last push to
+# the branch (LOOP.md, Worktrees item 6), read from the remote-tracking ref's
+# log. Every worktree shares origin/*, so a fetch in one moves the ref a bare
+# lease, or a pin read from the ref, would check in another.
+hook 0 "read the clone's last push to a loop branch" "$(bash_in "git -C $WORK/loop-goal-task-2 log -g -1 --format=%H --grep-reflog=update.by.push origin/loop/goal/task-2")"
+hook 0 "pinned lease from another folder, branch named" "$(bash_in "git -C $WORK/loop-goal-task-2 push --force-with-lease=loop/goal/task-2:1234abcd origin loop/goal/task-2")"
+L=$WORK/lease
+git init -q --bare "$L/remote.git"
+git clone -q "$L/remote.git" "$L/clone" 2>/dev/null
+lg() { git -C "$1" -c user.name=t -c user.email=t@example.com "${@:2}"; }
+lg "$L/clone" commit -q --allow-empty -m root
+git -C "$L/clone" push -q origin HEAD:refs/heads/main 2>/dev/null
+for b in a b; do
+  git -C "$L/clone" worktree add -q -b "loop/g/$b" "$L/wt-$b" 2>/dev/null
+  printf '%s\n' "$b" > "$L/wt-$b/$b"; lg "$L/wt-$b" add "$b"; lg "$L/wt-$b" commit -q -m "$b"
+  git -C "$L/wt-$b" push -q -u origin "loop/g/$b" 2>/dev/null
+done
+B_PUSHED=$(git -C "$L/wt-b" rev-parse HEAD)
+lease_pin() { git -C "$1" log -g -1 --format=%H --grep-reflog=update.by.push "origin/$2"; }
+git clone -q -b loop/g/b "$L/remote.git" "$L/other" 2>/dev/null
+printf 'h\n' > "$L/other/h"; lg "$L/other" add h; lg "$L/other" commit -q -m "human fix on b"
+git -C "$L/other" push -q origin loop/g/b 2>/dev/null
+lg "$L/wt-b" commit -q --amend -m "b rebased"
+# Item 6 handles wt-a first: its fetch moves origin/loop/g/b for wt-b too.
+git -C "$L/wt-a" fetch -q origin
+pin=$(lease_pin "$L/wt-b" loop/g/b)
+if [ "$pin" = "$B_PUSHED" ]; then ok; else bad "the lease pin is the clone's last push, not the fetched ref ($pin)"; fi
+git -C "$L/wt-b" fetch -q origin
+if git -C "$L/wt-b" push -q "--force-with-lease=loop/g/b:$pin" origin loop/g/b 2>/dev/null; then
+  bad "a pinned lease replaced a push made from another clone"
+else ok; fi
+case "$(git --git-dir="$L/remote.git" log --format=%s loop/g/b)" in
+  "human fix on b"*) ok ;;
+  *) bad "the other clone's commit is still the remote's head" ;;
+esac
+# With nobody else pushing, the pinned lease takes the rebased branch.
+lg "$L/wt-a" commit -q --amend -m "a rebased"
+git -C "$L/wt-b" fetch -q origin
+pin=$(lease_pin "$L/wt-a" loop/g/a)
+if git -C "$L/wt-a" push -q "--force-with-lease=loop/g/a:$pin" origin loop/g/a 2>/dev/null \
+  && [ "$(git --git-dir="$L/remote.git" log -1 --format=%s loop/g/a)" = "a rebased" ]; then ok
+else bad "a pinned lease pushes a rebased branch nobody else pushed to"; fi
+# A clone that never pushed the branch has no pin to read.
+git clone -q -b loop/g/a "$L/remote.git" "$L/fresh" 2>/dev/null
+if [ -z "$(lease_pin "$L/fresh" loop/g/a)" ]; then ok; else bad "a clone that never pushed the branch reads no pin"; fi
 
 # A push carries its workflows: the hook reads what the pushed commits change.
 wf_commit() {

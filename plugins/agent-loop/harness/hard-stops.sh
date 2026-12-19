@@ -419,6 +419,11 @@ check_push() {
 # EMPTY_COMMIT_HINT: what to do instead of an empty commit (LOOP.md step 6).
 EMPTY_COMMIT_HINT="An empty commit only starts CI again. Re-run the failed job instead (gh api -X POST repos/<owner>/<repo>/actions/runs/<run_id>/rerun-failed-jobs), or, if the token can't, block the task so the parent raises a decision naming the job (LOOP.md step 6)."
 
+# ACTIONS_WRITE_HINT: the loop's token may hold Actions write, but only to
+# re-run a failed check (LOOP.md step 6); dispatching, enabling, disabling,
+# cancelling or deleting runs and workflows is the human's.
+ACTIONS_WRITE_HINT="The loop uses Actions write only to re-run a failed check's jobs (gh api -X POST repos/<owner>/<repo>/actions/runs/<run_id>/rerun-failed-jobs, or gh run rerun <run_id> --failed). Starting, enabling, disabling, cancelling or deleting workflows and runs is the human's: ask them."
+
 # check_empty_commit <words>: git commit --allow-empty on a loop branch, or
 # where the hook can't tell the branch (the command changes folder).
 check_empty_commit() {
@@ -1978,6 +1983,12 @@ check_gh() {
     "repo edit"|"repo rename"|"repo archive"|"repo delete"|"repo sync"|"secret set"|"secret delete"|"variable set"|"variable delete"|"ruleset create"|"ruleset delete")
       al_add_reason "Repo settings, rules and secrets are the human's (gh $sub)."
       ;;
+    "workflow run"|"workflow enable"|"workflow disable"|"run cancel"|"run delete"|"cache delete")
+      al_add_reason "$ACTIONS_WRITE_HINT (gh $sub)"
+      ;;
+    "run rerun")
+      has_word --failed "$(words "$seg")" || al_add_reason "$ACTIONS_WRITE_HINT (gh run rerun without --failed)"
+      ;;
     api|"api "*) check_api_call "$seg" ;;
   esac
 }
@@ -2225,6 +2236,15 @@ check_gh_api() {
     al_add_reason "Repo settings, rules, keys and collaborators are the human's ($API_METHOD $ep)."
     return
   fi
+  # Actions write is granted only to re-run failed jobs (LOOP.md step 6).
+  case "$ep" in
+    */actions/*|actions/*)
+      if ! printf '%s\n' "$ep" | grep -Eq '(^|/)actions/runs/[^/?]+/rerun-failed-jobs/?$'; then
+        al_add_reason "$ACTIONS_WRITE_HINT ($API_METHOD $ep)"
+        return
+      fi
+      ;;
+  esac
   case "$ep" in
     */git/refs|*/git/refs/*|*/branches/*/rename)
       al_add_reason "Branch changes through the API are the human's ($API_METHOD $ep). Push the branch with git."; return ;;
