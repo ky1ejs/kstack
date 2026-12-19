@@ -3013,16 +3013,18 @@ funsub_bodies() {
 # shell builds there, or a command word the shell builds, can define a gh
 # function as well (X=${ $E "$Y"; }, PR 213 review). Each body is read as a
 # command of its own, through evals_built, cmd_word_built and this check.
+funsub_body_built() {
+  TEXT=$(printf '%b' "$1")
+  SCANNED=0
+  SCAN=""
+  evals_built || cmd_word_built || funsub_built
+}
 funsub_built() {
   local b
   while IFS= read -r b; do
     [ -n "$b" ] || continue
-    (
-      TEXT=$(printf '%b' "$b")
-      SCANNED=0
-      SCAN=""
-      evals_built || cmd_word_built || funsub_built
-    ) && return 0
+    # In a subshell, so the body's TEXT and SCAN don't replace the command's.
+    (funsub_body_built "$b") && return 0
   done <<FB_EOF
 $(funsub_bodies)
 FB_EOF
