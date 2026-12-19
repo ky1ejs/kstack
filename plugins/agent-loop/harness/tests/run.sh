@@ -2634,6 +2634,24 @@ $pw" "$REPO" author)"
 hook_says "API file write after a quoted gh alias" "defines a gh function or alias" "$(bash_in "shopt -s expand_aliases; alias 'gh=gh --input b.json'
 $pw" "$REPO" author)"
 hook 0 "API file write after a function that runs gh, not named gh" "$(bash_in "my-gh() { :; }; $pw" "$REPO" author)"
+# PR 195 review, round 2: what a gh command only sends defines nothing, so a
+# message or body that names gh() or alias gh= passes; another command's
+# quoted word that names one is refused, with a reason that says so. A word
+# ending in a backslash doesn't join the next word, so it doesn't hide a
+# heredoc or here-string write from the in-word test.
+hook 0 "API file write whose message names gh()" "$(bash_in "$pw -f message='fix gh() parsing'" "$REPO" author)"
+hook 0 "API file write whose message names alias gh=" "$(bash_in "$pw -f message='drop alias gh=x'" "$REPO" author)"
+hook 0 "API file write after a gh comment whose heredoc body names gh()" "$(bash_in "gh pr comment 3 --body-file - <<'EOF'
+gh() { :; }
+EOF
+$pw" "$REPO" author)"
+hook_says "API file write beside a commit message that names gh()" "or whose other quoted words name one" "$(bash_in "git commit -m 'fix gh() parsing' && $pw" "$REPO" author)"
+hook_says "API file write in a heredoc fed to bash after a word ending in a backslash" "$inword" "$(bash_in "$pw; X='x --input b.json' bash -s 'x\\' <<'EOF'
+gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\$X
+EOF" "$REPO" author)"
+hook_says "API file write in a here-string fed to bash after a word ending in a backslash" "$inword" "$(bash_in "$pw; X='x --input b.json' bash -s 'x\\' <<<'gh api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\$X'" "$REPO" author)"
+hook_says "API file write in bash -c with a backslash-newline between gh and api" "$inword" "$(bash_in "$pw; bash -c 'gh \\
+api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/\$1' _ \"\$Y\"" "$REPO" author)"
 hook_says "API file write run by xargs" "isn't its own command starting with gh" "$(bash_in "echo --input body.json | xargs $pw" "$REPO" author)"
 hook 0 "two plain API file writes to the same path" "$(bash_in "$pw && $pw" "$REPO" author)"
 hook 0 "API file write with an environment assignment before gh" "$(bash_in "GH_DEBUG=1 $pw" "$REPO" author)"

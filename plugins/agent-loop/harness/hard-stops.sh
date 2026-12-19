@@ -2542,7 +2542,7 @@ contents_call_hidden() {
           for (j = 1; j <= n; j++) {
             m = split(r[j], f, "\t")
             if (f[1] ~ /^[WFNM]$/ && gh[f[2]]) continue
-            for (i = 2; i <= m; i++) if (substr(f[i], 1, 1) == ":") print substr(f[i], 2)
+            for (i = 2; i <= m; i++) if (substr(f[i], 1, 1) == ":") print substr(f[i], 2) "\\n"
           }
         }')")" \
       | tr '<>' '  ' | awk '{ g = 0; for (i = 1; i <= NF; i++) { if ($i == "gh" || $i ~ /\/gh$/) g = 1; else if (g && $i == "api") f = 1 } }
@@ -2551,18 +2551,47 @@ contents_call_hidden() {
   [ "$CONTENTS_IN_WORD" = 1 ] && HIDDEN_WHY=word
 }
 
+# gh_args_cut: TEXT with the fields, quoted words and heredoc or
+# here-string bodies of each command that runs gh straight (gh, or a path to
+# it, after NAME=value words and the shell's own words, as runs_gh reads it)
+# cut to a space: gh only sends them, so they define nothing (PR 195 review:
+# -f message='fix gh() parsing'). TEXT whole when the scan fails.
+# shellcheck disable=SC2016 # awk programs, not shell
+gh_args_cut() {
+  local spans
+  scan_text || { printf '%s\n' "$TEXT"; return; }
+  spans=$(scan_lines '
+      $1 == "W" && !($2 in gh) {
+        v = substr($4, 2)
+        if (!(v == "" || v ~ /^(!|[{]|if|then|else|elif|do|while|until)$/ || v ~ /^[A-Za-z_][A-Za-z0-9_]*[+]?=/)) gh[$2] = (v == "gh" || v ~ /\/gh$/)
+      }
+      { n++; r[n] = $0 }
+      END {
+        for (j = 1; j <= n; j++) {
+          split(r[j], f, "\t")
+          if (!gh[f[2]]) continue
+          if (f[1] == "F") print f[4], f[5]
+          else if (f[1] == "Q") print f[3], f[4]
+          else if (f[1] == "B") print f[3], f[4] - 1
+        }
+      }' | sort -n -k1,1)
+  cut_spans "$spans"
+}
+
 # defines_gh: the command defines a shell function or an alias named gh (or
 # a path to it), which can change the words gh gets, such as adding --input,
 # with no $ in the call itself (issue 188). Read with quotes and backslashes
-# out, so eval 'gh() { ...; }' and alias 'gh=...' count too.
+# out, so eval 'gh() { ...; }' and alias 'gh=...' count too, but not in what
+# a gh command only sends (gh_args_cut), such as its message.
 defines_gh() {
-  local s
+  local s t
+  t=$(gh_args_cut)
   # shellcheck disable=SC2016 # a regex, not shell
-  printf '%s\n' "$TEXT" | tr -d "\"'\\\\" | grep -Eq '(^|[^A-Za-z0-9_.-])([^[:space:];&|()<>`]*/)?gh[[:space:]]*[(][[:space:]]*[)]|(^|[^A-Za-z0-9_])function[[:space:]]+([^[:space:];&|()<>`]*/)?gh([^A-Za-z0-9_.-]|$)' && return 0
+  printf '%s\n' "$t" | tr -d "\"'\\\\" | grep -Eq '(^|[^A-Za-z0-9_.-])([^[:space:];&|()<>`]*/)?gh[[:space:]]*[(][[:space:]]*[)]|(^|[^A-Za-z0-9_])function[[:space:]]+([^[:space:];&|()<>`]*/)?gh([^A-Za-z0-9_.-]|$)' && return 0
   while IFS= read -r s; do
     has_word alias "$(words "$s")" && has_word '([^ ]*/)?gh=.*' "$(words "$s")" && return 0
   done <<DG_EOF
-$(segments "$TEXT")
+$(segments "$t")
 DG_EOF
   return 1
 }
@@ -2661,7 +2690,7 @@ check_gh_api() {
       # A gh function or alias defined in the command can add --input to
       # a call that reads as plain (issue 188).
       if defines_gh; then
-        al_add_reason "A file write through the API in a command that defines a gh function or alias, which can change the words gh gets, such as --input. Run the write in a command of its own: gh api -X PUT <path> -F content=@<file.b64> -f message=<message> -f branch=<branch>."
+        al_add_reason "A file write through the API in a command that defines a gh function or alias, which can change the words gh gets, such as --input, or whose other quoted words name one (eval or bash -c may run them, so a commit message that names gh() counts too). Run the write in a command of its own: gh api -X PUT <path> -F content=@<file.b64> -f message=<message> -f branch=<branch>."
         return
       fi
       # eval, bash -c and sh -c read gh's words again, and xargs adds its
