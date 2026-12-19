@@ -27,6 +27,8 @@ set -euo pipefail
 #                    installation token does
 #   GH_TOKEN_DENIED : if set, every API call fails like a fine-grained token
 #                    that can't reach the repo or lacks the permission
+#   GH_GRAPHQL_REPO_LOG : file each GraphQL call's GH_REPO is appended to
+#                    (an empty line when it is unset)
 #
 # Review threads come from the fixture's reviews.json, comments.json and
 # threads.json.
@@ -120,6 +122,7 @@ emit() {
 
 case "$ENDPOINT" in
   graphql)
+    printf '%s\n' "${GH_REPO:-}" >>"${GH_GRAPHQL_REPO_LOG:-/dev/null}"
     if [[ -n "${GH_GRAPHQL_REFUSE:-}" ]]; then
       echo "gh: GraphQL is not allowed through this proxy (HTTP 403)" >&2
       exit 1

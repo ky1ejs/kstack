@@ -1582,7 +1582,8 @@ case "$*" in
     [ -f "$FAKE_GH/$f" ] || exit 1
     jq -r "${expr:-.}" "$FAKE_GH/$f" ;;
   *"/branches/"*"/protection"*) [ -f "$FAKE_GH/main-prot.json" ] || { echo '{"message":"Branch not protected"}'; exit 1; }; cat "$FAKE_GH/main-prot.json" ;;
-  *graphql*) cat "$FAKE_GH/threads" ;;
+  *graphql*) [ -z "${FAKE_GH_REPO_LOG:-}" ] || printf '%s\n' "${GH_REPO:-}" >> "$FAKE_GH_REPO_LOG"
+    cat "$FAKE_GH/threads" ;;
   *"/files"*) cat "$FAKE_GH/files.json" ;;
   # pr-list.json: the open PRs with their checks; missing means none.
   # pr-list-fail makes the read fail.
@@ -1634,6 +1635,11 @@ gate() {
 }
 
 good_state; gate 0 "all green"
+# Issue 164: the threads query names the PR's repo in GH_REPO, over one the
+# caller set, for a gh wrapper that picks a token per repo.
+good_state; : > "$WORK/gql-repo.log"
+GH_REPO=elsewhere/other FAKE_GH_REPO_LOG="$WORK/gql-repo.log" PATH="$FAKE/bin:$PATH" "$HARNESS/merge-gate.sh" 7 "$REPO" >/dev/null 2>&1
+if [ "$(sort -u "$WORK/gql-repo.log")" = github.com/o/r ]; then ok; else bad "merge gate: the threads query names the PR's repo in GH_REPO" "$(cat "$WORK/gql-repo.log")"; fi
 good_state; out=$(PATH="$FAKE/bin:$PATH" "$HARNESS/review-verdict.sh" 7 "$REPO" 2>&1)
 if [ "$(printf '%s' "$out" | jq -r '.review_id' 2>/dev/null)" = 102 ]; then ok; else bad "review-verdict: prints the counted review's id" "$out"; fi
 # Issue 73 and docs/decisions/0007: a branch behind main merges when the host

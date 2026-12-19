@@ -329,8 +329,9 @@ jq '.head.repo = null' "$GH_FIXTURE_DIR/pr.json" >"$NOFORK/pr.json"
 expect "fetch-pr.sh gives a null headRepo when the fork is gone" "$(GH_FIXTURE_DIR="$NOFORK" bash "$SKILL/fetch-pr.sh" "$URL" 2>/dev/null | jq -c '.pr.headRepo')" null
 
 # A token that can't reach the repo, or lacks a permission, fails with
-# "Resource not accessible": the error points at the token, which GH_REPO
-# doesn't choose (gh takes it by host), not at the folder.
+# "Resource not accessible": the error points at the token. Plain gh takes it
+# by host; a host whose gh wrapper picks a token per repo goes by GH_REPO for a
+# GraphQL call, so those calls name the PR's repo there (issue 164).
 says_auth_status() { grep -q "gh auth status --hostname github.acme-corp.com" && echo yes || echo no; }
 for script in fetch-pr.sh review-threads.sh; do
   expect "$script names gh auth status when the token is refused" "$(GH_TOKEN_DENIED=1 bash "$SKILL/$script" "$URL" 2>&1 >/dev/null | says_auth_status)" yes
@@ -338,6 +339,16 @@ done
 expect "build-review.sh names gh auth status when the token is refused" "$(GH_TOKEN_DENIED=1 bash "$BUILD" "$URL" "$T/findings.json" "$T/summary.md" "$T/denied-review.json" "$HEAD_SHA" 2>&1 >/dev/null | says_auth_status)" yes
 expect "resolve-thread.sh names gh auth status when the token is refused" "$(GH_TOKEN_DENIED=1 GH_RESOLVE_LOG=/dev/null bash "$SKILL/resolve-thread.sh" "$URL" 5002 2>&1 >/dev/null | says_auth_status)" yes
 expect "resolve-thread.sh exits 3 when the token is refused" "$(GH_TOKEN_DENIED=1 GH_RESOLVE_LOG=/dev/null bash "$SKILL/resolve-thread.sh" "$URL" 5002 >/dev/null 2>&1; echo $?)" 3
+# Every GraphQL call carries GH_REPO naming the PR's repo, from any folder and
+# over one the caller set, so a per-repo token picker can't take another's.
+gql_repos() { sort -u "$T/gql-repo.log" | tr '\n' ' ' | sed 's/ $//'; }
+: >"$T/gql-repo.log"
+(cd "$T" && GH_REPO=elsewhere/other GH_GRAPHQL_REPO_LOG="$T/gql-repo.log" bash "$THREADS" "$URL" >/dev/null 2>&1)
+expect "review-threads.sh names the PR's repo in GH_REPO for GraphQL" "$(gql_repos)" github.acme-corp.com/acme/relay
+: >"$T/gql-repo.log"
+(cd "$T" && GH_REPO=elsewhere/other GH_GRAPHQL_REPO_LOG="$T/gql-repo.log" GH_RESOLVE_LOG=/dev/null bash "$SKILL/resolve-thread.sh" "$URL" 5001 >/dev/null 2>&1)
+expect "resolve-thread.sh names the PR's repo in GH_REPO for GraphQL" "$(gql_repos)" github.acme-corp.com/acme/relay
+expect "resolve-thread.sh's query and mutation both carry it" "$(grep -c . "$T/gql-repo.log")" 2
 
 # resolve-thread.sh: resolves by the thread's first comment.
 export GH_RESOLVE_LOG="$T/resolved.log"
