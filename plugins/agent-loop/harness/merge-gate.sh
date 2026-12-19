@@ -32,6 +32,10 @@
 #     workflow it adds or changes passes lib.sh's workflow checks
 #   - if GOAL.md says "- merging-deploys: yes", it also says "- may-merge-deploys: yes"
 #
+# It also prints, without refusing, a "main moved:" line when the branch is
+# behind main and main changed files the PR touches after the PR's CI started,
+# so CI never ran on the merge that would land (issue 119; LOOP.md step 5).
+#
 # What it can't see: follow-up tasks in the tracker, the task's acceptance
 # checks, and whether the PR's head branch is the branch the parent recorded
 # in the task's loop state. Those stay with the agent (LOOP.md step 9).
@@ -229,7 +233,57 @@ $(printf '%s' "$files" | jq -r '.[] | [.status, .filename, (.previous_filename /
 FILES_EOF
 else
   fail "Couldn't read the PR's changed files."
+  files=""
 fi
+
+# Main moved under the PR's CI (issue 119). A branch behind main merges on
+# green (docs/decisions/0007), but its CI tested the PR merged with main as
+# main stood when that CI started. Where main has since changed files the PR
+# also touches, the merge that lands was never tested, so say so: the parent
+# rebases before the review rather than after (LOOP.md step 5). Only a
+# warning, never a refusal, and best-effort: a read that fails says nothing.
+# It assumes CI ran on the host's merge of the PR with main (GitHub Actions'
+# pull_request event does); CI that runs only on the head is tested against
+# none of main's newer commits, and the warning can miss those.
+main_moved_note() {
+  local since pr_files cmp candidates newer n sha touched="" one shown more
+  [ -n "$files" ] || return 0
+  # When the PR's CI started: its earliest check, the loop-review mirror aside.
+  since=$(printf '%s' "$info" | jq -r '[(.statusCheckRollup // [])[]
+    | select((.name // .context // "") as $n | $n != "loop-review" and $n != "loop-review-verdict")
+    | .startedAt // empty | select(. != "" and . != "0001-01-01T00:00:00Z")] | min // empty' 2>/dev/null) || return 0
+  [ -n "$since" ] || return 0
+  pr_files=$(printf '%s' "$files" | jq -c '[.[] | .filename, (.previous_filename // empty)] | unique' 2>/dev/null) || return 0
+  # Main's commits since the branch point, with what they changed together.
+  cmp=$(api "repos/$repo/compare/$head...$base" --jq '{files: [.files[] | .filename, (.previous_filename // empty)], commits: [.commits[] | {sha, at: (.commit.committer.date // "")}]}' 2>/dev/null) || return 0
+  candidates=$(printf '%s' "$cmp" | jq -r --argjson pr "$pr_files" '.files | unique | map(select(. as $f | $pr | index($f))) | .[]' 2>/dev/null) || return 0
+  [ -n "$candidates" ] || return 0
+  # The commits that reached main after the PR's CI started. A merge commit's
+  # files are its changes against its first parent, so it speaks for the
+  # branch it brought in.
+  newer=$(printf '%s' "$cmp" | jq -r --arg s "$since" '.commits[] | select(.at > $s) | .sha' 2>/dev/null) || return 0
+  [ -n "$newer" ] || return 0
+  n=$(printf '%s\n' "$newer" | awk 'NF' | wc -l | tr -d ' ')
+  if [ "$n" -le 20 ]; then
+    while IFS= read -r sha; do
+      [ -n "$sha" ] || continue
+      one=$(api "repos/$repo/commits/$sha" --jq '.files[] | .filename, (.previous_filename // empty)' 2>/dev/null) || return 0
+      touched=$(printf '%s\n%s\n' "$touched" "$one")
+    done <<NEWER_EOF
+$newer
+NEWER_EOF
+    candidates=$(printf '%s\n' "$candidates" | while IFS= read -r f; do
+      printf '%s\n' "$touched" | grep -qxF -- "$f" && printf '%s\n' "$f"
+    done)
+    [ -n "$candidates" ] || return 0
+  fi
+  # Past 20 newer commits, every file main changed since the branch point counts.
+  shown=$(printf '%s\n' "$candidates" | awk 'NF' | head -n 5 | join_lines)
+  more=$(printf '%s\n' "$candidates" | awk 'NF' | wc -l | tr -d ' ')
+  more=$((more - 5))
+  [ "$more" -le 0 ] || shown="$shown and $more more"
+  echo "main moved: $shown changed on $base after the PR's CI started ($since), so CI hasn't tested the merge with current $base. Rebase before the review so CI runs on it (LOOP.md step 5). This doesn't refuse the merge."
+}
 
 # Main itself is green, or this PR is the fix for it: labelled main-fix, with
 # every check and status that fails on main passing on the PR's head. The
@@ -300,6 +354,13 @@ fi
 if [ -n "$report_only" ]; then
   echo "$base: report-only check failing: $(printf '%s\n' "$report_only" | join_lines) (not required on PRs; LOOP.md: Watching main)"
 fi
+# The main-moved warning, also printed on stdout whether the gate passes or
+# refuses. Only a branch behind main can miss main's changes; with
+# require-up-to-date: yes the gate already asks for the rebase.
+case "${behind:-}" in
+  ''|0|*[!0-9]*) ;;
+  *) [ "$require_up_to_date" = yes ] || main_moved_note ;;
+esac
 
 # The cold review's verdict.
 if verdict=$("$HARNESS_DIR/review-verdict.sh" "$number" "$DIR" "$repo" 2>&1); then
