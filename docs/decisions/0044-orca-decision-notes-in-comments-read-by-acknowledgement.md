@@ -2,7 +2,7 @@
 
 Date: 2026-12-19
 
-The line on goals from earlier runs under Choice was amended on 2026-12-19 (issue 167): it said a `Recorded:` line marks read only the answers given before it. The line's time is to the minute and Orca's `answeredAt` to the millisecond, so an answer recorded in the minute it was given looked later than its line and was acted on again. It now covers every answer up to the end of the line's minute. The cost: an answer the decider gives again after a reopen, after the acknowledgement but still in the line's minute, is taken as read and not acted on. The read mark's `answeredAt` checks catch one that lands before the acknowledgement, and a reopen and a new answer inside the rest of that minute are unlikely.
+The line on goals from earlier runs under Choice was amended on 2026-12-19 (issue 167): it said a `Recorded:` line marks read only the answers given before it. The line's time is to the minute and Orca's `answeredAt` to the millisecond, so an answer recorded in the minute it was given looked later than its line and was acted on again. It now covers every answer up to the end of the line's minute. The cost: an answer the decider gives again after a reopen, after the acknowledgement but still in the line's minute, is taken as read and not acted on. The read mark's `answeredAt` checks catch one that lands before the acknowledgement, unless the run stops between the `Recorded:` line and the acknowledgement: then a re-answer given in the line's minute is taken as read at the next start, the same check-to-acknowledgement window the Trade-offs bullet on `acknowledge_decision` names. A reopen and a new answer inside the rest of that minute are unlikely.
 
 ## Context
 
