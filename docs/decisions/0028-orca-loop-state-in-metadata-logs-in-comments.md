@@ -2,6 +2,8 @@
 
 Date: 2026-12-18
 
+Its `## Decisions` part is superseded by [0044](0044-orca-decision-notes-in-comments-read-by-acknowledgement.md): the loop's notes on a decision record are now comments on it, and acknowledging the answer marks it read. The `get_task` and `update_task` trade-off below ended when Orca's replies became lean. The rest of 0028 stands.
+
 ## Context
 
 In eight agent-loop runs on Orca, tracker traffic filled every session's context: in the parent, 224 `update_task` calls (about 376k tokens), 132 `get_task` calls (about 283k) and `update_project` calls (about 118k), and in subagents about 8M characters of `get_task` replies and 4.7M of `update_task` replies ([#133](https://github.com/ky1ejs/kstack/issues/133)). The Orca guide drove much of it. Orca had no comments, fields or conditional writes, so each task's log and loop state, and the run's round log, lived in descriptions. Every write read the whole description, sent it all back, then read the task again in case another writer had dropped a line, and every read carried a log that grew all run.
