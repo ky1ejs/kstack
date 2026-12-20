@@ -20,7 +20,7 @@ Pillar's `test-ios` job passed with a page of warnings in its log: Swift concurr
 
 ## Trade-offs
 
-- A runtime warning that comes and goes between runs of the same code would fail runs at random. Neither Pillar's nor the rules' check has an allow list or a retry for that. A repo that hits one records it, as the rule says.
+- A runtime warning that comes and goes between runs of the same code would fail runs at random. Pillar's check has no allow list or retry for it. A repo that hits one records an allow list entry in a decision record, as `any-tech.md` (Warnings) allows.
 - Warnings in dependencies aren't counted, so one that matters is caught only by reading their release notes.
 
 ## What would reopen it
