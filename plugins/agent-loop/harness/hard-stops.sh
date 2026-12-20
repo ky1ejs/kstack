@@ -3272,9 +3272,12 @@ contents_call_hidden() {
 # a shell (sh, bash, zsh, dash, ksh, ., source, eval or xargs), which may
 # run one (bash <(cat <<'EOF' ...), bash x.sh). With code, as with data, and a gh command's fields and
 # bodies are cut even when they expand, so what is left is only commands.
+# No cat body is cut, here or in a $( ), when the text left after the cuts
+# shows that cat may not be the cat binary (cat_may_run, PR 223 review,
+# round 2): the cuts are made again with keep (a second argument of 1).
 # shellcheck disable=SC2016 # awk programs, not shell
 gh_args_cut() {
-  local spans data=0 code=0
+  local spans out data=0 code=0 keep="${2:-0}"
   if [ "${1:-}" = data ]; then
     data=1
     [ "$ARGS_CUT_DATA_SET" = 1 ] && { printf '%s\n' "$ARGS_CUT_DATA"; return; }
@@ -3284,7 +3287,7 @@ gh_args_cut() {
     [ "$ARGS_CUT_SET" = 1 ] && { printf '%s\n' "$ARGS_CUT"; return; }
   fi
   scan_text || { printf '%s\n' "$TEXT"; return; }
-  spans=$(scan_lines "BEGIN { data = $data; code = $code }"'
+  spans=$(scan_lines "BEGIN { data = $data; code = $code; keep = $keep }"'
       $1 == "W" && !($2 in gh) {
         v = substr($4, 2)
         if (!(v == "" || v ~ /^(!|[{]|if|then|else|elif|do|while|until)$/ || v ~ /^[A-Za-z_][A-Za-z0-9_]*[+]?=/)) { gh[$2] = (v == "gh" || v ~ /\/gh$/); cat[$2] = (v == "cat"); if (v ~ /\//) runf = 1 }
@@ -3297,7 +3300,7 @@ gh_args_cut() {
       END {
         for (j = 1; j <= n; j++) {
           split(r[j], f, "\t")
-          if (data && !sh && cat[f[2]] && !out[f[2]] && !(wf[f[2]] && runf) && f[1] == "B") { print f[3], f[4] - 1, (f[2] in x); continue }
+          if (data && !sh && !keep && cat[f[2]] && !out[f[2]] && !(wf[f[2]] && runf) && f[1] == "B") { print f[3], f[4] - 1, (f[2] in x); continue }
           if (!gh[f[2]]) continue
           if (f[1] == "F") print f[4], f[5], !code
           else if (f[1] == "Q") print f[3], f[4], !code
@@ -3312,7 +3315,9 @@ gh_args_cut() {
   # the commands of a shell (nested_bodies, issue 217). The walk goes on past
   # the end of each $( ) it finds, so a $( that is only text in a heredoc
   # body there isn't read as code (PR 223 review); a $( ) inside one is kept
-  # whole.
+  # whole. It skips a $'...' whole, where \' doesn't end the quote, as the
+  # shell does, so a $( after it is read as the shell reads it (PR 223
+  # review, round 2).
   spans=$(printf '%s\n' "$TEXT" | LC_ALL=C awk -v spans="$spans" "$MATCH_AWK"'{ s = s $0 "\n" } END {
       n = split(spans, p, /[ \n]+/); L = length(s)
       for (k = 1; k + 2 <= n; k += 3) {
@@ -3324,6 +3329,7 @@ gh_args_cut() {
           if (sq) { if (ch == "\047") sq = 0; continue }
           if (ch == "\\") { j++; continue }
           if (ch == "\"") { dq = !dq; continue }
+          if (ch == "$" && substr(s, j + 1, 1) == "\047" && !dq) { e = tick(s, L, j + 1); if (e) { j = e; continue } }
           if (ch == "\047" && !dq) { sq = 1; continue }
           if (ch == "$" && substr(s, j + 1, 1) == "(" && substr(s, j + 2, 1) != "(") {
             e = closer(s, L, j + 1)
@@ -3332,8 +3338,30 @@ gh_args_cut() {
         }
       }
     }')
-  if printf '%s\n' "$spans" | grep -q '^S '; then spans=$(nested_bodies "$spans"); fi
-  cut_spans "$spans"
+  if printf '%s\n' "$spans" | grep -q '^S '; then
+    # shellcheck disable=SC2016 # an awk program, not shell
+    if [ "$keep" = 1 ] || scan_lines '$1 == "W" && substr($4, 2) ~ /^((.*\/)?(ba|z|da|k)?sh|source|[.]|eval|xargs)$/ { f = 1; exit } END { exit !f }'; then
+      spans=$(printf '%s\n' "$spans" | grep -v '^S ')
+    else
+      spans=$(nested_bodies "$spans")
+    fi
+  fi
+  out=$(cut_spans "$spans")
+  if [ "$keep" = 0 ] && cat_may_run "$out"; then gh_args_cut "${1:-default}" 1; return; fi
+  printf '%s\n' "$out"
+}
+
+# cat_may_run <text>: the cat a command runs may not be the cat binary, so
+# the heredoc it reads may run as code: the text, what gh_args_cut leaves,
+# defines a function or an alias named cat (cat() { bash; }, function cat {
+# ...; }, alias cat=..., read as defines_gh reads gh, PR 223 review, round
+# 2), or sets PATH or BASH_CMDS, or runs hash -p or enable -f, which pick
+# another cat. Read with quotes and backslashes out, and from the scan's
+# words with $'...' decoded, so a cut body that only names one of these
+# doesn't count.
+cat_may_run() {
+  # shellcheck disable=SC2016 # a regex, not shell
+  { printf '%s\n' "$1" | tr -d "\"'\\\\"; scan_cmd_words; } | grep -Eq '(^|[^A-Za-z0-9_.-])([^[:space:];&|()<>`]*/)?cat[[:space:]]*[(][[:space:]]*[)]|(^|[^A-Za-z0-9_])function[[:space:]]+([^[:space:];&|()<>`]*/)?cat([^A-Za-z0-9_.-]|$)|(^|[^A-Za-z0-9_])alias[[:space:]](.*[[:space:]])?([^[:space:]=]*/)?cat=|(^|[^A-Za-z0-9_${])(PATH|BASH_CMDS)(\[[^]]*\])?[+]?=|(^|[^A-Za-z0-9_${])(export|declare|typeset|readonly|local)[[:space:]].*(^|[^A-Za-z0-9_${])PATH([^A-Za-z0-9_]|$)|(^|[[:space:];&|(])(hash[[:space:]].*-[A-Za-z]*p|enable[[:space:]].*-[A-Za-z]*f)'
 }
 
 # nested_bodies <spans>: the spans, sorted, with each "S <start> <end>"
