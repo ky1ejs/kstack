@@ -163,7 +163,7 @@ CRED_RE='(^|[^[:alnum:]_.])\.env(rc)?([.][[:alnum:]_-]+)?$|(^|/)\.env(rc)?([.][[
 # Key files: only for words that don't start with a dot, so jq paths such as
 # .data.key don't match.
 KEYFILE_RE='^[^.].*[[:alnum:]_-]\.(pem|p12|pfx|key)$'
-PROTECTED_RE='\.gitlab-ci\.yml|\.circleci(/|$)|\.buildkite(/|$)|\.claude/settings[^/]*\.json|\.codex(/|$)|\.cursor/hooks\.json|(^|/)loop/active$|(^|/)loop/.*GOAL\.md$|(^|/)gh/config\.yml$|(^|/)\.config/gh/?$'
+PROTECTED_RE='\.gitlab-ci\.yml|\.circleci(/|$)|\.buildkite(/|$)|\.claude/settings[^/]*\.json|\.codex(/|$)|\.cursor/hooks\.json|(^|/)loop/active$|(^|/)loop/.*GOAL\.md$|(^|/)gh/config\.yml$|(^|/)\.config/gh/?$|(^|/)gh/extensions(/|$)|(^|/)\.local/share/gh/?$|(^|/)\.config/?$|(^|/)\.local/share/?$'
 
 is_credential_path() {
   local w
@@ -2627,15 +2627,22 @@ cat_free_seg() {
 # RUNS_GH: 1 once check_gh has read a gh command, or a command word that
 # may be gh, in the command.
 RUNS_GH=0
-# gh_config_named: the command names GH_CONFIG_DIR or XDG_CONFIG_HOME other
-# than to read them ($GH_CONFIG_DIR, ${GH_CONFIG_DIR}): GH_CONFIG_DIR=/tmp/x
-# gh w, export XDG_CONFIG_HOME=... Read with quotes out, but not in what a
-# gh command only sends (gh_args_cut), and from the scan's words with $'...'
-# decoded (issue 218).
+# gh_config_named: the command names GH_CONFIG_DIR, XDG_CONFIG_HOME,
+# XDG_DATA_HOME or HOME other than to read them ($GH_CONFIG_DIR,
+# ${GH_CONFIG_DIR}): GH_CONFIG_DIR=/tmp/x gh w, export XDG_CONFIG_HOME=...,
+# XDG_DATA_HOME=/tmp/x gh w (gh's extensions folder), HOME=/tmp/y gh w (both
+# folders), or sets one in a ${NAME:=...} (set -a; : "${GH_CONFIG_DIR:=...}").
+# Read with quotes and backslashes out, so GH_CONFIG""_DIR and
+# GH_CONFIG\_DIR count (PR 222 review), but not in what a gh command only
+# sends (gh_args_cut), and from the scan's words with $'...' decoded (issue
+# 218).
 gh_config_named() {
-  case "$TEXT" in *GH_CONFIG_DIR*|*XDG_CONFIG_HOME*|*"\$'"*) ;; *) return 1 ;; esac
+  case "$TEXT" in
+    *GH_CONFIG_DIR*|*XDG_CONFIG_HOME*|*XDG_DATA_HOME*|*HOME*|*"\$'"*) ;;
+    *) printf '%s\n' "$TEXT" | tr -d "\"'\\\\\n" | grep -Eq 'GH_CONFIG_DIR|XDG_(CONFIG|DATA)_HOME|HOME' || return 1 ;;
+  esac
   # shellcheck disable=SC2016 # a regex, not shell
-  { gh_args_cut | tr -d "\"'\\\\"; scan_cmd_words; } | grep -Eq '(^|[^A-Za-z0-9_${])(GH_CONFIG_DIR|XDG_CONFIG_HOME)([^A-Za-z0-9_]|$)'
+  { gh_args_cut | tr -d "\"'\\\\"; scan_cmd_words; } | grep -Eq '(^|[^A-Za-z0-9_${])(GH_CONFIG_DIR|XDG_CONFIG_HOME|XDG_DATA_HOME|HOME)([^A-Za-z0-9_]|$)|[{](GH_CONFIG_DIR|XDG_CONFIG_HOME|XDG_DATA_HOME|HOME):?='
 }
 
 # BUILT_SUB: check_gh refused a command whose command word and subcommand
@@ -3467,16 +3474,23 @@ picks_gh() {
 # reads which: printf -v "PA${e}TH" ..., declare, typeset, local, export or
 # readonly "PA${e}TH=..." (and, after -n, a nameref to a built name),
 # read, mapfile or readarray "PA${e}TH" (and read -a), or env
-# "PA${e}TH=..." before a command. It may be PATH or BASH_CMDS, which pick
-# the gh that runs, or GH_CONFIG_DIR, which picks gh's aliases (issue 218).
+# "PA${e}TH=..." before a command, also after nohup, nice or another word
+# (env is read wherever it is a word), unset or getopts with such a name
+# (unset "PA${e}TH" makes bash look in the current folder; getopts a
+# "PA${e}TH" sets it), or a ${!n:=...} or ${!n=...}, which sets the variable
+# n names (PR 222 review). It may be PATH or BASH_CMDS, which pick the gh
+# that runs, or GH_CONFIG_DIR, which picks gh's aliases (issue 218).
 # From the scan's words; when the scan fails, from the segments: any $ or
 # backtick after one of those command words counts.
 # shellcheck disable=SC2016 # awk programs, not shell
 assigns_built_name() {
+  # shellcheck disable=SC2016 # a regex, not shell
+  gh_args_cut | tr -d "\"'\\\\" | grep -Eq '[$][{]![A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?:?=' && return 0
   if ! scan_text; then
     segments "$(gh_args_cut)" | awk "$CMDWORD_AWK"'{
         i = cmdword("^(time|builtin|command|exec|eval|--)$")
-        if (i <= NF && $i ~ /^(printf|declare|typeset|local|export|readonly|read|mapfile|readarray|env)$/) for (i++; i <= NF; i++) if ($i ~ /[$`]/) f = 1
+        if (i <= NF && $i ~ /^(printf|declare|typeset|local|export|readonly|read|mapfile|readarray|env|unset|getopts)$/) for (i++; i <= NF; i++) if ($i ~ /[$`]/) f = 1
+        for (i = 1; i <= NF; i++) if ($i ~ /^(.*\/)?env$/) for (j = i + 1; j <= NF; j++) if ($j ~ /^[^=]*[$`][^=]*=/) f = 1
       } END { exit !f }'
     return
   fi
@@ -3489,6 +3503,9 @@ assigns_built_name() {
         next
       }
       { c = k[$2]; v = substr($4, 2) }
+      c != "env" && v ~ /^(.*\/)?env$/ { k[$2] = "env"; nx[$2] = ""; dd[$2] = 0; next }
+      c == "unset" { if (!dd[$2] && v ~ /^-/) { if (v == "--") dd[$2] = 1; next } if (built(v)) hit(); next }
+      c == "getopts" { if (++na[$2] == 2 && built(v)) hit(); next }
       c == "printf" {
         if (nx[$2] == "name") { if (built(v)) hit(); nx[$2] = "" }
         else if (!dd[$2] && v == "-v") nx[$2] = "name"
@@ -4592,7 +4609,7 @@ check_run_state() {
 
 # Words that can write a file. With a protected path in the same command, the
 # command is refused.
-WRITE_WORDS_RE='rm|rmdir|mv|cp|tee|truncate|ln|chmod|chown|install|dd|unlink|rsync|patch|sed|awk|perl|ruby|node|python[0-9.]*|find|checkout|restore|apply'
+WRITE_WORDS_RE='rm|rmdir|mv|cp|tee|truncate|ln|chmod|chown|install|dd|unlink|rsync|tar|unzip|cpio|patch|sed|awk|perl|ruby|node|python[0-9.]*|find|checkout|restore|apply'
 # git subcommands the cold reviewer may not run in the loop's repo.
 REVIEWER_GIT_RE='commit|merge|rebase|reset|revert|cherry-pick|tag|am|apply|stash|push|switch|checkout|restore|rm|mv|clean|update-ref|symbolic-ref'
 
@@ -4947,7 +4964,7 @@ SEG_EOF
       al_add_reason "A command that runs gh and sets a variable whose name the shell builds (printf -v \"\$n\", declare \"PA\${e}TH=...\", export, read or env with such a name), which may be PATH or GH_CONFIG_DIR, so the gh that runs, or its aliases, may not be the ones the hard stops read. Write the name out, or run gh in a command of its own."
     fi
     if gh_config_named; then
-      al_add_reason "A command that runs gh and sets GH_CONFIG_DIR or XDG_CONFIG_HOME, which picks gh's config folder and so its aliases, which run gh commands the hard stops never read. gh's config is the human's: run gh with its own."
+      al_add_reason "A command that runs gh and sets GH_CONFIG_DIR or XDG_CONFIG_HOME (or XDG_DATA_HOME or HOME, or only names one), which picks gh's config and data folders and so its aliases and extensions, which run gh commands or code the hard stops never read. gh's config is the human's: run gh with its own."
     fi
   fi
   if [ "$CHECKED_API" != "$NL" ] && scan_text; then check_scanned_api; fi

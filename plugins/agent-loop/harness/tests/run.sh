@@ -3234,6 +3234,29 @@ hook_says "gh ext install, then the extension" "$ext" "$(bash_in "gh ext install
 hook_says "gh extension install" "$ext" "$(bash_in "gh extension install o/gh-w" "$REPO" author)"
 hook_says "gh extensions upgrade" "$ext" "$(bash_in "gh extensions upgrade --all" "$REPO" author)"
 hook 0 "gh extension list" "$(bash_in "gh extension list" "$REPO" author)"
+# PR 222 review: GH_CONFIG_DIR split by quotes or a backslash, or set in a
+# ${...:=}, XDG_DATA_HOME and HOME beside gh, gh's extensions folder and
+# ~/.config as a whole, and unset, getopts, ${!n:=} and env after a wrapper
+# with a built name.
+hook_says "a gh alias after GH_CONFIG_DIR split by quotes" "$config" "$(bash_in "export GH_CONFIG\"\"_DIR=/tmp/x; gh w" "$REPO" author)"
+hook_says "a gh alias after GH_CONFIG_DIR split by a backslash" "$config" "$(bash_in "export GH_CONFIG\\_DIR=/tmp/x; gh w" "$REPO" author)"
+hook_says "a gh alias after env with GH_CONFIG_DIR split by quotes" "$config" "$(bash_in "env \"GH_CONFIG\"_DIR=/tmp/x gh w" "$REPO" author)"
+hook_says "a gh alias after XDG_CONFIG_HOME split by quotes" "$config" "$(bash_in "export XDG_CONFIG\"\"_HOME=/tmp/x; gh w" "$REPO" author)"
+hook_says "a gh alias after GH_CONFIG_DIR set in \${...:=} under set -a" "$config" "$(bash_in "set -a; : \"\${GH_CONFIG_DIR:=/tmp/x}\"; gh w" "$REPO" author)"
+hook_says "a gh extension from XDG_DATA_HOME" "$config" "$(bash_in "XDG_DATA_HOME=/tmp/x gh w" "$REPO" author)"
+hook_says "a gh alias or extension from HOME" "$config" "$(bash_in "HOME=/tmp/y gh w" "$REPO" author)"
+hook 0 "gh beside a read of HOME" "$(bash_in "cd \"\$HOME/src\" && gh pr view 3" "$REPO" author)"
+hook_says "an extension copied into gh's extensions folder" "gh's config.yml" "$(bash_in "mkdir -p ~/.local/share/gh/extensions/gh-w && cp x ~/.local/share/gh/extensions/gh-w/gh-w" "$REPO" author)"
+hook_says "a tar unpacked into ~/.config" "gh's config.yml" "$(bash_in "tar -xf c.tar -C ~/.config" "$REPO" author)"
+hook_says "a folder copied into ~/.config" "gh's config.yml" "$(bash_in "rsync -a cfg/ ~/.config/" "$REPO" author)"
+hook 0 "a folder made under ~/.config, then gh" "$(bash_in "mkdir -p ~/.config/foo && gh pr view 3" "$REPO" author)"
+hook_says "API file write after unset of a built name" "$built_name" "$(bash_in "e=; unset \"PA\${e}TH\"; $pw" "$REPO" author)"
+hook_says "API file write after getopts into a built name" "$built_name" "$(bash_in "e=; getopts a \"PA\${e}TH\" -a; $pw" "$REPO" author)"
+hook_says "secret list after nohup env and a built name" "$built_name" "$(bash_in "e=; nohup env \"PA\${e}TH=/tmp/x\" gh secret list" "$REPO" author)"
+hook_says "a gh alias after \${!n:=} under set -a" "$built_name" "$(bash_in "n=\"GH_CONFIG\${e}_DIR\"; set -a; : \"\${!n:=/tmp/x}\"; gh w" "$REPO" author)"
+hook 0 "unset of a written-out name, then gh" "$(bash_in "unset X; gh pr view 3" "$REPO" author)"
+hook 0 "getopts into a written-out name, then gh" "$(bash_in "while getopts ab o; do :; done; gh pr view 3" "$REPO" author)"
+hook 0 "env with a value from a variable before gh" "$(bash_in "env FOO=\$x gh pr view 3" "$REPO" author)"
 # PR 211 review, round 2: a gh word before the gh that runs, as an argument
 # to exec -a or env -u, doesn't hide gh's subcommand.
 hook_says "auto-merge after exec -a gh" "Auto-merge skips the merge gate" "$(bash_in "exec -a gh gh pr merge 3 --auto" "$REPO" author)"
