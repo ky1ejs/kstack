@@ -395,7 +395,29 @@ if verdict=$("$HARNESS_DIR/review-verdict.sh" "$number" "$DIR" "$repo" 2>&1); th
     elif [ -n "$stale" ]; then
       fail "Check \"loop-review\" is $loop_review_failing on the PR from before the latest review, which clears its current changes, and its job hasn't run on that review in 10 minutes. The human re-runs the loop-review job, or checks the repo's loop-review workflow against agent-loop's templates/ci/loop-review.yml; it's a gate file the loop can't change."
     else
-      fail "Check \"loop-review\" is $loop_review_failing on the PR, set after the latest review, which clears its current changes. The repo's loop-review workflow is likely older than agent-loop's templates/ci/loop-review.yml: the human copies the template in again, since it's a gate file the loop can't change."
+      # The template itself fails a commit after a clearing review when a pass
+      # it set there for another PR may sit over a loop PR's verdict: the
+      # verdict job's second read and the hand-back (decisions 0051, 0053).
+      # Those failures say in their description to re-run a loop-review job
+      # (loop-review-verdict, or loop-review-handback after a list that won't
+      # read), and only this PR's own verdict run sets its status again. Any
+      # other failure set after a clearing review is one the template doesn't
+      # set. The description is read, never printed: anyone who can set a
+      # status can write it.
+      if lr_desc=$(api --paginate "repos/$repo/commits/$head/status?per_page=100" \
+        --jq '.statuses[] | select(.context == "loop-review") | "d:" + (.description // "")' 2>/dev/null); then
+        lr_desc=$(printf '%s\n' "$lr_desc" | awk 'NR == 1')
+      else
+        lr_desc=unread
+      fi
+      case "$lr_desc" in
+        d:*"re-run loop-review-"*|d:*"may be on this commit"*)
+          fail "Check \"loop-review\" is $loop_review_failing on the PR, set after the latest review, which clears its current changes. The repo's loop-review workflow set it when it couldn't rule out that another PR's pass on this commit sat over this PR's verdict. The human re-runs the loop-review-verdict job on this PR (or pushes to it), which sets its verdict again; copying the workflow template in again won't clear it." ;;
+        unread)
+          fail "Check \"loop-review\" is $loop_review_failing on the PR, set after the latest review, which clears its current changes, and the gate couldn't read the status's description. If it says to re-run a loop-review job, the human re-runs the loop-review-verdict job on this PR (or pushes to it). Otherwise the repo's loop-review workflow is likely older than agent-loop's templates/ci/loop-review.yml: the human copies the template in again, since it's a gate file the loop can't change." ;;
+        *)
+          fail "Check \"loop-review\" is $loop_review_failing on the PR, set after the latest review, which clears its current changes. The repo's loop-review workflow is likely older than agent-loop's templates/ci/loop-review.yml: the human copies the template in again, since it's a gate file the loop can't change." ;;
+      esac
     fi
   fi
 else

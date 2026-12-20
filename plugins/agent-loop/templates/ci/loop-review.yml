@@ -37,6 +37,9 @@
 # reads the commit's PRs again after the write, and if a loop PR showed up
 # there meanwhile (or the list won't read), it fails the commit and its job:
 # re-run loop-review-verdict on that loop PR to set its verdict again.
+# Every failure these second reads set says "re-run loop-review-" in its
+# description: the merge gate reads that to tell them from a failure an older
+# copy of this file sets, and names the re-run instead of a new copy.
 # When the loop PR leaves the commit, by closing or by a push, its run's
 # loop-review-handback job hands the commit back: once no open PR on it is
 # the loop's, it sets the passing status the other PRs' runs left to the loop
@@ -155,7 +158,8 @@ jobs:
             done <<<"$shared"
             if [ -n "$loop_now$unread" ]; then
               # If the failure write fails too, the pass may still stand, so
-              # the error says that instead.
+              # the error says that instead. Each $why keeps "re-run
+              # loop-review-", which the merge gate reads (see the top).
               if [ -n "$loop_now" ]; then
                 why="Loop PR$loop_now may be on this commit: re-run loop-review-verdict on it"
                 failed="Loop PR$loop_now may be on head commit ${sha:0:7} now, so the pass just set there was failed again."
@@ -315,7 +319,8 @@ jobs:
             done <<<"$after"
             if [ -n "$back$loop_now$after_unread" ]; then
               # If the failure write fails too, the pass may still stand, so
-              # the error says that instead.
+              # the error says that instead. Each $why keeps "re-run
+              # loop-review-", which the merge gate reads (see the top).
               if [ -n "$back$loop_now" ]; then
                 why="Loop PR$back$loop_now may be on this commit: re-run loop-review-verdict on it"
                 failed="Loop PR$back$loop_now may be on commit ${old:0:7} now, so the pass just set there for PR$held was failed again."

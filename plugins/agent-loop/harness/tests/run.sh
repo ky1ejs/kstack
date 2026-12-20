@@ -1770,6 +1770,49 @@ good_state; jq '.statusCheckRollup += [{"__typename":"CheckRun","name":"loop-rev
 good_state; jq '.statusCheckRollup=[{"__typename":"CheckRun","name":"loop-review-handback","status":"COMPLETED","conclusion":"SKIPPED"},{"__typename":"CheckRun","name":"loop-review-verdict","status":"COMPLETED","conclusion":"SUCCESS"},{"__typename":"StatusContext","context":"loop-review","state":"SUCCESS"}]' "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"; gate 1 "only the loop-review checks and the hand-back job ran"
 good_state; jq '.statusCheckRollup += [{"__typename":"CheckRun","name":"loop-review-handback","status":"COMPLETED","conclusion":"FAILURE"}]' "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"; gate 0 "a failed loop-review-handback run doesn't block"
 good_state; jq '.statusCheckRollup += [{"__typename":"CheckRun","name":"loop-review-handback","status":"IN_PROGRESS"}]' "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"; gate 0 "a running loop-review-handback run doesn't hold the PR"
+# Issue 206: a failing loop-review status set after a clearing review. The
+# template's own failures after a pass on a shared commit say to re-run a
+# loop-review job, and the gate names the re-run of loop-review-verdict on this
+# PR; any other description gets the copy-the-template message; an unreadable
+# one gets both. The status read is statuses-abc.json (the head is abc).
+lr_after_review() { # <description, or - for no loop-review status in the read>
+  good_state
+  pr_set '.statusCheckRollup |= map(if .context == "loop-review" then . + {state: "FAILURE", startedAt: "2026-12-01T14:00:00Z"} else . end)'
+  if [ "$1" = - ]; then echo '{"statuses":[]}' > "$FAKE/statuses-abc.json"
+  else jq -n --arg d "$1" '{statuses: [{context: "ci/other", state: "success", description: "loop-review-verdict passed"}, {context: "loop-review", state: "failure", description: $d}]}' > "$FAKE/statuses-abc.json"; fi
+}
+# gate_says <text> <description>: the gate refuses and its reasons hold <text>.
+gate_says() {
+  local out code
+  out=$(PATH="$FAKE/bin:$PATH" "$HARNESS/merge-gate.sh" 7 "$REPO" 2>&1)
+  code=$?
+  if [ "$code" = 1 ] && printf '%s' "$out" | grep -qF -- "$1"; then ok; else bad "merge gate: $2 (exit $code)" "$out"; fi
+}
+LR_RERUN="The human re-runs the loop-review-verdict job on this PR (or pushes to it), which sets its verdict again; copying the workflow template in again won't clear it."
+LR_COPY="set after the latest review, which clears its current changes. The repo's loop-review workflow is likely older than agent-loop's templates/ci/loop-review.yml"
+LR_UNREAD="the gate couldn't read the status's description. If it says to re-run a loop-review job"
+# Each failure description the template writes after a pass, with its PR
+# numbers filled in, gets the re-run message: the gate and the template agree.
+lr_whys=$(grep -E '^ *why="' "$HARNESS/../templates/ci/loop-review.yml" | grep -v 'Not a loop branch' | sed -E 's/^ *why="//; s/"$//; s/\$[a-z_]+/ #9/g')
+if [ "$(printf '%s\n' "$lr_whys" | awk 'NF' | wc -l | tr -d ' ')" = 4 ]; then ok; else bad "merge gate: the test finds the template's four failure descriptions after a pass" "$lr_whys"; fi
+while IFS= read -r lr_why; do
+  [ -n "$lr_why" ] || continue
+  case "$lr_why" in *"re-run loop-review-"*) ok ;; *) bad "loop-review.yml: a failure after a pass says to re-run a loop-review job, as the merge gate reads" "$lr_why" ;; esac
+  lr_after_review "$lr_why"; gate_says "$LR_RERUN" "a failure the template sets after a pass names the re-run: $lr_why"
+done <<LR_WHYS_EOF
+$lr_whys
+LR_WHYS_EOF
+# A description cut at 140 characters still reads as one of them.
+lr_after_review "Loop PR #9 #10 #11 #12 #13 #14 #15 #16 #17 #18 #19 #20 #21 #22 #23 #24 #25 #26 #27 #28 #29 #30 may be on this commit: re-run loop-rev"
+gate_says "$LR_RERUN" "a cut description of a failure after a pass names the re-run"
+lr_after_review "The review was on 1234567; the PR's changes are different now"; gate_says "$LR_COPY" "another failure set after a clearing review names the template copy"
+lr_after_review "changes needed: 1 blocking, 0 non-blocking"
+out=$(PATH="$FAKE/bin:$PATH" "$HARNESS/merge-gate.sh" 7 "$REPO" 2>&1)
+if printf '%s' "$out" | grep -qF -- "$LR_COPY" && ! printf '%s' "$out" | grep -qF "loop-review-verdict job on this PR"; then ok; else bad "merge gate: an old-workflow failure doesn't name the re-run" "$out"; fi
+lr_after_review -; gate_says "$LR_COPY" "a failure set after a clearing review with no status in the read names the template copy"
+lr_after_review "Loop PR #9 may be on this commit: re-run loop-review-verdict on it"; touch "$FAKE/statuses-fail"
+gate_says "$LR_UNREAD" "an unreadable description names both fixes"
+rm -f "$FAKE/statuses-fail"
 good_state; echo '{"check_runs":[{"name":"lint","status":"completed","conclusion":"failure"}]}' > "$FAKE/main-runs-2.json"; gate 1 "main red on a check run past the first page"
 good_state; echo ci/external > "$FAKE/main-status-2"; gate 1 "main red on a commit status past the first page"
 good_state; echo ci/external > "$FAKE/main-status"; jq '. + {labels:[{name:"main-fix"}]}' "$FAKE/pr.json" > "$FAKE/x" && mv "$FAKE/x" "$FAKE/pr.json"; gate 1 "main commit status red, main-fix PR never ran that status"
