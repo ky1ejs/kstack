@@ -3257,6 +3257,40 @@ hook_says "a gh alias after \${!n:=} under set -a" "$built_name" "$(bash_in "n=\
 hook 0 "unset of a written-out name, then gh" "$(bash_in "unset X; gh pr view 3" "$REPO" author)"
 hook 0 "getopts into a written-out name, then gh" "$(bash_in "while getopts ab o; do :; done; gh pr view 3" "$REPO" author)"
 hook 0 "env with a value from a variable before gh" "$(bash_in "env FOO=\$x gh pr view 3" "$REPO" author)"
+# PR 222 review, round 2: a body or message that only names HOME passes,
+# HOME set any other way is still refused, a refusal for a name in text says
+# how to get past it, and let, arithmetic and env -S set built names too.
+hook 0 "a PR body from a quoted heredoc that names HOME" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF'
+Sets HOME before running the tool.
+EOF
+)\"" "$REPO" author)"
+hook 0 "a body file written from a heredoc that names HOME, then gh" "$(bash_in "cat > /tmp/body.md <<'EOF'
+Sets HOME before running the tool.
+EOF
+gh pr create --title t --body-file /tmp/body.md" "$REPO" author)"
+hook 0 "a PR comment that names HOME" "$(bash_in "gh pr comment 3 --body 'HOME is read first'" "$REPO" author)"
+hook_says "a commit message naming GH_CONFIG_DIR beside gh says how to get past" "write that text in a command of its own" "$(bash_in "git commit -m 'docs: name GH_CONFIG_DIR' && gh pr create --fill" "$REPO" author)"
+hook_says "a gh alias after HOME+=" "$config" "$(bash_in "HOME+=/x gh w" "$REPO" author)"
+hook_says "a gh alias in a for loop over HOME" "$config" "$(bash_in "for HOME in /tmp/y; do gh w; done" "$REPO" author)"
+hook_says "a gh alias after read into HOME" "$config" "$(bash_in "read -r HOME <<< /tmp/y; gh w" "$REPO" author)"
+hook_says "a gh alias after printf -v HOME" "$config" "$(bash_in "printf -v HOME /tmp/y; gh w" "$REPO" author)"
+hook_says "a gh alias after unset HOME" "$config" "$(bash_in "unset HOME; gh w" "$REPO" author)"
+hook_says "a gh alias after env -u HOME" "$config" "$(bash_in "env -u HOME gh w" "$REPO" author)"
+hook_says "a gh alias after a nameref to HOME" "$config" "$(bash_in "declare -n r=HOME; r=/tmp/y; gh w" "$REPO" author)"
+hook_says "a gh alias after a nameref set from a here-string" "$config" "$(bash_in "declare -n r; read -r r <<< HOME; r=/tmp/y; gh w" "$REPO" author)"
+hook_says "a gh alias after HOME set in \$(( ))" "$config" "$(bash_in ": \$(( HOME = 5 )); gh w" "$REPO" author)"
+hook_says "API file write after let of a built name" "$built_name" "$(bash_in "e=; let \"PA\${e}TH=5\"; $pw" "$REPO" author)"
+hook_says "a gh alias after let of a built GH_CONFIG_DIR" "$built_name" "$(bash_in "e=; let \"GH_CONFIG\${e}_DIR=5\"; gh w" "$REPO" author)"
+hook_says "API file write after a built name set in : \$(( ))" "$built_name" "$(bash_in "e=; : \$(( PA\${e}TH = 5 )); $pw" "$REPO" author)"
+hook_says "API file write after a built name set in x=\$(( ))" "$built_name" "$(bash_in "e=; x=\$(( PA\${e}TH = 5 )); $pw" "$REPO" author)"
+hook_says "a gh alias after a built HOME set in \$(( ))" "$built_name" "$(bash_in "e=; : \$(( HO\${e}ME = 5 )); gh w" "$REPO" author)"
+hook_says "API file write after a built name shifted in \$(( ))" "$built_name" "$(bash_in "e=; : \$(( PA\${e}TH <<= 1 )); $pw" "$REPO" author)"
+hook_says "secret list after env -S with a built name" "$built_name" "$(bash_in "e=; env -S \"PA\${e}TH=/tmp/x\" gh secret list" "$REPO" author)"
+hook_says "secret list after env -S joined to a built name" "$built_name" "$(bash_in "env -S'PA\${e}TH=/tmp/x' gh secret list" "$REPO" author)"
+hook_says "secret list after env --split-string= with a built name" "$built_name" "$(bash_in "e=; env --split-string=\"PA\${e}TH=/tmp/x\" gh secret list" "$REPO" author)"
+hook 0 "API file write after arithmetic that assigns a written-out name" "$(bash_in "x=\$(( y + 1 )); $pw" "$REPO" author)"
+hook 0 "API file write after let with a \$ after its =" "$(bash_in "let \"n = \$n + 1\"; $pw" "$REPO" author)"
+hook 0 "env -S with written-out names before gh" "$(bash_in "env -S \"FOO=bar\" gh pr view 3" "$REPO" author)"
 # PR 211 review, round 2: a gh word before the gh that runs, as an argument
 # to exec -a or env -u, doesn't hide gh's subcommand.
 hook_says "auto-merge after exec -a gh" "Auto-merge skips the merge gate" "$(bash_in "exec -a gh gh pr merge 3 --auto" "$REPO" author)"

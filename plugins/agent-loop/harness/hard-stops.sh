@@ -2634,15 +2634,33 @@ RUNS_GH=0
 # folders), or sets one in a ${NAME:=...} (set -a; : "${GH_CONFIG_DIR:=...}").
 # Read with quotes and backslashes out, so GH_CONFIG""_DIR and
 # GH_CONFIG\_DIR count (PR 222 review), but not in what a gh command only
-# sends (gh_args_cut), and from the scan's words with $'...' decoded (issue
-# 218).
+# sends or a plain cat only prints (gh_args_cut data: --body "$(cat <<'EOF'
+# ...)" naming HOME), and from the scan's words with $'...' decoded (issue
+# 218). HOME, common in prose, counts only where the command may set it
+# (PR 222 review, round 2): HOME=, HOME+=, ( HOME = 1 ), a value that names
+# it (declare -n r=HOME, n=HOME for ${!n:=...}), a word of a command that
+# sets the names it is given (read, mapfile, printf, getopts, for, select,
+# declare, typeset, local, readonly, export, unset, env, let, coproc, wait),
+# or any mention beside a nameref (declare -n r; read r <<< HOME).
 gh_config_named() {
   case "$TEXT" in
     *GH_CONFIG_DIR*|*XDG_CONFIG_HOME*|*XDG_DATA_HOME*|*HOME*|*"\$'"*) ;;
     *) printf '%s\n' "$TEXT" | tr -d "\"'\\\\\n" | grep -Eq 'GH_CONFIG_DIR|XDG_(CONFIG|DATA)_HOME|HOME' || return 1 ;;
   esac
+  local t
+  t=$(gh_args_cut data | tr -d "\"'\\\\"; scan_cmd_words)
   # shellcheck disable=SC2016 # a regex, not shell
-  { gh_args_cut | tr -d "\"'\\\\"; scan_cmd_words; } | grep -Eq '(^|[^A-Za-z0-9_${])(GH_CONFIG_DIR|XDG_CONFIG_HOME|XDG_DATA_HOME|HOME)([^A-Za-z0-9_]|$)|[{](GH_CONFIG_DIR|XDG_CONFIG_HOME|XDG_DATA_HOME|HOME):?='
+  printf '%s\n' "$t" | grep -Eq '(^|[^A-Za-z0-9_${])(GH_CONFIG_DIR|XDG_CONFIG_HOME|XDG_DATA_HOME)([^A-Za-z0-9_]|$)|[{](GH_CONFIG_DIR|XDG_CONFIG_HOME|XDG_DATA_HOME|HOME):?=' && return 0
+  # shellcheck disable=SC2016 # a regex, not shell
+  printf '%s\n' "$t" | grep -Eq '(^|[^A-Za-z0-9_${])HOME([^A-Za-z0-9_]|$)' || return 1
+  # shellcheck disable=SC2016 # a regex, not shell
+  printf '%s\n' "$t" | grep -Eq '(^|[^A-Za-z0-9_${])HOME(\[[^]]*\])?[[:space:]]*([-+*/%&|^]|<<|>>)?=([^=]|$)|=HOME([^A-Za-z0-9_]|$)' && return 0
+  { segments "$(gh_args_cut data)"; scan_cmd_words; } | awk "$CMDWORD_AWK"'{
+      i = cmdword("^(time|builtin|command|exec|eval|nohup|nice|--)$")
+      if (i > NF || $i !~ /^((.*\/)?env|read|mapfile|readarray|printf|getopts|for|select|declare|typeset|local|readonly|export|unset|let|coproc|wait)$/) next
+      if ($i ~ /^(declare|typeset|local)$/) for (j = i + 1; j <= NF; j++) if ($j ~ /^-[A-Za-z]*n/) nr = 1
+      for (j = i + 1; j <= NF; j++) if ($j == "HOME") f = 1
+    } END { exit !(f || nr) }'
 }
 
 # BUILT_SUB: check_gh refused a command whose command word and subcommand
@@ -3469,6 +3487,25 @@ picks_gh() {
   cmd_heads | grep -Eq '^(hash( [^ ]*)* -[A-Za-z]*p|enable( [^ ]*)* -[A-Za-z]*f|(hash|enable)( [^ ]*)* [^ ]*[$`])'
 }
 
+# ARITH_AWK: arith_built(t), in an awk program: the arithmetic text t (the
+# inside of a $(( )) or (( )), or a word of let) has a $ or a backtick
+# before an = that assigns (=, +=, <<= and the like, not ==, !=, <= or >=),
+# so it may set a variable whose name the shell builds.
+# shellcheck disable=SC2016 # awk program, not shell
+ARITH_AWK='
+function arith_built(t,   k, c, p, q, x) {
+  x = 0
+  for (k = 1; k <= length(t); k++) {
+    c = substr(t, k, 1)
+    if (c == "$" || c == "`") { x = 1; continue }
+    if (c != "=" || !x) continue
+    p = k > 1 ? substr(t, k - 1, 1) : ""; q = k > 2 ? substr(t, k - 2, 2) : ""
+    if (substr(t, k + 1, 1) == "=" || p == "=" || p == "!") { k++; continue }
+    if ((p == "<" || p == ">") && q != "<<" && q != ">>") continue
+    return 1
+  }
+  return 0
+}'
 # assigns_built_name: the command sets a variable whose name the shell
 # builds (a $, a backtick, a pattern or a brace in it), so no text check
 # reads which: printf -v "PA${e}TH" ..., declare, typeset, local, export or
@@ -3478,24 +3515,46 @@ picks_gh() {
 # (env is read wherever it is a word), unset or getopts with such a name
 # (unset "PA${e}TH" makes bash look in the current folder; getopts a
 # "PA${e}TH" sets it), or a ${!n:=...} or ${!n=...}, which sets the variable
-# n names (PR 222 review). It may be PATH or BASH_CMDS, which pick the gh
-# that runs, or GH_CONFIG_DIR, which picks gh's aliases (issue 218).
-# From the scan's words; when the scan fails, from the segments: any $ or
-# backtick after one of those command words counts.
+# n names (PR 222 review). Also let, or an arithmetic $(( )) or (( )),
+# with a $ or backtick before an = that assigns (let "PA${e}TH=5", : $((
+# PA${e}TH = 5 )), x=$(( ... ))), and env -S or --split-string, whose
+# string env splits into more words, NAME=value ones among them, and
+# expands ${NAME} in (env -S "PA${e}TH=/tmp/x" gh, PR 222 review, round 2).
+# It may be PATH or BASH_CMDS, which pick the gh that runs, or
+# GH_CONFIG_DIR, which picks gh's aliases (issue 218). A number is a name
+# too: PATH=5 runs ./5/gh. From the scan's words; when the scan fails, from
+# the segments: any $ or backtick after one of those command words counts.
 # shellcheck disable=SC2016 # awk programs, not shell
 assigns_built_name() {
   # shellcheck disable=SC2016 # a regex, not shell
   gh_args_cut | tr -d "\"'\\\\" | grep -Eq '[$][{]![A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?:?=' && return 0
+  gh_args_cut | tr -d "\"'\\\\" | LC_ALL=C awk "$ARITH_AWK"'{ s = s $0 "\n" } END {
+      while ((k = index(s, "(("))) {
+        s = substr(s, k + 2); d = 2
+        for (j = 1; j <= length(s) && d > 0; j++) { c = substr(s, j, 1); if (c == "(") d++; else if (c == ")") d-- }
+        if (arith_built(substr(s, 1, j - 1))) exit 0
+      }
+      exit 1
+    }' && return 0
   if ! scan_text; then
     segments "$(gh_args_cut)" | awk "$CMDWORD_AWK"'{
         i = cmdword("^(time|builtin|command|exec|eval|--)$")
-        if (i <= NF && $i ~ /^(printf|declare|typeset|local|export|readonly|read|mapfile|readarray|env|unset|getopts)$/) for (i++; i <= NF; i++) if ($i ~ /[$`]/) f = 1
-        for (i = 1; i <= NF; i++) if ($i ~ /^(.*\/)?env$/) for (j = i + 1; j <= NF; j++) if ($j ~ /^[^=]*[$`][^=]*=/) f = 1
+        if (i <= NF && $i ~ /^(printf|declare|typeset|local|export|readonly|read|mapfile|readarray|env|unset|getopts|let)$/) for (i++; i <= NF; i++) if ($i ~ /[$`]/) f = 1
+        for (i = 1; i <= NF; i++) if ($i ~ /^(.*\/)?env$/) for (j = i + 1; j <= NF; j++) if ($j ~ /^[^=]*[$`][^=]*=/ || $j ~ /^(-[A-Za-z]*S|--split-string=).*[$`]/) f = 1
       } END { exit !f }'
     return
   fi
-  [ -n "$(scan_lines "$SCAN_CMDWORD_AWK$WORD_AWK"'
+  [ -n "$(scan_lines "$SCAN_CMDWORD_AWK$WORD_AWK$ARITH_AWK"'
       function hit() { print; exit }
+      function splits(v,   p, m, q, e) {
+        m = split(v, p, /[ \t]+/)
+        for (q = 1; q <= m; q++) {
+          if (p[q] == "") continue
+          e = index(p[q], "=")
+          if (e ? built(substr(p[q], 1, e - 1)) : built(p[q])) return 1
+        }
+        return 0
+      }
       $1 != "W" { next }
       !($2 in CW) {
         v = substr($4, 2)
@@ -3533,10 +3592,19 @@ assigns_built_name() {
         if (built(v)) hit()
         next
       }
+      c == "let" { if (arith_built(v)) hit(); next }
       c == "env" {
         if (dd[$2] == 2) next
         if (nx[$2] == "skip") { nx[$2] = ""; next }
-        if (v ~ /^-/ && !dd[$2]) { if (v == "--") dd[$2] = 1; else if (v ~ /^-[A-Za-z]*[uCS]$/) nx[$2] = "skip"; next }
+        if (nx[$2] == "split") { nx[$2] = ""; if (splits(v)) hit(); next }
+        if (v ~ /^-/ && !dd[$2]) {
+          if (v == "--") dd[$2] = 1
+          else if (v ~ /^-[A-Za-z]*S$/ || v == "--split-string") nx[$2] = "split"
+          else if (v ~ /^--split-string=/) { if (splits(substr(v, 16))) hit() }
+          else if (v ~ /^-[A-Za-z]*S./) { if (splits(substr(v, index(v, "S") + 1))) hit() }
+          else if (v ~ /^-[A-Za-z]*[uC]$/) nx[$2] = "skip"
+          next
+        }
         e = index(v, "=")
         if (!e) { dd[$2] = 2; next }
         if (built(substr(v, 1, e - 1))) hit()
@@ -4964,7 +5032,7 @@ SEG_EOF
       al_add_reason "A command that runs gh and sets a variable whose name the shell builds (printf -v \"\$n\", declare \"PA\${e}TH=...\", export, read or env with such a name), which may be PATH or GH_CONFIG_DIR, so the gh that runs, or its aliases, may not be the ones the hard stops read. Write the name out, or run gh in a command of its own."
     fi
     if gh_config_named; then
-      al_add_reason "A command that runs gh and sets GH_CONFIG_DIR or XDG_CONFIG_HOME (or XDG_DATA_HOME or HOME, or only names one), which picks gh's config and data folders and so its aliases and extensions, which run gh commands or code the hard stops never read. gh's config is the human's: run gh with its own."
+      al_add_reason "A command that runs gh and sets GH_CONFIG_DIR or XDG_CONFIG_HOME (or XDG_DATA_HOME or HOME, or only names one), which picks gh's config and data folders and so its aliases and extensions, which run gh commands or code the hard stops never read. gh's config is the human's: run gh with its own. If the name is only text, in a message or a body, write that text in a command of its own (a commit, or a file passed with --body-file), then run gh in another."
     fi
   fi
   if [ "$CHECKED_API" != "$NL" ] && scan_text; then check_scanned_api; fi
