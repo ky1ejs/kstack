@@ -18,7 +18,9 @@
 #   - change the repo's settings, rules, keys or collaborators on the host
 #   - run a gh command whose subcommand the shell builds, or set or import a
 #     gh alias (issue 205); a command word the shell builds that may be gh
-#     ($G, $(echo gh)) is read as gh (issue 216)
+#     ($G, $(echo gh)) is read as gh (issue 216); install or upgrade a gh
+#     extension, write gh's config.yml, or, beside gh, set GH_CONFIG_DIR,
+#     XDG_CONFIG_HOME or a variable whose name the shell builds (issue 218)
 #   - post a loop-review verdict, a re-label reply (**now non-blocking** or
 #     **now blocking**) or a PR review from a named agent other than
 #     the cold reviewer, or anything but reviews and replies from the reviewer
@@ -161,7 +163,7 @@ CRED_RE='(^|[^[:alnum:]_.])\.env(rc)?([.][[:alnum:]_-]+)?$|(^|/)\.env(rc)?([.][[
 # Key files: only for words that don't start with a dot, so jq paths such as
 # .data.key don't match.
 KEYFILE_RE='^[^.].*[[:alnum:]_-]\.(pem|p12|pfx|key)$'
-PROTECTED_RE='\.gitlab-ci\.yml|\.circleci(/|$)|\.buildkite(/|$)|\.claude/settings[^/]*\.json|\.codex(/|$)|\.cursor/hooks\.json|(^|/)loop/active$|(^|/)loop/.*GOAL\.md$'
+PROTECTED_RE='\.gitlab-ci\.yml|\.circleci(/|$)|\.buildkite(/|$)|\.claude/settings[^/]*\.json|\.codex(/|$)|\.cursor/hooks\.json|(^|/)loop/active$|(^|/)loop/.*GOAL\.md$|(^|/)gh/config\.yml$|(^|/)\.config/gh/?$'
 
 is_credential_path() {
   local w
@@ -2313,6 +2315,7 @@ relabel_reason() {
 
 check_gh() {
   local seg=$1 sub w prev="" n nums="" repo="" before
+  RUNS_GH=1
   sub=$(gh_sub "$seg")
   CHECKED_GH="$CHECKED_GH$sub$NL"
   # A subcommand the shell builds ({api,}, $(echo api), $X, ap?, or
@@ -2362,6 +2365,9 @@ check_gh() {
   case "$sub" in
     "alias set"|"alias import")
       al_add_reason "gh aliases are the human's: an alias runs a gh command, or with --shell a shell one, under a name the hard stops never read as that command (gh $sub)."
+      ;;
+    "extension install"|"extensions install"|"ext install"|"extension upgrade"|"extensions upgrade"|"ext upgrade")
+      al_add_reason "gh extensions are the human's: an extension runs code under a gh command name the hard stops never read as that code (gh $sub)."
       ;;
     "pr merge")
       if [ "$IS_REVIEWER" = 1 ]; then al_add_reason "The cold reviewer only comments: no merges."; return; fi
@@ -2616,6 +2622,20 @@ cat_free_seg() {
   [ -n "$CAT_FREE_SEGS" ] || CAT_FREE_SEGS="$NL$(segments "$(printf '%s\n' "$TEXT" | cat_bodies_cut)")$NL"
   case "$CAT_FREE_SEGS" in *"$NL$1$NL"*) return 0 ;; esac
   return 1
+}
+
+# RUNS_GH: 1 once check_gh has read a gh command, or a command word that
+# may be gh, in the command.
+RUNS_GH=0
+# gh_config_named: the command names GH_CONFIG_DIR or XDG_CONFIG_HOME other
+# than to read them ($GH_CONFIG_DIR, ${GH_CONFIG_DIR}): GH_CONFIG_DIR=/tmp/x
+# gh w, export XDG_CONFIG_HOME=... Read with quotes out, but not in what a
+# gh command only sends (gh_args_cut), and from the scan's words with $'...'
+# decoded (issue 218).
+gh_config_named() {
+  case "$TEXT" in *GH_CONFIG_DIR*|*XDG_CONFIG_HOME*|*"\$'"*) ;; *) return 1 ;; esac
+  # shellcheck disable=SC2016 # a regex, not shell
+  { gh_args_cut | tr -d "\"'\\\\"; scan_cmd_words; } | grep -Eq '(^|[^A-Za-z0-9_${])(GH_CONFIG_DIR|XDG_CONFIG_HOME)([^A-Za-z0-9_]|$)'
 }
 
 # BUILT_SUB: check_gh refused a command whose command word and subcommand
@@ -3440,6 +3460,70 @@ picks_gh() {
   { gh_args_cut | tr -d "\"'\\\\"; scan_cmd_words; } | grep -Eq '(^|[^A-Za-z0-9_${])(PATH|BASH_CMDS)([^A-Za-z0-9_]|$)' && return 0
   # shellcheck disable=SC2016 # a regex, not shell
   cmd_heads | grep -Eq '^(hash( [^ ]*)* -[A-Za-z]*p|enable( [^ ]*)* -[A-Za-z]*f|(hash|enable)( [^ ]*)* [^ ]*[$`])'
+}
+
+# assigns_built_name: the command sets a variable whose name the shell
+# builds (a $, a backtick, a pattern or a brace in it), so no text check
+# reads which: printf -v "PA${e}TH" ..., declare, typeset, local, export or
+# readonly "PA${e}TH=..." (and, after -n, a nameref to a built name),
+# read, mapfile or readarray "PA${e}TH" (and read -a), or env
+# "PA${e}TH=..." before a command. It may be PATH or BASH_CMDS, which pick
+# the gh that runs, or GH_CONFIG_DIR, which picks gh's aliases (issue 218).
+# From the scan's words; when the scan fails, from the segments: any $ or
+# backtick after one of those command words counts.
+# shellcheck disable=SC2016 # awk programs, not shell
+assigns_built_name() {
+  if ! scan_text; then
+    segments "$(gh_args_cut)" | awk "$CMDWORD_AWK"'{
+        i = cmdword("^(time|builtin|command|exec|eval|--)$")
+        if (i <= NF && $i ~ /^(printf|declare|typeset|local|export|readonly|read|mapfile|readarray|env)$/) for (i++; i <= NF; i++) if ($i ~ /[$`]/) f = 1
+      } END { exit !f }'
+    return
+  fi
+  [ -n "$(scan_lines "$SCAN_CMDWORD_AWK$WORD_AWK"'
+      function hit() { print; exit }
+      $1 != "W" { next }
+      !($2 in CW) {
+        v = substr($4, 2)
+        if (cmdword(v, "^(time|builtin|command|exec)$")) { k[$2] = v; nx[$2] = ""; dd[$2] = 0; nr[$2] = 0 }
+        next
+      }
+      { c = k[$2]; v = substr($4, 2) }
+      c == "printf" {
+        if (nx[$2] == "name") { if (built(v)) hit(); nx[$2] = "" }
+        else if (!dd[$2] && v == "-v") nx[$2] = "name"
+        else if (!dd[$2] && v ~ /^-v./) { if (built(substr(v, 3))) hit() }
+        else if (v == "--") dd[$2] = 1
+        else dd[$2] = 1
+        next
+      }
+      c ~ /^(declare|typeset|local|export|readonly)$/ {
+        if (!dd[$2] && v ~ /^[-+]/) { if (v == "--") dd[$2] = 1; else if (v ~ /^-[A-Za-z]*n/) nr[$2] = 1; next }
+        e = index(v, "="); nm = e ? substr(v, 1, e - 1) : v
+        if (built(nm) || (nr[$2] && e && built(substr(v, e + 1)))) hit()
+        next
+      }
+      c ~ /^(read|mapfile|readarray)$/ {
+        if (nx[$2] == "skip") { nx[$2] = ""; next }
+        if (nx[$2] == "name") { if (built(v)) hit(); nx[$2] = ""; next }
+        if (!dd[$2] && v ~ /^-/) {
+          if (v == "--") dd[$2] = 1
+          else if (c == "read" && v ~ /a$/) nx[$2] = "name"
+          else if (c == "read" && v ~ /[dinNptu]$/) nx[$2] = "skip"
+          else if (c != "read" && v ~ /[dnOsuCc]$/) nx[$2] = "skip"
+          next
+        }
+        if (built(v)) hit()
+        next
+      }
+      c == "env" {
+        if (dd[$2] == 2) next
+        if (nx[$2] == "skip") { nx[$2] = ""; next }
+        if (v ~ /^-/ && !dd[$2]) { if (v == "--") dd[$2] = 1; else if (v ~ /^-[A-Za-z]*[uCS]$/) nx[$2] = "skip"; next }
+        e = index(v, "=")
+        if (!e) { dd[$2] = 2; next }
+        if (built(substr(v, 1, e - 1))) hit()
+      }')" ]
 }
 
 # sources_code: the command runs . or source (past NAME=value words, the
@@ -4854,6 +4938,18 @@ SEG_EOF
   # A command word the shell builds may be gh (issue 216).
   cache_args_cut data
   check_segments_built
+  # In a command that runs gh (or a command word that may be gh), a variable
+  # set through a name the shell builds may be PATH or GH_CONFIG_DIR, and a
+  # GH_CONFIG_DIR or XDG_CONFIG_HOME the command sets picks a config folder,
+  # with its aliases, that the agent may have written (issue 218).
+  if [ "$RUNS_GH" = 1 ]; then
+    if assigns_built_name; then
+      al_add_reason "A command that runs gh and sets a variable whose name the shell builds (printf -v \"\$n\", declare \"PA\${e}TH=...\", export, read or env with such a name), which may be PATH or GH_CONFIG_DIR, so the gh that runs, or its aliases, may not be the ones the hard stops read. Write the name out, or run gh in a command of its own."
+    fi
+    if gh_config_named; then
+      al_add_reason "A command that runs gh and sets GH_CONFIG_DIR or XDG_CONFIG_HOME, which picks gh's config folder and so its aliases, which run gh commands the hard stops never read. gh's config is the human's: run gh with its own."
+    fi
+  fi
   if [ "$CHECKED_API" != "$NL" ] && scan_text; then check_scanned_api; fi
   # A second read for the run's state, with quotes and cd (check_run_state).
   check_run_state
@@ -4865,7 +4961,7 @@ SEG_EOF
     WRITES=0
     if has_word "$WRITE_WORDS_RE" "$ALL_WORDS" || ! redirects_are_safe; then WRITES=1; fi
     if [ "$PROTECTED_MENTION" = 1 ] && [ "$WRITES" = 1 ]; then
-      al_add_reason "A write to a protected file (a gate workflow, another CI system's config, agent hooks, or the run's GOAL.md, marker, run id or event log)."
+      al_add_reason "A write to a protected file (a gate workflow, another CI system's config, agent hooks, gh's config.yml, or the run's GOAL.md, marker, run id or event log)."
     fi
     # A write to another workflow: the whole command, heredoc bodies included,
     # is the text it may write. The push check below reads the file itself.
