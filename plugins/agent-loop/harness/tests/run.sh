@@ -3015,6 +3015,64 @@ EOF
 hook_says "secret set through a variable in a heredoc to awk system" "Repo settings, rules and secrets" "$(bash_in "awk '{system(\$0)}' <<'EOF'
 \$G secret set FOO -b x
 EOF" "$REPO" author)"
+# Issue 216, after PR 221's review: a built word that may be gh, splits and
+# has a value the command doesn't set is refused as an argument of a command
+# that may run its arguments (any command but gh, echo, printf, test, grep,
+# git log and the like), first in a double-quoted string of more words, or
+# anywhere in an eval, trap or bash -c string; and a heredoc in a $(cat ...)
+# given to such a command is code.
+argrun="is an argument of a command that may run it"
+hook_says "secret set through a variable that holds gh secret after parallel" "$argrun" "$(bash_in 'G=$(echo gh secret); parallel $G set ::: FOO' "$REPO" author)"
+hook_says "secret set through a variable that holds gh secret after ssh" "$argrun" "$(bash_in 'G=$(echo gh secret); ssh host $G set FOO' "$REPO" author)"
+hook_says "secret set through a variable that holds gh secret in a string to su -c" "$argrun" "$(bash_in 'G=$(echo gh secret); su -c "$G set FOO"' "$REPO" author)"
+hook_says "secret set through a variable that holds gh secret in a string to script -c" "$argrun" "$(bash_in 'G=$(echo gh secret); script -c "$G set FOO" /dev/null' "$REPO" author)"
+hook_says "secret set through \$(echo gh secret) in a string to ssh" "$argrun" "$(bash_in 'ssh host "$(echo gh secret) set FOO"' "$REPO" author)"
+hook_says "secret set through a variable after parallel inside \$( )" "$argrun" "$(bash_in 'x=$(G=$(echo gh secret); parallel $G set ::: FOO)' "$REPO" author)"
+hook_says "secret set through a variable after parallel in a bash -c string" "$argrun" "$(bash_in "bash -c 'parallel \$G set ::: FOO'" "$REPO" author)"
+hook_says "secret set through a variable after parallel in an eval string" "$argrun" "$(bash_in "eval 'parallel \$G set ::: FOO'" "$REPO" author)"
+hook_says "secret set through a variable after git bisect run" "$argrun" "$(bash_in 'G=$(echo gh secret); git bisect run $G set FOO' "$REPO" author)"
+hook_says "an unquoted variable to git log after git -c" "$argrun" "$(bash_in 'git -c core.pager=less log $G' "$REPO" author)"
+hook_says "secret set through a variable after parallel in a heredoc to bash" "$argrun" "$(bash_in "bash <<'EOF'
+parallel \$G set ::: FOO
+EOF" "$REPO" author)"
+hook_says "secret set through a variable in a quoted heredoc from \$(cat) to bash -c" "$splits" "$(bash_in "X='gh secret'; bash -c \"\$(cat <<'X'
+\$X set FOO -b x
+X
+)\"" "$REPO" author)"
+hook_says "secret set through a variable in a quoted heredoc from \$(cat) to ssh" "$splits" "$(bash_in "ssh host \"\$(cat <<'X'
+\$X set FOO -b x
+X
+)\"" "$REPO" author)"
+hook_says "an unquoted variable to a command that may run it" "$argrun" "$(bash_in 'shellcheck $FILES' "$REPO" author)"
+hook 0 "a quoted variable to echo" "$(bash_in 'echo "$X"' "$REPO" author)"
+hook 0 "an unquoted variable to printf" "$(bash_in "printf '%s\n' \$X" "$REPO" author)"
+hook 0 "an unquoted variable in a test" "$(bash_in '[ -n $X ] && echo y' "$REPO" author)"
+hook 0 "an unquoted range to git log" "$(bash_in 'R=$(git merge-base main HEAD); git log $R' "$REPO" author)"
+hook 0 "an unquoted pattern to grep" "$(bash_in 'grep $PAT file' "$REPO" author)"
+hook 0 "an unquoted list to a for loop" "$(bash_in 'for f in $FILES; do echo $f; done' "$REPO" author)"
+hook 0 "an unquoted variable to gh api" "$(bash_in 'gh api repos/o/r/issues/$N' "$REPO" author)"
+hook 0 "a list passed through xargs" "$(bash_in 'FILES=$(git diff --name-only); printf "%s\n" $FILES | xargs shellcheck' "$REPO" author)"
+hook 0 "a header string with a variable inside" "$(bash_in 'curl -H "Authorization: Bearer $T" https://example.com' "$REPO" author)"
+hook 0 "a header string with a variable inside, in \$( )" "$(bash_in 'x=$(curl -H "Bearer $T" https://example.com)' "$REPO" author)"
+hook 0 "an awk program that opens with a field" "$(bash_in "awk '\$1 == \"x\"' file" "$REPO" author)"
+hook 0 "a commit message string that opens with a variable" "$(bash_in 'git commit -m "$MSG and more"' "$REPO" author)"
+hook 0 "a PR body from a quoted heredoc after a backslash-newline" "$(bash_in "gh pr create --title t \\
+  --body \"\$(cat <<'EOF'
+\$HOME is now read
+EOF
+)\"" "$REPO" author)"
+hook 0 "a variable set from a quoted heredoc with a line that starts with \$HOME" "$(bash_in "x=\$(cat <<'EOF'
+\$HOME is now read
+EOF
+)" "$REPO" author)"
+hook 0 "a variable set from an unquoted heredoc with a line that starts with \$HOME" "$(bash_in "x=\$(cat <<EOF
+\$HOME is now read
+EOF
+)" "$REPO" author)"
+hook_says "secret set through a variable in a \$( ) in an unquoted heredoc to cat in \$( )" "Repo settings, rules and secrets" "$(bash_in "x=\$(cat <<EOF
+see \$(G=gh; \$G secret set FOO -b x)
+EOF
+)" "$REPO" author)"
 hook 0 "each test script from a pattern" "$(bash_in 'for f in tests/*.sh; do "$f" --verbose; done' "$REPO" author)"
 hook 0 "a harness script by a quoted path with a quoted PR" "$(bash_in '"$H/review-verdict.sh" "$PR"' "$REPO" author)"
 hook 0 "API file write after a script by a quoted path in a variable" "$(bash_in "\"\$ROOT/scripts/x.sh\" a; $pw" "$REPO" author)"
