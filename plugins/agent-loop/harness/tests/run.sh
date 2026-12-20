@@ -3499,6 +3499,23 @@ source ./x.sh is now read
 EOF
 )\"; $pw" "$REPO" author)"
 
+# Issue 219: a gh field or quoted word whose expansions all sit in single
+# quotes runs none of them; a trap whose string is one single-quoted word
+# that runs no built text passes whatever its signals.
+hook 0 "API file write after a single-quoted gh body that names \${ gh() ...; }" "$(bash_in "gh pr comment 3 --body 'the hook now refuses \${ gh() { :; }; }'; $pw" "$REPO" author)"
+hook 0 "API file write after a single-quoted gh body that names \$( ) and source" "$(bash_in "gh pr comment 3 --body 'run \$(cat x) then source it'; $pw" "$REPO" author)"
+hook 0 "API file write after a single-quoted gh field that names \${ gh() ...; }" "$(bash_in "gh api user -f x='\${ gh() { :; }; }'; $pw" "$REPO" author)"
+hook 0 "API file write after an ANSI-C quoted gh body that names \$( ) and source" "$(bash_in "gh pr comment 3 --body \$'a \\x27 \$(source x)'; $pw" "$REPO" author)"
+hook_says "API file write after a double-quoted gh body that sources in a \$( )" "$sources" "$(bash_in "gh pr comment 3 --body \"run \$(source x) then\"; $pw" "$REPO" author)"
+hook_says "API file write after a gh body that sources in a \$( ) after a single-quoted part" "$sources" "$(bash_in "gh pr comment 3 --body 'a'\"\$(source x)\"; $pw" "$REPO" author)"
+hook_says "API file write after a double-quoted gh body that defines gh in a \${ ...; }" "defines a gh function or alias" "$(bash_in "gh pr comment 3 --body \"x \${ gh() { :; }; }\"; $pw" "$REPO" author)"
+hook 0 "API file write after a cleanup trap on EXIT, INT and TERM" "$(bash_in "f=\$(mktemp); trap 'rm -f \"\$f\"' EXIT INT TERM; $pw" "$REPO" author)"
+hook 0 "API file write after a single-quoted ERR trap" "$(bash_in "trap 'echo failed >&2' ERR; $pw" "$REPO" author)"
+hook_says "API file write after a single-quoted DEBUG trap that evals a variable" "$evals" "$(bash_in "trap 'eval \"\$X\"' DEBUG; $pw" "$REPO" author)"
+hook_says "API file write after a single-quoted INT trap with a built command word" "$evals" "$(bash_in "trap '\$E x' INT; $pw" "$REPO" author)"
+hook_says "API file write after a single-quoted INT trap with an eval in a \${ ...; }" "$evals" "$(bash_in "trap 'x=\${ eval \"\$Y\"; }' INT; $pw" "$REPO" author)"
+hook_says "API file write after a single-quoted trap on a signal from a variable" "$evals" "$(bash_in "trap 'rm -f \"\$f\"' \$S; $pw" "$REPO" author)"
+hook_says "API file write after a single-quoted INT trap that sources a file" "$sources" "$(bash_in "trap 'source x.sh' INT; $pw" "$REPO" author)"
 # PR 211 review, round 2: a gh word before the gh that runs, as an argument
 # to exec -a or env -u, doesn't hide gh's subcommand.
 hook_says "auto-merge after exec -a gh" "Auto-merge skips the merge gate" "$(bash_in "exec -a gh gh pr merge 3 --auto" "$REPO" author)"
