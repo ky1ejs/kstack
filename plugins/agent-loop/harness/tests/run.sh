@@ -3534,6 +3534,17 @@ hook_says "API file write after a gh body from an unquoted heredoc that sources 
 Notes: \$(source y)
 EOF
 $pw" "$REPO" author)"
+# PR 224 review, round 2: in the field walk a backslash is plain inside
+# '...' and escapes the next character inside $'...'; and mapfile or
+# readarray with -C runs its callback in this shell, as source does.
+hook_says "API file write after a gh field whose backslash is plain in single quotes, then \${ gh() ...; }" "defines a gh function or alias" "$(bash_in "gh pr comment 3 --body 'a\\'\"\${ gh() { :; }; }\"; $pw" "$REPO" author)"
+hook_says "API file write after a gh field whose backslash is plain in single quotes, then \$( )" "$sources" "$(bash_in "gh pr comment 3 --body 'a\\'\"\$(source x)\"; $pw" "$REPO" author)"
+hook_says "API file write after a gh field whose \$'...' ends in an escaped backslash, then \$( )" "$sources" "$(bash_in "gh pr comment 3 --body \$'a\\\\'\"\$(source x)\"; $pw" "$REPO" author)"
+hook 0 "API file write after a gh field with \\' inside \$'...'" "$(bash_in "gh pr comment 3 --body \$'it\\'s \$(source x)'; $pw" "$REPO" author)"
+hook_says "API file write after mapfile -C eval" "$sources" "$(bash_in "mapfile -C eval -c 1 a < x.sh; $pw" "$REPO" author)"
+hook_says "API file write after readarray with a quoted -C callback" "$sources" "$(bash_in "readarray -t -C 'eval' -c 1 a < x.sh; $pw" "$REPO" author)"
+hook_says "API file write after a single-quoted DEBUG trap with mapfile -C" "$sources" "$(bash_in "trap 'mapfile -C eval -c 1 a < x.sh' DEBUG; $pw" "$REPO" author)"
+hook 0 "API file write after mapfile without -C" "$(bash_in "mapfile -t lines < x.txt; $pw" "$REPO" author)"
 # PR 211 review, round 2: a gh word before the gh that runs, as an argument
 # to exec -a or env -u, doesn't hide gh's subcommand.
 hook_says "auto-merge after exec -a gh" "Auto-merge skips the merge gate" "$(bash_in "exec -a gh gh pr merge 3 --auto" "$REPO" author)"

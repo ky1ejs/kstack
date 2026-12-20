@@ -3840,9 +3840,12 @@ assigns_built_name() {
 
 # sources_code: the command runs . or source (past NAME=value words, the
 # shell's own words, builtin, command, eval and trap, as cmd_heads reads it),
-# which can define a gh function from a file the hook never reads (issue 205).
+# which can define a gh function from a file the hook never reads (issue 205),
+# or mapfile or readarray with -C, which runs its callback in this shell for
+# the lines it reads, so mapfile -C eval -c 1 a < x.sh runs x.sh as source
+# does (PR 224 review).
 sources_code() {
-  cmd_heads | grep -Eq '^(\.|source)( |$)'
+  cmd_heads | grep -Eq '^(\.|source)( |$)|^(mapfile|readarray)( [^ ]*)* -[A-Za-z]*C'
 }
 
 # evals_built: the command runs eval or trap on text the shell builds: a
@@ -4186,7 +4189,7 @@ check_gh_api() {
       fi
       # So can one from a file the command sources (issue 205).
       if sources_code; then
-        al_add_reason "A file write through the API in a command that runs . or source, whose file can define a gh function or alias that changes the words gh gets, such as --input. Run the write in a command of its own: gh api -X PUT <path> -F content=@<file.b64> -f message=<message> -f branch=<branch>."
+        al_add_reason "A file write through the API in a command that runs . or source (or mapfile -C, whose callback runs for each line it reads), whose file can define a gh function or alias that changes the words gh gets, such as --input. Run the write in a command of its own: gh api -X PUT <path> -F content=@<file.b64> -f message=<message> -f branch=<branch>."
         return
       fi
       # So can a gh other than the one PATH finds (issue 202).
