@@ -17,7 +17,8 @@
 #     the gate can't check
 #   - change the repo's settings, rules, keys or collaborators on the host
 #   - run a gh command whose subcommand the shell builds, or set or import a
-#     gh alias (issue 205)
+#     gh alias (issue 205); a command word the shell builds that may be gh
+#     ($G, $(echo gh)) is read as gh (issue 216)
 #   - post a loop-review verdict, a re-label reply (**now non-blocking** or
 #     **now blocking**) or a PR review from a named agent other than
 #     the cold reviewer, or anything but reviews and replies from the reviewer
@@ -2295,6 +2296,11 @@ check_gh() {
   # backticks, which end the segment at gh) can be any gh command, such as a
   # gh api write (issue 205).
   if gh_sub_built "$sub"; then
+    if [ "$BUILT_GH" = 1 ]; then
+      BUILT_SUB=1
+      al_add_reason "A command whose command word and next word the shell both build (G=gh; A=api; \$G \$A ..., \"\$P\" \"\$f\"): the first may be gh and the second any gh command, so the hard stops can't read what runs. Write the command word out (gh api ..., python3 \"\$f\")."
+      return
+    fi
     al_add_reason "A gh command whose subcommand the shell builds (gh {api,}, gh \$(echo api), gh \$X, a pattern such as ap? or backticks), so the hard stops can't read which gh command runs. Write it out: gh api ..., gh pr ..."
     return
   fi
@@ -2445,39 +2451,94 @@ CHECKED_GH=$NL
 # word is checked from each of them, its words before that one made _ as
 # above (and each gh word there given a _ after it), since a gh word can be an argument to the words before the gh that
 # runs (exec -a gh gh pr merge, env -u gh gh secret set, PR 211 review).
+# A command whose command word the shell builds and may make gh (maygh:
+# G=gh; $G pr merge 3 --auto, $(echo gh) secret set, issue 216) is checked
+# as gh too, through check_built_gh: from that word on, the word read as gh;
+# and when the word is $NAME or ${NAME} and the command sets NAME to a value
+# whose first word is gh (G='gh pr'; $G merge 3), with that value in its
+# place, since an unquoted variable splits at spaces.
 # shellcheck disable=SC2016 # awk program, not shell
 check_scanned_gh() {
-  local seg
-  while IFS= read -r seg; do
+  local tag seg
+  while IFS=$TAB read -r tag seg; do
     [ -n "$seg" ] || continue
+    if [ "$tag" = B ]; then check_built_gh "$seg"; continue; fi
     case "$(gh_sub "$seg")" in
       api|"api "*) case "$CHECKED_GH" in *"${NL}api$NL"*|*"${NL}api "*) continue ;; esac ;;
     esac
     check_gh "$seg"
   done <<SCANNED_GH_EOF
-$(scan_lines "$SCAN_UNESC"'
+$(scan_lines "$SCAN_UNESC$SCAN_CMDWORD_AWK$WORD_AWK"'
+    function ghw(v) { return (v == "gh" || v ~ /\/gh$/) && v !~ /^[A-Za-z_][A-Za-z0-9_]*[+]?=/ }
     ($1 == "W" || $1 == "F") && !($2 in seen) { seen[$2] = 1; o[++n] = $2 }
     $1 == "W" {
-      v = unesc(substr($4, 2)); c = ++nw[$2]; wv[$2, c] = v
-      if ((v == "gh" || v ~ /\/gh$/) && v !~ /^[A-Za-z_][A-Za-z0-9_]*[+]?=/) g[$2] = g[$2] " " c
+      r = substr($4, 2); v = unesc(r); c = ++nw[$2]; wv[$2, c] = v
+      if (ghw(v)) g[$2] = g[$2] " " c
+      if (v ~ /^[A-Za-z_][A-Za-z0-9_]*=/) { k = index(v, "="); nm = substr(v, 1, k - 1); av[nm, ++an[nm]] = substr(v, k + 1) }
+      if (!($2 in CW) && cmdword(r, "^(time|builtin|command|exec)$") && $3 ~ /^1/ && built(r) && maygh(r)) bw[$2] = c
       next
     }
-    $1 == "F" && ($2 in g) { wv[$2, ++nw[$2]] = ($3 == "I") ? "--input " unesc(substr($8, 2)) : "-" $3 " " unesc(substr($7, 2)) "=" unesc(substr($8, 2)) }
+    $1 == "F" && (($2 in g) || ($2 in bw)) { wv[$2, ++nw[$2]] = ($3 == "I") ? "--input " unesc(substr($8, 2)) : "-" $3 " " unesc(substr($7, 2)) "=" unesc(substr($8, 2)) }
+    function before(v) { gsub(/[[:space:]<>]/, "_", v); if (ghw(v)) v = v "_"; return v }
     END {
       for (k = 1; k <= n; k++) {
         id = o[k]; m = split(g[id], gi, " ")
         for (x = 1; x <= m; x++) {
           s = ""
-          for (y = 1; y <= nw[id]; y++) {
-            v = wv[id, y]
-            if (y < gi[x] + 0) { gsub(/[[:space:]<>]/, "_", v); if (v == "gh" || v ~ /\/gh$/) v = v "_" }
-            s = s " " v
-          }
-          print substr(s, 2)
+          for (y = 1; y <= nw[id]; y++) { v = wv[id, y]; if (y < gi[x] + 0) v = before(v); s = s " " v }
+          print "G\t" substr(s, 2)
+        }
+        if (!(id in bw)) continue
+        c = bw[id]; s = ""; t = ""
+        for (y = 1; y < c; y++) s = s " " before(wv[id, y])
+        for (y = c + 1; y <= nw[id]; y++) t = t " " wv[id, y]
+        print "B\t" substr(s " gh" t, 2)
+        nm = wv[id, c]
+        if (nm !~ /^[$]([A-Za-z_][A-Za-z0-9_]*|[{][A-Za-z_][A-Za-z0-9_]*[}])$/) continue
+        gsub(/[${}]/, "", nm)
+        for (y = 1; y <= an[nm]; y++) {
+          v = av[nm, y]; sub(/^[[:space:]]+/, "", v)
+          split(v, vw, /[[:space:]]+/)
+          if (ghw(vw[1])) print "B\t" substr(s " " v t, 2)
         }
       }
     }')
 SCANNED_GH_EOF
+}
+
+# BUILT_SUB: check_gh refused a command whose command word and subcommand
+# the shell builds, read as gh by check_built_gh.
+BUILT_GH=0
+BUILT_SUB=0
+# check_built_gh <segment>: check_gh on a command whose command word the
+# shell builds, with that word read as gh (issue 216). Any reason it gives
+# comes with one that says why the command was read as gh. CHECKED_GH is
+# left as it was, so a plain gh api call isn't skipped for this one.
+check_built_gh() {
+  local before=$AL_REASONS checked=$CHECKED_GH
+  BUILT_GH=1; BUILT_SUB=0
+  check_gh "$1"
+  BUILT_GH=0; CHECKED_GH=$checked
+  if [ "$AL_REASONS" != "$before" ] && [ "$BUILT_SUB" = 0 ]; then
+    al_add_reason "A command whose command word the shell builds (G=gh; \$G ..., \$(echo gh) ..., \${G:-gh} ...) is read as gh, since that word may be gh. Write gh out (gh pr merge <number>, gh api ...), so the hard stops read the command that runs."
+  fi
+}
+
+# built_gh_segments: each command, read as segments from the gh_args_cut
+# data text (quotes out), whose command word the shell builds and may make gh
+# (past NAME=value words, the shell's own words, and builtin, command, eval,
+# exec and trap, as cmd_heads reads them), from that word on with the word
+# read as gh: so a built gh inside a $( ), an eval string or a trap string
+# counts too (issue 216).
+# shellcheck disable=SC2016 # awk program, not shell
+built_gh_segments() {
+  printf '%s\n' "$TEXT" | grep -q '[$`{*?[]' || return 0
+  segments "$(gh_args_cut data)" | awk "$CMDWORD_AWK$WORD_AWK"'{
+      i = cmdword("^(time|builtin|command|eval|exec|trap|--)$")
+      if (i > NF || !built($i) || !maygh($i)) next
+      o = "gh"; for (k = i + 1; k <= NF; k++) o = o " " $k
+      print o
+    }'
 }
 
 # API_HIDDEN: api_get_hidden found that a call read as a GET may be a write.
@@ -2711,26 +2772,41 @@ contents_call_hidden() {
   [ "$CONTENTS_IN_WORD" = 1 ] && HIDDEN_WHY=word
 }
 
-# gh_args_cut: TEXT with the fields, quoted words and heredoc or
+# gh_args_cut [data]: TEXT with the fields, quoted words and heredoc or
 # here-string bodies of each command that runs gh straight (gh, or a path to
 # it, after NAME=value words and the shell's own words, as runs_gh reads it)
 # cut to a space: gh only sends them, so they define nothing (PR 195 review:
 # -f message='fix gh() parsing'), unless they hold an expansion the shell
-# runs. TEXT whole when the scan fails.
+# runs. TEXT whole when the scan fails. With data, the heredoc bodies and
+# here-strings of other commands are cut too, on the same terms: they are a
+# command's input, not commands (cat <<'EOF' with a line that reads as one,
+# issue 216). Only of a command that neither pipes nor writes a file, so
+# cat <<'EOF' | bash and cat <<'EOF' > x.sh keep theirs, and only when no
+# word in the command names a shell (sh, bash, zsh, dash, ksh, ., source,
+# eval or xargs), which may run one.
 # shellcheck disable=SC2016 # awk programs, not shell
 gh_args_cut() {
-  local spans
+  local spans data=0
+  if [ "${1:-}" = data ]; then
+    data=1
+    [ "$ARGS_CUT_DATA_SET" = 1 ] && { printf '%s\n' "$ARGS_CUT_DATA"; return; }
+  else
+    [ "$ARGS_CUT_SET" = 1 ] && { printf '%s\n' "$ARGS_CUT"; return; }
+  fi
   scan_text || { printf '%s\n' "$TEXT"; return; }
-  spans=$(scan_lines '
+  spans=$(scan_lines "BEGIN { data = $data }"'
       $1 == "W" && !($2 in gh) {
         v = substr($4, 2)
         if (!(v == "" || v ~ /^(!|[{]|if|then|else|elif|do|while|until)$/ || v ~ /^[A-Za-z_][A-Za-z0-9_]*[+]?=/)) gh[$2] = (v == "gh" || v ~ /\/gh$/)
       }
+      $1 == "W" && substr($4, 2) ~ /^((.*\/)?(ba|z|da|k)?sh|source|[.]|eval|xargs)$/ { sh = 1 }
+      $1 == "P" || $1 == "R" || $1 == "A" { out[$2] = 1 }
       $1 == "X" { x[$2] = 1 }
       { n++; r[n] = $0 }
       END {
         for (j = 1; j <= n; j++) {
           split(r[j], f, "\t")
+          if (data && !sh && !gh[f[2]] && !out[f[2]] && f[1] == "B") { print f[3], f[4] - 1, (f[2] in x); continue }
           if (!gh[f[2]]) continue
           if (f[1] == "F") print f[4], f[5], 1
           else if (f[1] == "Q") print f[3], f[4], 1
@@ -2746,6 +2822,19 @@ gh_args_cut() {
         if (!p[k + 2] || substr(s, p[k], p[k + 1] - p[k] + 1) !~ /[$][({]|`/) print p[k], p[k + 1]
     }')
   cut_spans "$spans"
+}
+
+# ARGS_CUT, ARGS_CUT_DATA: gh_args_cut's text and its data text, once
+# cache_args_cut has read them in this shell, since the checks after a
+# contents write read them several times each (ARGS_CUT_SET,
+# ARGS_CUT_DATA_SET).
+ARGS_CUT="" ARGS_CUT_SET=0 ARGS_CUT_DATA="" ARGS_CUT_DATA_SET=0
+cache_args_cut() {
+  if [ "${1:-}" = data ]; then
+    [ "$ARGS_CUT_DATA_SET" = 1 ] || { ARGS_CUT_DATA=$(gh_args_cut data); ARGS_CUT_DATA_SET=1; }
+  else
+    [ "$ARGS_CUT_SET" = 1 ] || { ARGS_CUT=$(gh_args_cut); ARGS_CUT_SET=1; }
+  fi
 }
 
 # defines_gh: the command defines a shell function or an alias named gh (or
@@ -2820,6 +2909,44 @@ function cmdword(v, list) {
   }
   CW[$2] = 1; return 1
 }'
+# WORD_AWK: awk functions over a command word, quotes out, as the scan or
+# segments give it:
+#   built(v): the shell builds the word: it holds a $ or a backtick, a brace
+#     expansion or, outside quotes, a pattern (* ? or [...]); a lone [ or
+#     [[ is a test, not a pattern.
+#   lastlit(v): its text after the last expansion, pattern or brace, which
+#     every word the shell makes of it ends with, unless an expansion in it
+#     splits at spaces: $H/x.sh ends with /x.sh (a name after $ is the
+#     variable's), ${S:-source} with nothing.
+#   maygh(v): the word may be gh or a path to it, read from its literal end:
+#     empty, h, gh, or ending in /gh (issue 216).
+#   pathword(v): the word names a file by a path that can't be gh: it holds
+#     a / outside its $( ), ${ }, backticks and braces, and its literal end
+#     rules gh out (./scripts/*.sh, "$D/x.sh"), so it runs a file, never a
+#     builtin such as eval, source or hash.
+# shellcheck disable=SC2016 # awk program, not shell
+WORD_AWK='
+function built(v) { return v ~ /[$`]/ || v ~ /[*?]|[[].*[]]/ || v ~ /[{][^{}]*(,|[.][.])[^{}]*[}]/ }
+function lastlit(v,   k, t) {
+  k = length(v)
+  while (k >= 1 && substr(v, k, 1) ~ /[A-Za-z0-9_.\/+:%@=,~-]/) k--
+  t = substr(v, k + 1)
+  if (k >= 1 && substr(v, k, 1) == "$") sub(/^[A-Za-z0-9_]+/, "", t)
+  return t
+}
+function maygh(v,   t) { t = lastlit(v); return t == "" || t == "h" || t == "gh" || t ~ /\/gh$/ }
+function pathword(v,   k, c, d, q) {
+  if (maygh(v)) return 0
+  d = 0; q = 0
+  for (k = 1; k <= length(v); k++) {
+    c = substr(v, k, 1)
+    if (c == "`") q = !q
+    else if (c == "(" || c == "{") d++
+    else if ((c == ")" || c == "}") && d) d--
+    else if (c == "/" && !d && !q) return 1
+  }
+  return 0
+}'
 
 # cmd_heads: each command, from the gh_args_cut text read as segments (quotes
 # out) and from scan_cmd_words, from its command word on: past NAME=value
@@ -2876,9 +3003,13 @@ sources_code() {
 # whose $ and backticks all sit in double quotes, with no ${ ...; } (bash
 # 5.3) in it. When the scan fails, trap is read from the segments, and any
 # signal counts.
+# A prompt string the shell expands counts too: ${X@P}, or PS4, which set -x
+# writes before each command, set or exported (PS4=$'${ \x65val "$Y"; }';
+# set -x), since the ${ ...; } and $( ) in it run as it expands (issue 216).
 # shellcheck disable=SC2016 # awk programs, not shell
 evals_built() {
   local scanned=0 out a b
+  { gh_args_cut | tr -d "\"'\\\\"; scan_cmd_words; } | grep -Eq '@P[}]|(^|[^A-Za-z0-9_${])PS4([^A-Za-z0-9_]|$)' && return 0
   scan_text && scanned=1
   segments "$(gh_args_cut)" | awk -v scanned="$scanned" "$CMDWORD_AWK"'{
       i = cmdword("^(time|builtin|command)$")
@@ -2944,22 +3075,60 @@ EB_EOF
 # "$X", $S ./x.sh, h=hash; $h -p ..., {eval,} "$X" or ev?l "$X" beside a
 # file named eval run eval, source or hash -p under a name no text check
 # reads (PR 213 review). A lone [ or [[ isn't a pattern, so [ -f x ] passes.
+# A word that names a file by a path other than gh (pathword: "$D/x.sh",
+# ./scripts/*.sh) runs that file, never a builtin, so it passes when no
+# expansion in it splits at spaces (word_splits): $D/x.sh with D='eval x'
+# runs eval (issue 216).
 # From the scan's words; when the scan fails, from the segments, which cut
-# $( ) and backticks into their own words.
+# $( ) and backticks into their own words and can't tell quotes, so every
+# built word counts there.
 # shellcheck disable=SC2016 # awk programs, not shell
 cmd_word_built() {
+  local out a b
   if ! scan_text; then
-    segments "$(gh_args_cut)" | awk "$CMDWORD_AWK"'{
+    segments "$(gh_args_cut)" | awk "$CMDWORD_AWK$WORD_AWK"'{
         i = cmdword("^(time|builtin|command|exec)$")
-        if (i <= NF && ($i ~ /[$`*?{]/ || $i ~ /[[].*[]]/)) f = 1
+        if (i <= NF && built($i)) f = 1
       } END { exit !f }'
     return
   fi
-  [ -n "$(scan_lines "$SCAN_CMDWORD_AWK"'
+  out=$(scan_lines "$SCAN_CMDWORD_AWK$WORD_AWK"'
+      $1 == "E" && pend != "" && $2 == pend { print "P\t" $3 "\t" $4; pend = "" }
       $1 == "W" && !($2 in CW) {
         v = substr($4, 2)
-        if (cmdword(v, "^(time|builtin|command|exec)$") && $3 ~ /^1/ && (v ~ /[$`]/ || v ~ /[*?]|[[].*[]]/ || v ~ /[{][^{}]*(,|[.][.])[^{}]*[}]/)) { print; exit }
-      }')" ]
+        if (cmdword(v, "^(time|builtin|command|exec)$") && $3 ~ /^1/ && built(v)) {
+          if (pathword(v)) pend = $2; else { print "B"; exit }
+        }
+      }')
+  [ -n "$out" ] || return 1
+  printf '%s\n' "$out" | grep -qx B && return 0
+  while IFS="$TAB" read -r _ a b; do
+    [ -n "$a" ] || continue
+    word_splits "$a" "$b" && return 0
+  done <<CWB_EOF
+$out
+CWB_EOF
+  return 1
+}
+
+# word_splits <start> <end>: 0 when the word at those places in TEXT holds a
+# $ (but $'...') or a backtick outside double quotes, which the shell splits
+# at spaces into more words.
+word_splits() {
+  printf '%s\n' "$TEXT" | LC_ALL=C awk -v a="$1" -v b="$2" '{ s = s $0 "\n" } END {
+      w = substr(s, a, b - a + 1)
+      for (k = 1; k <= length(w); k++) {
+        ch = substr(w, k, 1)
+        if (sq) { if (ch == "\047") sq = 0; else if (sq == 2 && ch == "\\") k++; continue }
+        if (ch == "\\") { k++; continue }
+        if (dq) { if (ch == "\"") dq = 0; continue }
+        if (ch == "\"") dq = 1
+        else if (ch == "\047") sq = 1
+        else if (ch == "$" && substr(w, k + 1, 1) == "\047") { sq = 2; k++ }
+        else if (ch == "$" || ch == "`") exit 0
+      }
+      exit 1
+    }'
 }
 
 # funsub_bodies: the body of each bash 5.3 ${ ...; } or ${| ...; } in a word
@@ -3017,6 +3186,8 @@ funsub_body_built() {
   TEXT=$(printf '%b' "$1")
   SCANNED=0
   SCAN=""
+  ARGS_CUT_SET=0
+  ARGS_CUT_DATA_SET=0
   evals_built || cmd_word_built || funsub_built
 }
 funsub_built() {
@@ -3124,6 +3295,7 @@ check_gh_api() {
       fi
       # A gh function or alias defined in the command can add --input to
       # a call that reads as plain (issue 188).
+      cache_args_cut
       if defines_gh; then
         al_add_reason "A file write through the API in a command that defines a gh function or alias, which can change the words gh gets, such as --input, or whose other quoted words name one (eval or bash -c may run them, so a commit message that names gh() counts too). Run the write in a command of its own: gh api -X PUT <path> -F content=@<file.b64> -f message=<message> -f branch=<branch>."
         return
@@ -3153,7 +3325,7 @@ check_gh_api() {
       # A gh function or alias can also come from text eval or trap runs
       # that the shell builds (issue 207).
       if evals_built; then
-        al_add_reason "A file write through the API in a command that runs eval or trap on text the shell builds (a \$(...), a variable or backticks), which can define a gh function or alias that changes the words gh gets, such as --input. Run the write in a command of its own: gh api -X PUT <path> -F content=@<file.b64> -f message=<message> -f branch=<branch>."
+        al_add_reason "A file write through the API in a command that runs eval or trap on text the shell builds (a \$(...), a variable or backticks), or expands a prompt string (\${X@P}, PS4 with set -x), which can define a gh function or alias that changes the words gh gets, such as --input. Run the write in a command of its own: gh api -X PUT <path> -F content=@<file.b64> -f message=<message> -f branch=<branch>."
         return
       fi
       # So can eval, source or hash -p run under a command word the shell
@@ -4219,6 +4391,13 @@ SEG_EOF
   # A second read of each gh command, with quotes (check_scanned_gh), and of
   # each gh api call (check_scanned_api).
   if scan_text; then check_scanned_gh; fi
+  # A command word the shell builds may be gh (issue 216).
+  cache_args_cut data
+  while IFS= read -r seg; do
+    [ -n "$seg" ] && check_built_gh "$seg"
+  done <<BUILT_GH_EOF
+$(built_gh_segments)
+BUILT_GH_EOF
   if [ "$CHECKED_API" != "$NL" ] && scan_text; then check_scanned_api; fi
   # A second read for the run's state, with quotes and cd (check_run_state).
   check_run_state

@@ -2907,6 +2907,67 @@ hook_says "API file write after an ERR trap of a variable" "$evals" "$(bash_in "
 hook_says "API file write after an EXIT trap of an unquoted variable" "$evals" "$(bash_in "trap \$X EXIT; $pw" "$REPO" author)"
 hook_says "API file write after a trap on a signal from a variable" "$evals" "$(bash_in "trap \"\$X\" \$S; $pw" "$REPO" author)"
 hook_says "API file write after an EXIT trap whose string holds a \${ ...; }" "$evals" "$(bash_in "trap \"x\${ \$E; }\" EXIT; $pw" "$REPO" author)"
+# Issue 216: a command word the shell builds may be gh, so the command is
+# read as gh from that word on, with the word read as gh, and with the value
+# of a variable the command sets to a gh command. Inside a $( ), an eval or
+# a trap string too. A built command word that may be gh followed by a built
+# word can be any gh command. A word that names a file by a path that can't
+# be gh runs that file, never eval or source; a prompt string the shell
+# expands (${X@P}, PS4) runs the ${ ...; } in it.
+as_gh="is read as gh, since that word may be gh"
+hook_says "API write to main through \$(echo gh)" "A write to main through the API" "$(bash_in '$(echo gh) api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=main' "$REPO" author)"
+hook_says "API write to main through \$(echo gh) names the built word" "$as_gh" "$(bash_in '$(echo gh) api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=main' "$REPO" author)"
+hook_says "API write to main through a variable that holds gh" "A write to main through the API" "$(bash_in 'G=gh; $G api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=main' "$REPO" author)"
+hook_says "auto-merge through a variable that holds gh" "Auto-merge skips the merge gate" "$(bash_in 'G=gh; $G pr merge 3 --auto' "$REPO" author)"
+hook_says "secret set through \$(echo gh)" "Repo settings, rules and secrets" "$(bash_in '$(echo gh) secret set FOO -b x' "$REPO" author)"
+hook_says "secret set through backticks" "Repo settings, rules and secrets" "$(bash_in '`echo gh` secret set FOO -b x' "$REPO" author)"
+hook_says "secret set through \${G:-gh}" "Repo settings, rules and secrets" "$(bash_in '${G:-gh} secret set FOO -b x' "$REPO" author)"
+hook_says "secret set through a quoted path to gh in a variable" "Repo settings, rules and secrets" "$(bash_in '"$D/gh" secret set FOO -b x' "$REPO" author)"
+hook_says "secret set through a brace expansion for gh" "Repo settings, rules and secrets" "$(bash_in '{gh,} secret set FOO -b x' "$REPO" author)"
+hook_says "secret set through a pattern for gh" "Repo settings, rules and secrets" "$(bash_in 'g? secret set FOO -b x' "$REPO" author)"
+hook_says "auto-merge through a variable that holds gh pr" "Auto-merge skips the merge gate" "$(bash_in "G='gh pr'; \$G merge 3 --auto" "$REPO" author)"
+hook_says "auto-merge through a variable after command" "Auto-merge skips the merge gate" "$(bash_in 'command $G pr merge 3 --auto' "$REPO" author)"
+hook_says "auto-merge through a variable that holds gh, after an API read" "Auto-merge skips the merge gate" "$(bash_in 'gh api user; G=gh; $G pr merge 3 --auto' "$REPO" author)"
+hook_says "API write to main through \$(echo gh), after a plain API read" "A write to main through the API" "$(bash_in 'gh api user; $(echo gh) api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=main' "$REPO" author)"
+hook_says "secret set through a variable inside \$( )" "Repo settings, rules and secrets" "$(bash_in 'x=$(G=gh; $G secret set FOO -b x)' "$REPO" author)"
+hook_says "secret set through a variable inside an eval string" "Repo settings, rules and secrets" "$(bash_in "eval '\$G secret set FOO -b x'" "$REPO" author)"
+hook_says "secret set through a variable inside a trap string" "Repo settings, rules and secrets" "$(bash_in "trap '\$G secret set FOO -b x' EXIT" "$REPO" author)"
+hook_says "auto-merge through a variable inside a function" "Auto-merge skips the merge gate" "$(bash_in 'f() { $G pr merge 3 --auto; }; f' "$REPO" author)"
+hook_says "secret set through a variable in a heredoc fed to bash" "Repo settings, rules and secrets" "$(bash_in "bash <<'EOF'
+\$G secret set FOO -b x
+EOF" "$REPO" author)"
+hook_says "secret set through a variable in a \$( ) in a heredoc the shell expands" "Repo settings, rules and secrets" "$(bash_in "cat <<EOF
+\$(\$G secret set FOO -b x)
+EOF" "$REPO" author)"
+hook_says "secret set through a variable in a quoted heredoc piped to bash" "Repo settings, rules and secrets" "$(bash_in "cat <<'EOF' | bash
+\$G secret set FOO -b x
+EOF" "$REPO" author)"
+hook_says "secret set through a variable in a quoted heredoc written to a script that runs" "Repo settings, rules and secrets" "$(bash_in "cat <<'EOF' > x.sh
+\$G secret set FOO -b x
+EOF
+./x.sh" "$REPO" author)"
+hook 0 "a quoted heredoc to cat with a line that reads as a built gh command" "$(bash_in "cat <<'EOF'
+\$G secret set FOO -b x
+EOF" "$REPO" author)"
+hook_says "a built command word, then a built subcommand" "command word and next word the shell both build" "$(bash_in 'G=gh; A=api; $G $A -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=main' "$REPO" author)"
+hook_says "a built command word, then a quoted variable" "command word and next word the shell both build" "$(bash_in '"$P" "$f"' "$REPO" author)"
+hook_says "API file write through a pattern for a path to gh" "$built_word" "$(bash_in './x/* api -X PUT repos/o/r/contents/a.txt -F content=@a.b64 -f message=m -f branch=loop/goal/task-1' "$REPO" author)"
+hook 0 "an editor from a variable" "$(bash_in '$EDITOR notes.md' "$REPO" author)"
+hook 0 "python from a variable" "$(bash_in '$PYTHON script.py --verbose' "$REPO" author)"
+hook 0 "a shell from a quoted variable with -c" "$(bash_in '"$SHELL" -c "echo hi"' "$REPO" author)"
+hook 0 "a read through gh from \$(echo gh)" "$(bash_in '$(echo gh) pr view 3' "$REPO" author)"
+hook 0 "each test script from a pattern" "$(bash_in 'for f in tests/*.sh; do "$f" --verbose; done' "$REPO" author)"
+hook 0 "a harness script by a quoted path with a quoted PR" "$(bash_in '"$H/review-verdict.sh" "$PR"' "$REPO" author)"
+hook 0 "API file write after a script by a quoted path in a variable" "$(bash_in "\"\$ROOT/scripts/x.sh\" a; $pw" "$REPO" author)"
+hook 0 "API file write after scripts run from a pattern" "$(bash_in "./scripts/*.sh; $pw" "$REPO" author)"
+hook_says "API file write after a script by an unquoted path in a variable" "$built_word" "$(bash_in "\$ROOT/scripts/x.sh a; $pw" "$REPO" author)"
+hook_says "API file write after an editor from a variable" "$built_word" "$(bash_in "\$EDITOR notes.md; $pw" "$REPO" author)"
+hook_says "API file write after a path whose last part the shell builds" "$built_word" "$(bash_in "\"\$D\"/\"\$E\" a; $pw" "$REPO" author)"
+hook_says "API file write after a brace expansion that holds a path and eval" "$built_word" "$(bash_in "{/x,eval} a; $pw" "$REPO" author)"
+prompt="expands a prompt string"
+hook_says "API file write after PS4 with an ANSI-C escaped eval" "$prompt" "$(bash_in "PS4=\$'\${ \\x65val \"\$Y\"; }'; set -x; $pw" "$REPO" author)"
+hook_says "API file write after a prompt expansion of an ANSI-C escaped eval" "$prompt" "$(bash_in "X=\$'\${ \\x65val \"\$Y\"; }'; : \"\${X@P}\"; $pw" "$REPO" author)"
+hook 0 "API file write after a read of \$PS4" "$(bash_in "echo \"\$PS4\"; $pw" "$REPO" author)"
 # PR 211 review, round 2: a gh word before the gh that runs, as an argument
 # to exec -a or env -u, doesn't hide gh's subcommand.
 hook_says "auto-merge after exec -a gh" "Auto-merge skips the merge gate" "$(bash_in "exec -a gh gh pr merge 3 --auto" "$REPO" author)"
