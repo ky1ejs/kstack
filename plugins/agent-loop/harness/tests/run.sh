@@ -3331,6 +3331,46 @@ hook 0 "tests after a bare cd" "$(bash_in "cd && npm test" "$REPO" author)"
 hook 0 "sed -n with a print command on gh's config.yml" "$(bash_in "sed -n '/x/p' ~/.config/gh/config.yml" "$REPO" author)"
 hook 0 "sed of gh's config.yml to another file" "$(bash_in "sed 's/a/b/' ~/.config/gh/config.yml > /tmp/out.yml" "$REPO" author)"
 
+# Issue 217: a heredoc delimiter split by a backslash-newline is the
+# delimiter joined (<<E, then OF on the next line, is <<EOF); a quoted
+# heredoc inside a $( ) in what a gh command sends is only text cat prints.
+hook 0 "a heredoc delimiter split by a backslash-newline in a \$( ) with a case" "$(bash_in 'x=$(cd /tmp; cat <<E\
+OF
+hi
+EOF
+case a in a) rm run-id;; esac)' "$REPO" author)"
+hook 0 "a heredoc delimiter after a backslash-newline in a \$( ) with a case" "$(bash_in 'x=$(cd /tmp; cat <<\
+EOF
+hi
+EOF
+case a in a) rm run-id;; esac)' "$REPO" author)"
+hook_says "a run-state removal after a heredoc delimiter split by a backslash-newline" "Removing or moving the loop run's state" "$(bash_in "x=\$(cat <<E\\
+OF
+)
+EOF
+rm $RUN/run-id)" "$REPO" author)"
+hook 0 "API file write after a PR body from a quoted heredoc that names source, . and eval" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF'
+source ./x.sh then run
+. ./y.sh
+eval \$X
+EOF
+)\"; $pw" "$REPO" author)"
+hook 0 "API file write after a PR body from a quoted heredoc that names PATH and gh()" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF'
+PATH=/tmp/x and gh() { :; } now count
+EOF
+)\"; $pw" "$REPO" author)"
+hook_says "API file write after a PR body from a heredoc the shell expands that names source" "$sources" "$(bash_in "gh pr create --title t --body \"\$(cat <<EOF
+source ./x.sh \$X
+EOF
+)\"; $pw" "$REPO" author)"
+hook_says "API file write after a PR body from a quoted heredoc piped to bash" "$sources" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF' | bash
+source ./x.sh
+EOF
+)\"; $pw" "$REPO" author)"
+hook_says "API file write after a PR body that sources a file after a quoted heredoc" "$sources" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF'
+safe
+EOF
+source ./x.sh)\"; $pw" "$REPO" author)"
 # PR 211 review, round 2: a gh word before the gh that runs, as an argument
 # to exec -a or env -u, doesn't hide gh's subcommand.
 hook_says "auto-merge after exec -a gh" "Auto-merge skips the merge gate" "$(bash_in "exec -a gh gh pr merge 3 --auto" "$REPO" author)"

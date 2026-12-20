@@ -865,6 +865,9 @@ function closer(s, n, j,   op, cl, depth, dq, ch, k, b, ar, nh, hl, hd, cs, cm, 
         while (j <= n) {
           ch = substr(s, j, 1)
           if (ch ~ /[ \t\n;&|<>()]/) break
+          # A backslash-newline is deleted, so <<E then a backslash-newline
+          # then OF reads as <<EOF (issue 217).
+          if (ch == "\\" && substr(s, j + 1, 1) == "\n") { j += 2; continue }
           if (ch == "\\") { w = w substr(s, j + 1, 1); j += 2; continue }
           if (ch == "\047" || ch == "\"") {
             k = index(substr(s, j + 1), ch); if (!k) return 0
@@ -3304,12 +3307,61 @@ gh_args_cut() {
   # A span that holds a $(...), ${...} or backtick the shell runs is kept, so
   # a gh function defined in one (bash 5.3's ${ gh() { ...; }; }) counts
   # (issue 207). Heredoc bodies the shell doesn't expand are cut all the same.
-  spans=$(printf '%s\n' "$TEXT" | LC_ALL=C awk -v spans="$spans" '{ s = s $0 "\n" } END {
-      n = split(spans, p, /[ \n]+/)
-      for (k = 1; k + 2 <= n; k += 3)
-        if (!p[k + 2] || substr(s, p[k], p[k + 1] - p[k] + 1) !~ /[$][({]|`/) print p[k], p[k + 1]
+  # A quoted heredoc inside a $( ) in a kept field or word (--body "$(cat
+  # <<'EOF' ... EOF)") is only text cat prints, so its body is cut too, past
+  # the commands of a shell (nested_bodies, issue 217).
+  spans=$(printf '%s\n' "$TEXT" | LC_ALL=C awk -v spans="$spans" "$MATCH_AWK"'{ s = s $0 "\n" } END {
+      n = split(spans, p, /[ \n]+/); L = length(s)
+      for (k = 1; k + 2 <= n; k += 3) {
+        w = substr(s, p[k], p[k + 1] - p[k] + 1)
+        if (!p[k + 2] || w !~ /[$][({]|`/) { print p[k], p[k + 1]; continue }
+        sq = 0; dq = 0
+        for (j = p[k]; j <= p[k + 1]; j++) {
+          ch = substr(s, j, 1)
+          if (sq) { if (ch == "\047") sq = 0; continue }
+          if (ch == "\\") { j++; continue }
+          if (ch == "\"") { dq = !dq; continue }
+          if (ch == "\047" && !dq) { sq = 1; continue }
+          if (ch == "$" && substr(s, j + 1, 1) == "(" && substr(s, j + 2, 1) != "(") {
+            e = closer(s, L, j + 1)
+            if (e && e <= p[k + 1]) print "S", j + 2, e - 1
+          }
+        }
+      }
     }')
+  if printf '%s\n' "$spans" | grep -q '^S '; then spans=$(nested_bodies "$spans"); fi
   cut_spans "$spans"
+}
+
+# nested_bodies <spans>: the spans, sorted, with each "S <start> <end>"
+# line, the inside of a $( ), read by SCAN_AWK as commands of its own,
+# replaced by the bodies of its heredocs and here-strings the shell doesn't
+# expand, on gh_args_cut's data terms: of a command that neither pipes nor
+# writes a file, inside a $( ) with no word that names a shell (issue 217).
+# shellcheck disable=SC2016 # awk programs, not shell
+nested_bodies() {
+  local a b sub
+  {
+    printf '%s\n' "$1" | grep -v '^S '
+    while read -r _ a b; do
+      sub=$(printf '%s\n' "$TEXT" | LC_ALL=C awk -v a="$a" -v b="$b" '{ s = s $0 "\n" } END { printf "%s", substr(s, a, b - a + 1) }' | LC_ALL=C awk "$SCAN_AWK")
+      printf '%s\n' "$sub" | grep -qx ERR && continue
+      printf '%s\n' "$sub" | LC_ALL=C awk -F "$TAB" -v a="$a" '
+        $1 == "W" && substr($4, 2) ~ /^((.*\/)?(ba|z|da|k)?sh|source|[.]|eval|xargs)$/ { sh = 1 }
+        $1 == "P" || $1 == "R" || $1 == "A" { out[$2] = 1 }
+        $1 == "X" { x[$2] = 1 }
+        $1 == "B" { bs[++nb] = $2 "\t" $3 "\t" $4 }
+        END {
+          if (sh) exit
+          for (m = 1; m <= nb; m++) {
+            split(bs[m], f, "\t")
+            if (!out[f[1]] && !x[f[1]]) print f[2] + a - 1, f[3] + a - 2
+          }
+        }'
+    done <<NB_EOF
+$(printf '%s\n' "$1" | grep '^S ')
+NB_EOF
+  } | sort -n -k1,1
 }
 
 # ARGS_CUT, ARGS_CUT_DATA: gh_args_cut's text and its data text, once
