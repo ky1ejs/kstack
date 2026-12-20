@@ -3901,6 +3901,40 @@ E\\
 case a in a) rm run-id;; esac)")"
 hook 2 "remove the run id after a cd, in a case in coproc \\ newline C { } after a quoted # inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; echo \" #\"; coproc \\
 C { case a in a) rm run-id;; esac; }; wait)")"
+# Issue 201: bash deletes a backslash-newline before it reads words, so one
+# inside a word joins it: ca\ newline se is the keyword case, co\ newline
+# proc is coproc, and so on for in, esac, function and time.
+hook 2 "remove the run id after a cd, in a case split by a backslash-newline after if inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; if ca\\
+se a in a) rm run-id;; esac; then :; fi)")"
+hook 0 "remove a file named run-id after a cd elsewhere, in a case split by a backslash-newline after if inside \$( )" "$(bash_in "x=\$(cd /tmp; if ca\\
+se a in a) rm run-id;; esac; then :; fi)")"
+hook 2 "remove the run id after a cd, in a case in a coproc split by a backslash-newline inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; co\\
+proc C { case a in a) rm run-id;; esac; }; wait)")"
+hook 0 "remove a file named run-id after a cd elsewhere, in a case in a coproc split by a backslash-newline inside \$( )" "$(bash_in "x=\$(cd /tmp; co\\
+proc C { case a in a) rm run-id;; esac; }; wait)")"
+hook 2 "remove the run id after a cd, in a case split by three backslash-newlines inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; if c\\
+a\\
+s\\
+e a in a) rm run-id;; esac; then :; fi)")"
+hook 2 "remove the run id after a cd, in a case whose in is split by a backslash-newline inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; case a i\\
+n a) rm run-id;; esac)")"
+hook 2 "remove the run id after a cd, in a case as the body of a function split by a backslash-newline inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; func\\
+tion f case a in a) rm run-id;; esac; f)")"
+hook 2 "remove the run id after a cd, in a case after a time split by a backslash-newline inside \$( )" "$(bash_in "x=\$(cd .git/loop/runs/goal; ti\\
+me -p case a in a) rm run-id;; esac)")"
+hook 0 "remove a file named run-id after a cd elsewhere, in a case after an esac split by a backslash-newline inside \$( )" "$(bash_in "x=\$(cd /tmp; case a in b) :;; es\\
+ac; case a in a) rm run-id;; esac)")"
+# A # opens a comment straight after $( too, so a quote in it opens nothing;
+# after a backslash-newline it is part of the word before (echo a\ newline #b
+# is echo a#b), so it opens no comment.
+hook 0 "remove a file named run-id after a cd elsewhere, after a comment with a quote straight after \$(" "$(bash_in "x=\$(# it's
+cd /tmp; rm run-id)")"
+hook_says "remove the run id after a cd, after a comment with a quote straight after \$(" "A write to a protected file" "$(bash_in "x=\$(# it's
+cd .git/loop/runs/goal; case a in a) rm run-id;; esac)")" "couldn't read"
+hook 0 "remove a file named run-id after a cd elsewhere, after a # that follows a backslash-newline inside \$( )" "$(bash_in "x=\$(cd /tmp; echo a\\
+#b; case a in a) rm run-id;; esac)")"
+hook_says "remove the run id after a cd, after a # that follows a backslash-newline inside \$( )" "A write to a protected file" "$(bash_in "x=\$(cd .git/loop/runs/goal; echo a\\
+#b; case a in a) rm run-id;; esac)")" "couldn't read"
 # \c takes the low five bits of the byte after it, so a byte such as the
 # first of a UTF-8 character can make a NUL that ends the text; a \U of
 # 0x80000000 or more adds nothing.
