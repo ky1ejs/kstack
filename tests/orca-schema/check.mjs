@@ -14,9 +14,14 @@
 // shell fills from a command the check doesn't follow, or an index by a key
 // that isn't written out, fails the check rather than pass unchecked. A string
 // made from part of the answer, by tojson, tostring or "\(...)", is followed
-// through fromjson back to what it was made from. It knows the jq the script
-// uses, not all of jq: a construct or builtin it doesn't know fails the check
-// too, so that it can be taught.
+// through fromjson back to what it was made from. One made in a way fromjson
+// can't undo by itself, with other text around it, by join, split, explode
+// and implode, or by @base64 and @base64d, is followed no further, so a read
+// after fromjson of it fails. Taking the elements of an object of the answer
+// (.[], .[0], map, join, first, .. and the like) reads fields the check can't
+// name, so that fails too. It knows the jq the script uses, not all of jq: a
+// construct or builtin it doesn't know fails the check too, so that it can be
+// taught.
 //
 // Usage: node check.mjs [script] [schema]
 import { readFileSync } from 'node:fs';
@@ -639,9 +644,9 @@ function jqParse(tokens) {
 
 // --- jq: what each read reads from -----------------------------------------------------------
 const SCALAR_RESULT = new Set([
-  'not', 'length', 'utf8bytelength', 'type', 'tonumber', 'keys', 'keys_unsorted', 'join',
+  'not', 'length', 'utf8bytelength', 'type', 'tonumber', 'keys', 'keys_unsorted',
   'test', 'startswith', 'endswith', 'contains', 'inside', 'any', 'all', 'floor', 'sqrt', 'now',
-  'todate', 'fromdate', 'fromdateiso8601', 'todateiso8601', 'split', 'explode', 'implode',
+  'todate', 'fromdate', 'fromdateiso8601', 'todateiso8601',
   'isinfinite', 'isnan', 'isnormal', 'infinite', 'nan', 'true', 'false', 'null', 'env',
 ]);
 const SAME_TYPE = new Set([
@@ -652,7 +657,8 @@ const ELEMENT = new Set(['first', 'last', 'min', 'max', 'min_by', 'max_by']);
 // Builtins that edit a string and keep the rest of it: what fromjson finds in
 // it afterwards is still what the string held. That holds for a leaf of the
 // answer too, as it does under tostring, so a JSON field such as
-// ChangeEvent.data keeps its JSON_FIELDS check through them.
+// ChangeEvent.data keeps its JSON_FIELDS check through them. ltrimstr and
+// rtrimstr give back a value that isn't a string as it was.
 const STRING_EDIT = new Set(['ltrimstr', 'rtrimstr', 'ascii_downcase', 'ascii_upcase']);
 
 // The type of a value turned into a string: by tojson (asJson), or by
@@ -667,6 +673,56 @@ function toText(t, asJson) {
       return text(m);
     }),
   );
+}
+
+// A string that holds part of the answer in a form fromjson can't undo: with
+// other text around it, joined, split, run through @base64 or another format,
+// or taken apart into code points and put back. What fromjson makes of it
+// can't be placed, so a read after that fails the check. made(from) says what
+// the string is, for the report.
+function mixedText(types, made) {
+  const from = types.flatMap(members).filter((t) => t.k !== 'free');
+  if (!from.length) return free;
+  if (from.every((t) => t.k === 'unknown' && t.reported)) return reported;
+  // A string that was mixed already says how it was made.
+  const named = (t) => (t.k === 'text' && t.of.k === 'unknown' && t.of.why ? t.of.why : t.k === 'unknown' && t.why ? t.why : typeKey(t));
+  return text(unknown(made(from.map(named).join(', '))));
+}
+// The same, as a list of the pieces (split, explode), or free when nothing in
+// it comes from the answer.
+function mixedPieces(input, made) {
+  const piece = mixedText([input], made);
+  return piece.k === 'free' ? free : list(piece);
+}
+
+function describe(t) {
+  switch (t.k) {
+    case 'obj':
+      return t.node.label;
+    case 'json':
+      return `the JSON in ${t.key}`;
+    case 'list':
+      return `a list of ${describe(t.of)}`;
+    case 'tuple':
+      return "jq -s's list of inputs";
+    default:
+      return typeKey(t);
+  }
+}
+// Whether .. would go into an object of the answer or the JSON in a field.
+function holdsFields(t) {
+  switch (t.k) {
+    case 'obj':
+    case 'json':
+      return true;
+    case 'list':
+      return holdsFields(t.of);
+    case 'tuple':
+    case 'union':
+      return t.items.some(holdsFields);
+    default:
+      return false;
+  }
 }
 
 // Returns eval(ast, input, env): the type of what ast outputs for an input of
@@ -713,7 +769,11 @@ function makeEval(report) {
         return reported;
     }
   }
-  function element(t, at) {
+  // The elements of t, as .[], .[0], map, join and the like take them; via
+  // says which, for the report. On an object of the answer, or the JSON in a
+  // field, they are the values of fields the check can't name, so that fails
+  // here rather than pass unchecked.
+  function element(t, at, via) {
     switch (t.k) {
       case 'list':
         return t.of;
@@ -722,9 +782,19 @@ function makeEval(report) {
       case 'free':
         return free;
       case 'union':
-        return union(t.items.map((x) => element(x, at)));
+        return union(t.items.map((x) => element(x, at, via)));
       case 'unknown':
         return t;
+      case 'obj':
+      case 'json':
+        report(`script: ${via} ${describe(t)}, which reads fields check.mjs can't name, so it can't check it`);
+        return reported;
+      case 'scalar':
+        report(`script: ${via} ${t.key}, which holds no elements`);
+        return reported;
+      case 'text':
+        report(`script: ${via} a string made from ${typeKey(t.of)}, which needs fromjson first`);
+        return reported;
       default:
         return unknown(`an element of ${typeKey(t)}`);
     }
@@ -775,8 +845,16 @@ function makeEval(report) {
         members(input).map((t) => {
           if (t.k === 'free') return (ev(args[0], free, env), free);
           if (t.k === 'list') return list(ev(args[0], t.of, env));
-          ev(args[0], unknown(`an element in ${name}`), env);
-          return unknown(`the result of ${name}`);
+          if (t.k === 'unknown') {
+            ev(args[0], unknown(`an element in ${name}`), env);
+            return unknown(`the result of ${name}`);
+          }
+          // element() reports an object of the answer, a leaf or a string;
+          // jq -s's list of inputs it takes apart, and map of it is a list of
+          // what f makes of any of them.
+          const each = element(t, undefined, `calls ${name} on`);
+          const out = ev(args[0], each, env);
+          return each === reported ? reported : list(out);
         }),
       );
     }
@@ -797,7 +875,9 @@ function makeEval(report) {
     if ((name === 'tojson' || name === 'tostring') && args.length === 0) return toText(input, name === 'tojson');
     if (STRING_EDIT.has(name)) {
       for (const a of args) ev(a, input, env);
-      return union(members(input).map((t) => (t.k === 'text' || t.k === 'scalar' ? t : free)));
+      // ltrimstr and rtrimstr give back any other value unchanged, so an
+      // object of the answer is still that object.
+      return input;
     }
     if (name === 'has' && args.length === 1) {
       // has("name") on an object reads that field: it must be one the query
@@ -811,17 +891,34 @@ function makeEval(report) {
       }
       return free;
     }
+    // Builtins that join strings, or take one apart, keep what the strings
+    // held, so fromjson of what they give could find the answer again.
+    if ((name === 'join' && args.length === 1) || (name === 'implode' && args.length === 0)) {
+      const parts = [element(input, undefined, `calls ${name} on`), ...args.map((a) => ev(a, input, env))];
+      return mixedText(parts, (from) => `a string ${name} made from ${from}`);
+    }
+    if (name === 'split' && (args.length === 1 || args.length === 2)) {
+      for (const a of args) ev(a, input, env);
+      return mixedPieces(input, (from) => `a piece split from ${from}`);
+    }
+    if (name === 'explode' && args.length === 0) {
+      return mixedPieces(input, (from) => `a code point of ${from}`);
+    }
     if (SCALAR_RESULT.has(name)) {
       for (const a of args) ev(a, input, env);
       return free;
     }
     if (SAME_TYPE.has(name)) {
-      for (const a of args) ev(a, name.endsWith('_by') ? element(input) : input, env);
+      for (const a of args) ev(a, name.endsWith('_by') ? element(input, undefined, `calls ${name} on`) : input, env);
       return input;
     }
+    // first(f) and last(f) run f on their input and take its first or last
+    // output; first and last take an element of it.
+    if ((name === 'first' || name === 'last') && args.length === 1) return ev(args[0], input, env);
     if (ELEMENT.has(name)) {
-      for (const a of args) ev(a, element(input), env);
-      return element(input);
+      const each = element(input, undefined, `calls ${name} on`);
+      for (const a of args) ev(a, each, env);
+      return each;
     }
     // A builtin the check doesn't know, such as getpath or to_entries, may read
     // fields it can't see, and its result may be printed with no read after
@@ -836,29 +933,35 @@ function makeEval(report) {
       case 'identity':
         return input;
       case 'recurse':
+        // .. goes into every field, as .[] does at each level.
+        if (holdsFields(input)) {
+          report(`script: recurses with .. into ${describe(input)}, which reads fields check.mjs can't name, so it can't check it`);
+          return reported;
+        }
         return unknown('..');
       case 'lit':
         return free;
       case 'str': {
         // Each "\(...)" puts its value in the string as tostring does, or
-        // as tojson does under @json. Under another format the string is that
-        // format's text, which holds no JSON.
+        // as tojson does under @json. Under another format, such as @base64,
+        // each value goes in encoded, which its decoder, such as @base64d,
+        // undoes: fromjson of that can't be placed.
         const asJson = ast.format === '@json';
         const parts = ast.parts.map((part) => ev(part, input, env));
-        if (ast.format && !asJson && ast.format !== '@text') return free;
+        if (ast.format && !asJson && ast.format !== '@text') {
+          return mixedText(parts, (from) => `a string ${ast.format} made from ${from}`);
+        }
         const held = parts.map((t) => toText(t, asJson));
         if (ast.bare) return held[0];
         // Text around a value of the answer: what fromjson would make of it
         // can't be placed.
-        const from = held.flatMap(members).filter((t) => t.k !== 'free');
-        if (!from.length) return free;
-        return from.every((t) => t.k === 'unknown' && t.reported)
-          ? reported
-          : text(unknown(`a string made from ${from.map(typeKey).join(', ')} and other text`));
+        return mixedText(held, (from) => `a string made from ${from} and other text`);
       }
       case 'format':
         if (ast.v === '@json' || ast.v === '@text') return toText(input, ast.v === '@json');
-        return free;
+        // @base64, @uri, @csv and the like, and the decoders that undo them,
+        // such as @base64d: the string still holds what went in.
+        return mixedText([input], (from) => `a string ${ast.v} made from ${from}`);
       case 'var':
         if (ast.name === '__loc__' || ast.name === 'ENV') return free;
         if (env.vars.has(ast.name)) return env.vars.get(ast.name);
@@ -869,11 +972,11 @@ function makeEval(report) {
       case 'opt':
         return ev(ast.of, input, env);
       case 'iter':
-        return element(ev(ast.of, input, env));
+        return element(ev(ast.of, input, env), undefined, 'iterates with .[] over');
       case 'index': {
         const of = ev(ast.of, input, env);
         ev(ast.idx, input, env);
-        if (ast.idx.t === 'lit' && Number.isInteger(ast.idx.v)) return element(of, ast.idx.v);
+        if (ast.idx.t === 'lit' && Number.isInteger(ast.idx.v)) return element(of, ast.idx.v, `takes .[${ast.idx.v}] of`);
         if (ast.idx.t === 'str' && ast.idx.text !== undefined) return read(of, ast.idx.text);
         // A key that isn't a literal, such as .[$f]: on an object of the
         // answer it reads a field the check can't name, so it fails here
@@ -1089,6 +1192,24 @@ const mutations = [
   ['misreads the comment JSON through ltrimstr', /\(\.data \/\/ "" \| fromjson\? \/\/ \{\}\) \| objects \| \.authorLabel\)/, '(.data // "" | ltrimstr("") | fromjson? // {}) | objects | .authorLabl)', 'reads .authorLabl on the JSON in ChangeEvent.data,'],
   ['misreads the comment JSON through ascii_downcase', /\(\.data \/\/ "" \| fromjson\? \/\/ \{\}\) \| objects \| \.authorLabel\)/, '(.data // "" | ascii_downcase | fromjson? // {}) | objects | .authorlabel)', 'reads .authorlabel on the JSON in ChangeEvent.data,'],
   ['reads the cursor through JSON wrapped in other text', /jq -r \.cursor\)/g, `jq -r '"[\\(tojson)]" | fromjson | .[0].cursor')`, "can't tell what .cursor is read from"],
+  ['reads a field of the change feed through .[]', /jq -r \.cursor\)/g, `jq -r '[.[]] | .[1]')`, 'iterates with .[] over changes,'],
+  ['reads a field of the comment JSON through .[]', /\| objects \| \.authorLabel\)/, '| objects | [.[]] | .[0])', 'iterates with .[] over the JSON in ChangeEvent.data,'],
+  ['reads a field of the change feed through map', /jq -r \.cursor\)/g, `jq -r 'map(.) | .[1]')`, 'calls map on changes,'],
+  ['reads a field of the change feed through join', /jq -r \.cursor\)/g, `jq -r 'join(" ")')`, 'calls join on changes,'],
+  ['reads a field of the change feed through first', /jq -r \.cursor\)/g, `jq -r first)`, 'calls first on changes,'],
+  ['reads a field of the change feed through .[0]', /jq -r \.cursor\)/g, `jq -r '.[0]')`, 'takes .[0] of changes,'],
+  ['reads a field of the change feed through ..', /jq -r \.cursor\)/g, `jq -r '[..] | .[2]')`, 'recurses with .. into changes,'],
+  ['reads the cursor through @base64 and @base64d', /jq -r \.cursor\)/g, `jq -r '@base64 | @base64d | fromjson | .nextCursor')`, "can't tell what .nextCursor is read from"],
+  ['reads the cursor through @base64 "..." and @base64d', /jq -r \.cursor\)/g, `jq -r '@base64 "\\(tojson)" | @base64d | fromjson | .nextCursor')`, "can't tell what .nextCursor is read from"],
+  ['reads the cursor through join', /jq -r \.cursor\)/g, `jq -r '[tojson] | join("") | fromjson | .x')`, "can't tell what .x is read from"],
+  ['reads the cursor through explode and implode', /jq -r \.cursor\)/g, `jq -r 'tojson | explode | implode | fromjson | .nextCursor')`, "can't tell what .nextCursor is read from"],
+  ['reads the cursor through split and join', /jq -r \.cursor\)/g, `jq -r 'tojson | split(",") | join(",") | fromjson | .nextCursor')`, "can't tell what .nextCursor is read from"],
+  ['reads a field of jq -s input through map', /jq -cs '\.\[0\] \+ \(\.\[1\]\.events \/\/ \[\]\)'/, `jq -cs '(map(.) | .[1].nextCursor) as $n | .[0] + (.[1].events // [])'`, 'reads .nextCursor on changes,'],
+  ['reads a field of jq -s input through map_values', /jq -cs '\.\[0\] \+ \(\.\[1\]\.events \/\/ \[\]\)'/, `jq -cs '(map_values(.) | .[1].nextCursor) as $n | .[0] + (.[1].events // [])'`, 'reads .nextCursor on changes,'],
+  ['reads the cursor through first(f)', /jq -r \.cursor\)/g, `jq -r 'first(.events[] | .cursr)')`, 'reads .cursr on changes.events,'],
+  ['reads the cursor through last(f)', /jq -r \.cursor\)/g, `jq -r 'last(.nextCursor)')`, 'reads .nextCursor on changes,'],
+  ['reads the cursor through ltrimstr on the change feed', /jq -r \.cursor\)/g, `jq -r 'ltrimstr("") | .nextCursor')`, 'reads .nextCursor on changes,'],
+  ['misreads the comment JSON through @base64d', /\(\.data \/\/ "" \| fromjson\? \/\/ \{\}\) \| objects \| \.authorLabel\)/, '(.data // "" | @base64 | @base64d | fromjson? // {}) | objects | .authorLabl)', "can't tell what .authorLabl is read from"],
 ];
 // And each edit that reads the same fields another way has to still pass, so
 // that the check doesn't fail a script that is right.
@@ -1098,6 +1219,13 @@ const sound = [
   ['reads the cursor through tojson twice', /jq -r \.cursor\)/g, `jq -r 'tojson | tojson | fromjson | fromjson | .cursor')`],
   ['reads the comment JSON through tostring', /\(\.data \/\/ "" \| fromjson\?/, '(.data // "" | tostring | fromjson?'],
   ['reads the comment JSON through ltrimstr', /\(\.data \/\/ "" \| fromjson\?/, '(.data // "" | ltrimstr("") | fromjson?'],
+  ['joins the cursor', /jq -r \.cursor\)/g, `jq -r '[.cursor] | join("")')`],
+  ['encodes and decodes the cursor', /jq -r \.cursor\)/g, `jq -r '.cursor | @base64 | @base64d')`],
+  ['takes the cursor apart and back', /jq -r \.cursor\)/g, `jq -r '.cursor | explode | implode | split("") | join("")')`],
+  ['takes the first event cursor with first(f)', /jq -r \.cursor\)/g, `jq -r 'first(.events[] | .cursor) // .cursor')`],
+  ['takes the last event cursor with last(f)', /jq -r \.cursor\)/g, `jq -r 'last(.events[] | .cursor) // .cursor')`],
+  ['reads the cursor through rtrimstr on the change feed', /jq -r \.cursor\)/g, `jq -r 'rtrimstr("") | .cursor')`],
+  ['iterates over the events', /jq -r \.cursor\)/g, `jq -r '([.events[] | .cursor] | first) // .cursor')`],
 ];
 let selfFailed = false;
 for (const [what, pattern, replacement, want] of mutations) {
