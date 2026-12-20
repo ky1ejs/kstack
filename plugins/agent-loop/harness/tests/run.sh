@@ -3371,6 +3371,60 @@ hook_says "API file write after a PR body that sources a file after a quoted her
 safe
 EOF
 source ./x.sh)\"; $pw" "$REPO" author)"
+# PR 223 review: a $( that is only text in a quoted heredoc body inside a
+# $( ) in a gh field is not read as code, so it can't cut the commands after
+# that heredoc; and only cat's heredocs are cut there (env -S'bash' runs its
+# input).
+hook_says "a write to main behind a literal \$(cat <<'true' line in a PR body heredoc" "A write to main through the API" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF'
+\$(cat <<'true'
+EOF
+G=gh; \$G api -X PUT repos/o/r/contents/b -f message=m -f branch=main -F content=@b
+true
+)\"; $pw" "$REPO" author)"
+hook_says "a ruleset delete behind a literal \$(cat <<'true' line in a PR body heredoc" "Repo settings, rules" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF'
+\$(cat <<'true'
+EOF
+G=gh; \$G api -X DELETE repos/o/r/rulesets/1
+true
+)\"; $pw" "$REPO" author)"
+hook_says "an admin merge behind a literal \$(cat <<'true' line in a PR body heredoc" "Merge gate failed for PR 3" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF'
+\$(cat <<'true'
+EOF
+G=gh; \$G pr merge 3 --admin
+true
+)\"; $pw" "$REPO" author)"
+hook_says "auto-merge behind a literal \$(cat <<'true' line in a PR body heredoc" "Auto-merge skips the merge gate" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF'
+\$(cat <<'true'
+EOF
+G=gh; \$G pr merge 3 --auto
+true
+)\"; $pw" "$REPO" author)"
+hook_says "a secret set behind a literal \$(cat <<'true' line in a PR body heredoc" "Repo settings, rules and secrets" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF'
+\$(cat <<'true'
+EOF
+G=gh; \$G secret set X -b y
+true
+)\"; $pw" "$REPO" author)"
+hook_says "an eval behind a literal \$(cat <<'true' line in a PR body heredoc" "$evals" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF'
+\$(cat <<'true'
+EOF
+eval \"\$X\"
+true
+)\"; $pw" "$REPO" author)"
+hook_says "a source behind a literal \$(cat <<'true' line in a PR body heredoc" "$sources" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF'
+\$(cat <<'true'
+EOF
+source ./evil.sh
+true
+)\"; $pw" "$REPO" author)"
+hook_says "API file write after a PR body from a heredoc to env -S'bash' that sources" "$sources" "$(bash_in "gh pr create --title t --body \"\$(env -S'bash' <<'EOF'
+source ./x.sh
+EOF
+)\"; $pw" "$REPO" author)"
+hook_says "auto-merge in a PR body from a heredoc to env -S'bash'" "Auto-merge skips the merge gate" "$(bash_in "gh pr create --title t --body \"\$(env -S'bash' <<'EOF'
+G=gh; \$G pr merge 3 --auto
+EOF
+)\"" "$REPO" author)"
 # PR 211 review, round 2: a gh word before the gh that runs, as an argument
 # to exec -a or env -u, doesn't hide gh's subcommand.
 hook_says "auto-merge after exec -a gh" "Auto-merge skips the merge gate" "$(bash_in "exec -a gh gh pr merge 3 --auto" "$REPO" author)"

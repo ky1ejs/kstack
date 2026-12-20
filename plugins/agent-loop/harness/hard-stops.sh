@@ -3309,7 +3309,10 @@ gh_args_cut() {
   # (issue 207). Heredoc bodies the shell doesn't expand are cut all the same.
   # A quoted heredoc inside a $( ) in a kept field or word (--body "$(cat
   # <<'EOF' ... EOF)") is only text cat prints, so its body is cut too, past
-  # the commands of a shell (nested_bodies, issue 217).
+  # the commands of a shell (nested_bodies, issue 217). The walk goes on past
+  # the end of each $( ) it finds, so a $( that is only text in a heredoc
+  # body there isn't read as code (PR 223 review); a $( ) inside one is kept
+  # whole.
   spans=$(printf '%s\n' "$TEXT" | LC_ALL=C awk -v spans="$spans" "$MATCH_AWK"'{ s = s $0 "\n" } END {
       n = split(spans, p, /[ \n]+/); L = length(s)
       for (k = 1; k + 2 <= n; k += 3) {
@@ -3324,7 +3327,7 @@ gh_args_cut() {
           if (ch == "\047" && !dq) { sq = 1; continue }
           if (ch == "$" && substr(s, j + 1, 1) == "(" && substr(s, j + 2, 1) != "(") {
             e = closer(s, L, j + 1)
-            if (e && e <= p[k + 1]) print "S", j + 2, e - 1
+            if (e && e <= p[k + 1]) { print "S", j + 2, e - 1; j = e }
           }
         }
       }
@@ -3336,8 +3339,10 @@ gh_args_cut() {
 # nested_bodies <spans>: the spans, sorted, with each "S <start> <end>"
 # line, the inside of a $( ), read by SCAN_AWK as commands of its own,
 # replaced by the bodies of its heredocs and here-strings the shell doesn't
-# expand, on gh_args_cut's data terms: of a command that neither pipes nor
-# writes a file, inside a $( ) with no word that names a shell (issue 217).
+# expand, on gh_args_cut's data terms: of a plain cat that neither pipes
+# nor writes a file, inside a $( ) with no word that names a shell (issue
+# 217). Only cat's, in either mode, since any other command may run its
+# input (env -S'bash' <<'EOF', PR 223 review).
 # shellcheck disable=SC2016 # awk programs, not shell
 nested_bodies() {
   local a b sub
@@ -3347,6 +3352,10 @@ nested_bodies() {
       sub=$(printf '%s\n' "$TEXT" | LC_ALL=C awk -v a="$a" -v b="$b" '{ s = s $0 "\n" } END { printf "%s", substr(s, a, b - a + 1) }' | LC_ALL=C awk "$SCAN_AWK")
       printf '%s\n' "$sub" | grep -qx ERR && continue
       printf '%s\n' "$sub" | LC_ALL=C awk -F "$TAB" -v a="$a" '
+        $1 == "W" && !($2 in fw) {
+          v = substr($4, 2)
+          if (!(v == "" || v ~ /^(!|[{]|if|then|else|elif|do|while|until)$/ || v ~ /^[A-Za-z_][A-Za-z0-9_]*[+]?=/)) fw[$2] = v
+        }
         $1 == "W" && substr($4, 2) ~ /^((.*\/)?(ba|z|da|k)?sh|source|[.]|eval|xargs)$/ { sh = 1 }
         $1 == "P" || $1 == "R" || $1 == "A" { out[$2] = 1 }
         $1 == "X" { x[$2] = 1 }
@@ -3355,7 +3364,7 @@ nested_bodies() {
           if (sh) exit
           for (m = 1; m <= nb; m++) {
             split(bs[m], f, "\t")
-            if (!out[f[1]] && !x[f[1]]) print f[2] + a - 1, f[3] + a - 2
+            if (fw[f[1]] == "cat" && !out[f[1]] && !x[f[1]]) print f[2] + a - 1, f[3] + a - 2
           }
         }'
     done <<NB_EOF
