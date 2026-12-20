@@ -3516,6 +3516,24 @@ hook_says "API file write after a single-quoted INT trap with a built command wo
 hook_says "API file write after a single-quoted INT trap with an eval in a \${ ...; }" "$evals" "$(bash_in "trap 'x=\${ eval \"\$Y\"; }' INT; $pw" "$REPO" author)"
 hook_says "API file write after a single-quoted trap on a signal from a variable" "$evals" "$(bash_in "trap 'rm -f \"\$f\"' \$S; $pw" "$REPO" author)"
 hook_says "API file write after a single-quoted INT trap that sources a file" "$sources" "$(bash_in "trap 'source x.sh' INT; $pw" "$REPO" author)"
+# PR 224 review: a single-quoted trap string, and a ${ ...; } body, that set
+# a variable whose name the shell builds still count; an unquoted heredoc's
+# $( ) still has its quoted heredoc cut.
+hook_says "API file write after a single-quoted DEBUG trap with printf -v of a built name" "$evals" "$(bash_in "trap 'printf -v \"PA\${e}TH\" %s \"\$D\"' DEBUG; $pw" "$REPO" author)"
+hook_says "API file write after a single-quoted DEBUG trap that exports a built name" "$evals" "$(bash_in "trap 'export \"\$N=\$D\"' DEBUG; $pw" "$REPO" author)"
+hook_says "API file write after a single-quoted DEBUG trap with env and a built name" "$evals" "$(bash_in "trap 'env \"PA\${e}TH=x\" true' DEBUG; $pw" "$REPO" author)"
+hook_says "API file write after a \${ ...; } with printf -v of a built name" "with a \${ ...; }" "$(bash_in "X=\${ printf -v \"PA\${e}TH\" %s x; }; $pw" "$REPO" author)"
+hook 0 "API file write after a gh body from an unquoted heredoc with a quoted heredoc in a \$( ) that names source" "$(bash_in "gh pr comment 3 --body-file - <<EOF
+Notes: \$(cat <<'X'
+then source y
+X
+)
+EOF
+$pw" "$REPO" author)"
+hook_says "API file write after a gh body from an unquoted heredoc that sources in a \$( )" "$sources" "$(bash_in "gh pr comment 3 --body-file - <<EOF
+Notes: \$(source y)
+EOF
+$pw" "$REPO" author)"
 # PR 211 review, round 2: a gh word before the gh that runs, as an argument
 # to exec -a or env -u, doesn't hide gh's subcommand.
 hook_says "auto-merge after exec -a gh" "Auto-merge skips the merge gate" "$(bash_in "exec -a gh gh pr merge 3 --auto" "$REPO" author)"

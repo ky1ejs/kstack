@@ -434,7 +434,14 @@ words() {
 }
 
 # has_word <regex> <words>: one of the words matches the whole regex.
-has_word() { printf '%s\n' "$2" | grep -Eq -- "^($1)\$"; }
+# Matched in the shell, with no grep to start for each word list, since
+# check_segment asks it several times for each segment of a long command.
+has_word() {
+  local w re="^($1)\$" IFS='
+'
+  for w in $2; do [[ $w =~ $re ]] && return 0; done
+  return 1
+}
 
 current_branch() { git -C "$CWD" rev-parse --abbrev-ref HEAD 2>/dev/null; }
 
@@ -3340,7 +3347,23 @@ gh_args_cut() {
       for (k = 1; k + 3 <= n; k += 4) {
         w = substr(s, p[k], p[k + 1] - p[k] + 1)
         if (!p[k + 2] || w !~ /[$][({]|`/) { print p[k], p[k + 1]; continue }
-        if (p[k + 3] == "b") continue
+        # A heredoc body the shell expands: quotes are only text there, and
+        # a backslash escapes only $, a backtick, a backslash or a newline,
+        # so its $( ) are found with no quote state and their quoted
+        # heredocs cut as in a field (PR 224 review).
+        if (p[k + 3] == "b") {
+          for (j = p[k]; j <= p[k + 1]; j++) {
+            ch = substr(s, j, 1)
+            if (ch == "\\") { j++; continue }
+            if (ch == "`") { e = tick(s, L, j); if (!e) break; j = e; continue }
+            if (ch == "$" && (substr(s, j + 1, 1) == "(" || substr(s, j + 1, 1) == "{")) {
+              e = closer(s, L, j + 1); if (!e) break
+              if (substr(s, j + 1, 1) == "(" && substr(s, j + 2, 1) != "(" && e <= p[k + 1]) print "S", j + 2, e - 1
+              j = e; continue
+            }
+          }
+          continue
+        }
         sq = 0; dq = 0; ex = 0
         for (j = p[k]; j <= p[k + 1]; j++) {
           ch = substr(s, j, 1)
@@ -3915,8 +3938,8 @@ EB_EOF
 # trap_text_built <start> <end>: 0 unless the word at those places in TEXT
 # is one single-quoted string whose text, read as a command of its own,
 # runs no eval or trap on built text and no command word the shell builds,
-# in a ${ ...; } either (funsub_body_built, in a subshell so the command's
-# TEXT and SCAN stay).
+# and sets no variable whose name the shell builds, in a ${ ...; } either
+# (funsub_body_built, in a subshell so the command's TEXT and SCAN stay).
 trap_text_built() {
   local w
   w=$(printf '%s\n' "$TEXT" | LC_ALL=C awk -v a="$1" -v b="$2" '{ s = s $0 "\n" } END { printf "%s", substr(s, a, b - a + 1) }')
@@ -3960,16 +3983,8 @@ cmd_word_built() {
       }')
   [ -n "$out" ] || return 1
   printf '%s\n' "$out" | grep -qx B && return 0
-  while IFS="$TAB" read -r t a b; do
+  while IFS="$TAB" read -r _ a b; do
     [ -n "$a" ] || continue
-    # A trap on any signals whose string is one single-quoted word: fixed
-    # text, read as a command of its own, as a ${ ...; } body is, so it
-    # passes when that runs no eval or trap on built text and no command
-    # word the shell builds (trap 'rm -f "$f"' EXIT INT TERM, issue 219).
-    if [ "$t" = T ]; then
-      trap_text_built "$a" "$b" && return 0
-      continue
-    fi
     word_splits "$a" "$b" && return 0
   done <<CWB_EOF
 $out
@@ -4047,14 +4062,17 @@ funsub_bodies() {
 # shell, as the word that holds it expands, so eval or trap on text the
 # shell builds there, or a command word the shell builds, can define a gh
 # function as well (X=${ $E "$Y"; }, PR 213 review). Each body is read as a
-# command of its own, through evals_built, cmd_word_built and this check.
+# command of its own, through evals_built, cmd_word_built, this check and
+# assigns_built_name, since a variable set there through a name the shell
+# builds may be PATH or GH_CONFIG_DIR (${ printf -v "PA${e}TH" ...; }, and
+# a single-quoted trap string, read the same way: PR 224 review).
 funsub_body_built() {
   TEXT=$(printf '%b' "$1")
   SCANNED=0
   SCAN=""
   ARGS_CUT_SET=0
   ARGS_CUT_DATA_SET=0
-  evals_built || cmd_word_built || funsub_built
+  evals_built || cmd_word_built || funsub_built || assigns_built_name
 }
 funsub_built() {
   local b
