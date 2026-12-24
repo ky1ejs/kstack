@@ -297,7 +297,7 @@ Any other workflow is the loop's to write. Weakening an existing check needs the
 **Script.** `harness/merge-gate.sh <pr>`, called by a pre-tool hook matching the merge command (`gh pr merge`) and the repo host's MCP merge tool.
 
 - **Claude Code, Codex, Cursor:** pre-tool hook on shell and MCP calls that runs the script and denies on any failure.
-- **Repo host (strongest):** a ruleset on main requiring status checks to pass (including `loop-review` from rule 3), branches to be up to date only where `require-up-to-date: yes`, and conversations to be resolved. That covers everything except "each follow-up exists in the tracker", "the head branch is the recorded one" and "acceptance checks pass", which stay with the agent or a CI job. With these set, no agent can merge around the gate, hooks or not.
+- **Repo host (strongest):** a ruleset on main requiring status checks to pass (including `loop-review` from rule 3), branches to be up to date only where `require-up-to-date: yes`, and conversations to be resolved. That covers everything except "each follow-up exists in the tracker", "each test failure a re-run cleared has been handed on", "the head branch is the recorded one" and "acceptance checks pass", which stay with the agent or a CI job. With these set, no agent can merge around the gate, hooks or not.
 
 ### 3. Parsed review verdict
 
