@@ -163,7 +163,16 @@ CRED_RE='(^|[^[:alnum:]_.])\.env(rc)?([.][[:alnum:]_-]+)?$|(^|/)\.env(rc)?([.][[
 # Key files: only for words that don't start with a dot, so jq paths such as
 # .data.key don't match.
 KEYFILE_RE='^[^.].*[[:alnum:]_-]\.(pem|p12|pfx|key)$'
-PROTECTED_RE='\.gitlab-ci\.yml|\.circleci(/|$)|\.buildkite(/|$)|\.claude/settings[^/]*\.json|\.codex(/|$)|\.cursor/hooks\.json|(^|/)loop/active$|(^|/)loop/.*GOAL\.md$|(^|/)gh/config\.yml$|(^|/)\.config/gh/?$|(^|/)gh/extensions(/|$)|(^|/)\.local/share/gh/?$|(^|/)\.config/?$|(^|/)\.local/share/?$'
+PROTECTED_RE='\.gitlab-ci\.yml|\.circleci(/|$)|\.buildkite(/|$)|\.claude/settings[^/]*\.json|\.codex(/|$)|\.cursor/hooks\.json|(^|/)loop/active$|(^|/)loop/.*GOAL\.md$'
+# gh's own config and data: its config.yml and extensions folder anywhere,
+# and the folders that hold them under the home folder (~, $HOME, ${HOME} or
+# its absolute path), XDG_CONFIG_HOME, XDG_DATA_HOME or GH_CONFIG_DIR, as a
+# command's words give them (issue 218). A command counts as writing one
+# only when the same segment writes (gh_config_writes), so a repo's own
+# .config folder, ls ~/.config/ beside an rm and sed -n of config.yml pass
+# (PR 222 review, round 3).
+HOME_RE=$(printf '%s' "${HOME:-}" | sed 's/[][\.*^$+?(){}|]/\\&/g')
+GH_CONFIG_RE='(^|/)gh/config\.yml$|(^|/)gh/extensions(/|$)|^(~|[$]HOME|[$][{]HOME[}]'"${HOME_RE:+|$HOME_RE}"')/\.(config|local/share)(/gh)?/?$|^[$][{]?XDG_(CONFIG|DATA)_HOME[}]?(/gh)?/?$|^[$][{]?GH_CONFIG_DIR[}]?(/|$)'
 
 is_credential_path() {
   local w
@@ -222,6 +231,21 @@ is_protected_path() {
   return 1
 }
 
+# is_gh_config_path <path>: the path is gh's config.yml, its extensions
+# folder or a folder that holds them (GH_CONFIG_RE).
+is_gh_config_path() { printf '%s' "$1" | grep -Eq -- "$GH_CONFIG_RE"; }
+# GH_CONFIG_CD: an earlier segment changed folder into gh's config or data.
+GH_CONFIG_CD=0
+# gh_config_writes <segment> <words>: the segment can write a file it names:
+# a write word other than sed or find (WRITE_WORDS_RE), sed -i, find with
+# -delete or -exec, or a redirect to a path GH_CONFIG_RE matches.
+gh_config_writes() {
+  has_word 'rm|rmdir|mv|cp|tee|truncate|ln|chmod|chown|install|dd|unlink|rsync|tar|unzip|cpio|patch|awk|perl|ruby|node|python[0-9.]*|checkout|restore|apply' "$2" && return 0
+  has_word sed "$2" && has_word '-[nrEsuz]*i.*|--in-place.*' "$2" && return 0
+  has_word find "$2" && has_word '-delete|-exec|-execdir|-ok|-okdir|-fprint.*|-fls' "$2" && return 0
+  printf '%s\n' "$1" | grep -oE '>+[|]?[[:space:]]*[^[:space:]<>]+' | sed -E 's/^>+[|]?[[:space:]]*//' | grep -Eq -- "$GH_CONFIG_RE"
+}
+
 # holds_run_state <path>: the path is the run's state or a folder above it.
 holds_run_state() {
   local a s
@@ -244,7 +268,7 @@ if [ -n "$PATHS" ]; then
     elif [ "$IS_READ" = 0 ]; then
       if [ "$IS_REVIEWER" = 1 ]; then
         al_add_reason "The cold reviewer only comments: no file writes ($p)."
-      elif is_protected_path "$p" || holds_run_state "$p"; then
+      elif is_protected_path "$p" || holds_run_state "$p" || is_gh_config_path "$p"; then
         al_add_reason "Protected file: $p (another CI system's config, agent hooks, or the run's GOAL.md, marker, run id or event log)."
       elif al_is_gate_path "$(abs_path "$p")"; then
         al_add_reason "Gate workflow: $p. It approves or gates the loop's PRs, so only the human changes it."
@@ -4943,6 +4967,23 @@ CRED_EOF
   for w in $(printf '%s\n' "$ws" | tr ',=' '\n\n' | grep -E -- "$PROTECTED_RE|GOAL\.md\$|active\$|run-id[^/]*\$|events[^/]*\.jsonl\$"); do
     is_protected_path "$w" && protected=1
   done
+  # gh's config and data count only where this segment writes, or, after a
+  # cd or pushd into one of their folders, where a later one writes anything
+  # (issue 218). Only a segment with text GH_CONFIG_RE can match is read,
+  # so a long command of other segments stays fast.
+  case "$ws" in
+    *gh/*|*.config*|*.local/share*|*XDG_*|*GH_CONFIG_DIR*)
+      # shellcheck disable=SC2020 # one character for one, on purpose
+      if printf '%s\n' "$ws" | tr ',=' '\n\n' | grep -Eq -- "$GH_CONFIG_RE"; then
+        has_word 'cd|pushd' "$ws" && GH_CONFIG_CD=1
+        if gh_config_writes "$seg" "$ws"; then
+          al_add_reason "A write to a protected file (a gate workflow, another CI system's config, agent hooks, gh's config.yml, or the run's GOAL.md, marker, run id or event log)."
+        fi
+      fi ;;
+  esac
+  if [ "$GH_CONFIG_CD" = 1 ] && ! has_word 'cd|pushd' "$ws" && GH_CONFIG_RE=. gh_config_writes "$seg" "$ws"; then
+    al_add_reason "A write to a protected file (a gate workflow, another CI system's config, agent hooks, gh's config.yml, or the run's GOAL.md, marker, run id or event log)."
+  fi
   # Words such as open(".github/workflows/x.yml","w") hold a path among
   # quotes and brackets: take the path-shaped part.
   for w in $(printf '%s\n' "$ws" | grep -oE -- "[^\"'(),;=\`]*\\.github[^\"'(),;=\`]*"); do

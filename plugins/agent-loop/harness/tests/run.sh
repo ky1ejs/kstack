@@ -3291,6 +3291,24 @@ hook_says "secret list after env --split-string= with a built name" "$built_name
 hook 0 "API file write after arithmetic that assigns a written-out name" "$(bash_in "x=\$(( y + 1 )); $pw" "$REPO" author)"
 hook 0 "API file write after let with a \$ after its =" "$(bash_in "let \"n = \$n + 1\"; $pw" "$REPO" author)"
 hook 0 "env -S with written-out names before gh" "$(bash_in "env -S \"FOO=bar\" gh pr view 3" "$REPO" author)"
+# PR 222 review, round 3: gh's config and data folders count only under the
+# home folder (~, $HOME, its absolute path), XDG_CONFIG_HOME, XDG_DATA_HOME
+# or GH_CONFIG_DIR, and only where the same segment writes, or a later one
+# after a cd into one of them: a repo's own .config folder, a read beside an
+# unrelated write, find without -delete or -exec and sed without -i pass.
+hook 0 "a repo's own .config folder removed, then tests" "$(bash_in "rm -rf .config && npm test" "$REPO" author)"
+hook 0 "a repo's .config template copied, then gh" "$(bash_in "cp -r templates/.config . && gh pr view 3" "$REPO" author)"
+hook 0 "a list of ~/.config beside an unrelated remove" "$(bash_in "ls ~/.config/ && rm -f tmp.txt" "$REPO" author)"
+hook 0 "find in ~/.config without -delete" "$(bash_in "find ~/.config -name '*.yml'" "$REPO" author)"
+hook 0 "sed -n of gh's config.yml" "$(bash_in "sed -n 1,5p ~/.config/gh/config.yml" "$REPO" author)"
+hook_says "the home .config folder removed" "gh's config.yml" "$(bash_in "rm -rf ~/.config" "$REPO" author)"
+hook_says "gh's data folder removed by its absolute path" "gh's config.yml" "$(bash_in "rm -rf $HOME/.local/share/gh" "$REPO" author)"
+hook_says "sed -i of gh's config.yml" "gh's config.yml" "$(bash_in "sed -i s/a/b/ ~/.config/gh/config.yml" "$REPO" author)"
+hook_says "find -delete in ~/.config" "gh's config.yml" "$(bash_in "find ~/.config -delete" "$REPO" author)"
+hook_says "a write after cd into gh's config folder" "gh's config.yml" "$(bash_in "cd ~/.config/gh && printf 'aliases:\\n' >> config.yml" "$REPO" author)"
+hook_says "a write to config.yml under GH_CONFIG_DIR" "gh's config.yml" "$(bash_in "echo a > \$GH_CONFIG_DIR/config.yml" "$REPO" author)"
+hook 0 "a read after cd into gh's config folder" "$(bash_in "cd ~/.config/gh && cat config.yml" "$REPO" author)"
+
 # PR 211 review, round 2: a gh word before the gh that runs, as an argument
 # to exec -a or env -u, doesn't hide gh's subcommand.
 hook_says "auto-merge after exec -a gh" "Auto-merge skips the merge gate" "$(bash_in "exec -a gh gh pr merge 3 --auto" "$REPO" author)"
