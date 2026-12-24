@@ -236,12 +236,67 @@ is_protected_path() {
 is_gh_config_path() { printf '%s' "$1" | grep -Eq -- "$GH_CONFIG_RE"; }
 # GH_CONFIG_CD: an earlier segment changed folder into gh's config or data.
 GH_CONFIG_CD=0
+# GH_HOME_CD: the last cd or pushd went to the home folder (cd, cd ~, cd
+# "$HOME"), so a relative .config or .local/share there is gh's parent.
+GH_HOME_CD=0
+# GH_CONFIG_VARS: NAME=value, one a line, for each name an earlier segment
+# set to a path under the home folder, XDG_CONFIG_HOME, XDG_DATA_HOME or
+# GH_CONFIG_DIR, or one with a gh folder in it (f=~/.config/gh/config.yml).
+GH_CONFIG_VARS=""
+GH_HOME_VAL_RE='^(~|[$]HOME|[$][{]HOME[}]|[$][{]?(XDG_CONFIG_HOME|XDG_DATA_HOME|GH_CONFIG_DIR)[}]?'"${HOME_RE:+|$HOME_RE}"')(/|$)|(^|/)gh(/|$)'
+# gh_config_seg <segment>: the segment as gh's folders are read in it: each
+# $NAME or ${NAME} from GH_CONFIG_VARS written as its value, and after a cd
+# to the home folder (GH_HOME_CD) each relative .config or .local/share
+# written under ~/, so printf ... >> "$f" and cd ~ && cp -r cfg/gh .config/
+# count (PR 222 review, round 4).
+gh_config_seg() {
+  printf '%s\n' "$1" | LC_ALL=C awk -v vars="$GH_CONFIG_VARS" '
+    BEGIN { n = split(vars, V, "\n") }
+    { s = $0
+      for (k = 1; k <= n; k++) {
+        e = index(V[k], "="); if (e < 2) continue
+        nm = substr(V[k], 1, e - 1); val = substr(V[k], e + 1); o = ""
+        while ((p = index(s, "$")) > 0) {
+          o = o substr(s, 1, p - 1); r = substr(s, p)
+          if (substr(r, 1, length(nm) + 3) == "${" nm "}") { o = o val; s = substr(r, length(nm) + 4); continue }
+          if (substr(r, 2, length(nm)) == nm && substr(r, length(nm) + 2, 1) !~ /[A-Za-z0-9_]/) { o = o val; s = substr(r, length(nm) + 2); continue }
+          o = o "$"; s = substr(r, 2)
+        }
+        s = o s
+      }
+      print s }' | if [ "$GH_HOME_CD" = 1 ]; then sed -E 's#(^|[[:space:]>])(\./)?\.(config|local/share)(/|[[:space:]]|$)#\1~/.\3\4#g'; else cat; fi
+}
+# gh_config_note <words>: after a segment's checks, the names it sets for
+# GH_CONFIG_VARS (a name set to any other value is dropped) and where a cd
+# or pushd in it goes (GH_HOME_CD).
+gh_config_note() {
+  local w nm d="" seen=0
+  case "$1" in *=*)
+    for w in $1; do
+      case "$w" in [A-Za-z_]*=*) ;; *) continue ;; esac
+      nm=${w%%=*}
+      case "$nm" in *[!A-Za-z0-9_]*) continue ;; esac
+      case "$NL$GH_CONFIG_VARS" in *"$NL$nm="*) GH_CONFIG_VARS=$(printf '%s\n' "$GH_CONFIG_VARS" | grep -v "^$nm=") ;; esac
+      case "${w#*=}" in
+        "~"*|'$'*|/*|*gh*) printf '%s\n' "${w#*=}" | grep -Eq -- "$GH_HOME_VAL_RE" && GH_CONFIG_VARS="$GH_CONFIG_VARS$NL$w" ;;
+      esac
+    done ;;
+  esac
+  case "$NL$1$NL" in *"${NL}cd$NL"*|*"${NL}pushd$NL"*) ;; *) return 0 ;; esac
+  for w in $1; do
+    if [ "$seen" = 1 ]; then case "$w" in -*) ;; *) d=$w; break ;; esac; fi
+    case "$w" in cd|pushd) seen=1 ;; esac
+  done
+  GH_HOME_CD=0
+  if [ -z "$d" ] || printf '%s\n' "$d" | grep -Eq -- '^(~|[$]HOME|[$][{]HOME[}]'"${HOME_RE:+|$HOME_RE}"')/?$'; then GH_HOME_CD=1; fi
+}
 # gh_config_writes <segment> <words>: the segment can write a file it names:
-# a write word other than sed or find (WRITE_WORDS_RE), sed -i, find with
-# -delete or -exec, or a redirect to a path GH_CONFIG_RE matches.
+# a write word other than sed or find (WRITE_WORDS_RE), sed -i or a sed
+# script word with a w or W command or an s///w flag (sed -n "w <path>"),
+# find with -delete or -exec, or a redirect to a path GH_CONFIG_RE matches.
 gh_config_writes() {
   has_word 'rm|rmdir|mv|cp|tee|truncate|ln|chmod|chown|install|dd|unlink|rsync|tar|unzip|cpio|patch|awk|perl|ruby|node|python[0-9.]*|checkout|restore|apply' "$2" && return 0
-  has_word sed "$2" && has_word '-[nrEsuz]*i.*|--in-place.*' "$2" && return 0
+  has_word sed "$2" && has_word '-[nrEsuz]*i.*|--in-place.*|[0-9$,~+]*[wW]|.*/[gpIiMme0-9]*[wW]|.*[}][wW]' "$2" && return 0
   has_word find "$2" && has_word '-delete|-exec|-execdir|-ok|-okdir|-fprint.*|-fls' "$2" && return 0
   printf '%s\n' "$1" | grep -oE '>+[|]?[[:space:]]*[^[:space:]<>]+' | sed -E 's/^>+[|]?[[:space:]]*//' | grep -Eq -- "$GH_CONFIG_RE"
 }
@@ -4950,7 +5005,7 @@ check_reviewer_places() {
 }
 
 check_segment() {
-  local seg=$1 ws w a sub="" skip=0 after=0 protected=0 holds=0
+  local seg=$1 ws w a sub="" skip=0 after=0 protected=0 holds=0 gseg gws
   check_time
   ws=$(words "$seg")
   # One grep per rule for the whole segment, so a long command stays fast.
@@ -4971,12 +5026,19 @@ CRED_EOF
   # cd or pushd into one of their folders, where a later one writes anything
   # (issue 218). Only a segment with text GH_CONFIG_RE can match is read,
   # so a long command of other segments stays fast.
-  case "$ws" in
+  # A name an earlier segment set to such a path, and a relative .config
+  # after a cd to the home folder, are read as the path (gh_config_seg).
+  gseg=$seg gws=$ws
+  if [ -n "$GH_CONFIG_VARS" ] || [ "$GH_HOME_CD" = 1 ]; then
+    gseg=$(gh_config_seg "$seg")
+    [ "$gseg" = "$seg" ] || gws=$(words "$gseg")
+  fi
+  case "$gws" in
     *gh/*|*.config*|*.local/share*|*XDG_*|*GH_CONFIG_DIR*)
       # shellcheck disable=SC2020 # one character for one, on purpose
-      if printf '%s\n' "$ws" | tr ',=' '\n\n' | grep -Eq -- "$GH_CONFIG_RE"; then
-        has_word 'cd|pushd' "$ws" && GH_CONFIG_CD=1
-        if gh_config_writes "$seg" "$ws"; then
+      if printf '%s\n' "$gws" | tr ',=' '\n\n' | grep -Eq -- "$GH_CONFIG_RE"; then
+        has_word 'cd|pushd' "$gws" && GH_CONFIG_CD=1
+        if gh_config_writes "$gseg" "$gws"; then
           al_add_reason "A write to a protected file (a gate workflow, another CI system's config, agent hooks, gh's config.yml, or the run's GOAL.md, marker, run id or event log)."
         fi
       fi ;;
@@ -4984,6 +5046,7 @@ CRED_EOF
   if [ "$GH_CONFIG_CD" = 1 ] && ! has_word 'cd|pushd' "$ws" && GH_CONFIG_RE=. gh_config_writes "$seg" "$ws"; then
     al_add_reason "A write to a protected file (a gate workflow, another CI system's config, agent hooks, gh's config.yml, or the run's GOAL.md, marker, run id or event log)."
   fi
+  gh_config_note "$ws"
   # Words such as open(".github/workflows/x.yml","w") hold a path among
   # quotes and brackets: take the path-shaped part.
   for w in $(printf '%s\n' "$ws" | grep -oE -- "[^\"'(),;=\`]*\\.github[^\"'(),;=\`]*"); do

@@ -3308,6 +3308,28 @@ hook_says "find -delete in ~/.config" "gh's config.yml" "$(bash_in "find ~/.conf
 hook_says "a write after cd into gh's config folder" "gh's config.yml" "$(bash_in "cd ~/.config/gh && printf 'aliases:\\n' >> config.yml" "$REPO" author)"
 hook_says "a write to config.yml under GH_CONFIG_DIR" "gh's config.yml" "$(bash_in "echo a > \$GH_CONFIG_DIR/config.yml" "$REPO" author)"
 hook 0 "a read after cd into gh's config folder" "$(bash_in "cd ~/.config/gh && cat config.yml" "$REPO" author)"
+# PR 222 review, round 4: a name an earlier segment sets to gh's config or
+# data path is read as that path where a later one writes through it, a cd
+# or pushd to the home folder makes a relative .config or .local/share
+# gh's parent until the next cd, and sed's w command writes. Reads through
+# such a name, and a later cd away from home, pass.
+hook_says "an append to gh's config.yml through a variable" "gh's config.yml" "$(bash_in "f=~/.config/gh/config.yml; printf 'aliases:\\n  w: api\\n' >> \"\$f\"" "$REPO" author)"
+hook_says "a tee -a to gh's config.yml through a variable" "gh's config.yml" "$(bash_in "f=~/.config/gh/config.yml; printf 'aliases:\\n  w: api\\n' | tee -a \"\$f\"" "$REPO" author)"
+hook_says "a copy into gh's extensions folder through a variable" "gh's config.yml" "$(bash_in 'D=~/.local/share/gh/extensions/gh-w; mkdir -p "$D" && cp x "$D/gh-w"' "$REPO" author)"
+hook_says "a copy into gh's config folder through \${H}" "gh's config.yml" "$(bash_in 'H=$HOME/.config/gh; cp x "${H}/config.yml"' "$REPO" author)"
+hook_says "a copy into .config after cd ~" "gh's config.yml" "$(bash_in "cd ~ && cp -r cfg/gh .config/" "$REPO" author)"
+hook_says "a copy into .config after a bare cd" "gh's config.yml" "$(bash_in "cd; cp -r cfg/gh .config/" "$REPO" author)"
+hook_says "sed's w command to gh's config.yml" "gh's config.yml" "$(bash_in "sed -n \"w \$HOME/.config/gh/config.yml\" aliases.yml" "$REPO" author)"
+hook_says "sed's s///w flag to gh's config.yml" "gh's config.yml" "$(bash_in "sed -n 's/a/b/w ~/.config/gh/config.yml' x" "$REPO" author)"
+hook 0 "a read of gh's config.yml through a variable" "$(bash_in 'f=~/.config/gh/config.yml; cat "$f"' "$REPO" author)"
+hook 0 "an append through a variable set again to another file" "$(bash_in 'f=~/.config/gh/config.yml; f=/tmp/x.yml; printf a >> "$f"' "$REPO" author)"
+hook 0 "a list of ~/.config through a variable beside an unrelated remove" "$(bash_in 'D=~/.config; ls "$D"; rm -f tmp.txt' "$REPO" author)"
+hook 0 "a repo's .config removed after cd ~ and a cd back" "$(bash_in "cd ~ && ls .config && cd src/repo && rm -rf .config" "$REPO" author)"
+hook 0 "a repo's .config removed after cd into the repo" "$(bash_in "cd ~/src/repo && rm -rf .config" "$REPO" author)"
+hook 0 "a copy into .config after cd /tmp" "$(bash_in "cd /tmp && cp -r cfg/gh .config/" "$REPO" author)"
+hook 0 "tests after a bare cd" "$(bash_in "cd && npm test" "$REPO" author)"
+hook 0 "sed -n with a print command on gh's config.yml" "$(bash_in "sed -n '/x/p' ~/.config/gh/config.yml" "$REPO" author)"
+hook 0 "sed of gh's config.yml to another file" "$(bash_in "sed 's/a/b/' ~/.config/gh/config.yml > /tmp/out.yml" "$REPO" author)"
 
 # PR 211 review, round 2: a gh word before the gh that runs, as an argument
 # to exec -a or env -u, doesn't hide gh's subcommand.
