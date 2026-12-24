@@ -3843,9 +3843,11 @@ assigns_built_name() {
 # which can define a gh function from a file the hook never reads (issue 205),
 # or mapfile or readarray with -C, which runs its callback in this shell for
 # the lines it reads, so mapfile -C eval -c 1 a < x.sh runs x.sh as source
-# does (PR 224 review).
+# does (PR 224 review). -C counts as its own word or after only -t in a
+# cluster, since every other option of theirs takes a value, so -dC sets
+# the delimiter to C (PR 224 review, round 3).
 sources_code() {
-  cmd_heads | grep -Eq '^(\.|source)( |$)|^(mapfile|readarray)( [^ ]*)* -[A-Za-z]*C'
+  cmd_heads | grep -Eq '^(\.|source)( |$)|^(mapfile|readarray)( [^ ]*)* -t*C'
 }
 
 # evals_built: the command runs eval or trap on text the shell builds: a

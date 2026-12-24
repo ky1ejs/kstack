@@ -3545,6 +3545,12 @@ hook_says "API file write after mapfile -C eval" "$sources" "$(bash_in "mapfile 
 hook_says "API file write after readarray with a quoted -C callback" "$sources" "$(bash_in "readarray -t -C 'eval' -c 1 a < x.sh; $pw" "$REPO" author)"
 hook_says "API file write after a single-quoted DEBUG trap with mapfile -C" "$sources" "$(bash_in "trap 'mapfile -C eval -c 1 a < x.sh' DEBUG; $pw" "$REPO" author)"
 hook 0 "API file write after mapfile without -C" "$(bash_in "mapfile -t lines < x.txt; $pw" "$REPO" author)"
+# PR 224 review, round 3: -C after a value-taking option in a cluster is
+# that option's value (-dC sets the delimiter to C).
+hook 0 "mapfile with C as its delimiter" "$(bash_in "mapfile -dC a < x" "$REPO" author)"
+hook 0 "API file write after mapfile with C as its delimiter" "$(bash_in "mapfile -dC a < x; $pw" "$REPO" author)"
+hook 0 "API file write after readarray -tdC" "$(bash_in "readarray -tdC a < x; $pw" "$REPO" author)"
+hook_says "API file write after mapfile -tC eval" "$sources" "$(bash_in "mapfile -tC eval -c 1 a < x.sh; $pw" "$REPO" author)"
 # PR 211 review, round 2: a gh word before the gh that runs, as an argument
 # to exec -a or env -u, doesn't hide gh's subcommand.
 hook_says "auto-merge after exec -a gh" "Auto-merge skips the merge gate" "$(bash_in "exec -a gh gh pr merge 3 --auto" "$REPO" author)"
