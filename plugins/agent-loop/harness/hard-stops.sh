@@ -571,6 +571,21 @@ gh_sub_built() {
   esac
 }
 
+# gh_next_word <segment>: the word right after the first gh word (gh_word).
+gh_next_word() {
+  local w seen=0
+  for w in $(words "$1"); do
+    if [ "$seen" = 1 ]; then printf '%s' "$w"; return; fi
+    gh_word "$w" && seen=1
+  done
+}
+# gh_group_guarded <word>: the word is a gh command group the checks guard,
+# as WORD_AWK's ghgroup reads it.
+gh_group_guarded() {
+  case "$1" in alias|extension|extensions|ext|pr|repo|secret|variable|ruleset|workflow|run|cache|api) return 0 ;; esac
+  return 1
+}
+
 # gh_api_parts <segment>: sets API_METHOD and API_ENDPOINT.
 gh_api_parts() {
   local w skip=0 seen=0 method="" input=0
@@ -2299,9 +2314,17 @@ check_gh() {
     # A built word that is only an argument to another command (cp "$a"
     # "$b") is read as gh only for what its next words name (issue 216).
     [ "$BUILT_GH" = 2 ] && return
+    # Read as gh, the word right after the command word is gh's command
+    # group, and only for a group the checks guard is its next word the
+    # subcommand, so "$PYTHON" x.py "$f" and "$CC" -o out "$SRC" pass
+    # (PR 221 review, round 3).
     if [ "$BUILT_GH" = 1 ]; then
-      BUILT_SUB=1
-      al_add_reason "A command whose command word and next word the shell both build (G=gh; A=api; \$G \$A ..., \"\$P\" \"\$f\"): the first may be gh and the second any gh command, so the hard stops can't read what runs. Write the command word out (gh api ..., python3 \"\$f\")."
+      w=$(gh_next_word "$seg")
+      n=${sub#"$w"}; n=${n# }
+      if gh_sub_built "$w" || { [ "$w" = "${sub%% *}" ] && [ -n "$n" ] && gh_group_guarded "$w" && gh_sub_built "$n"; }; then
+        BUILT_SUB=1
+        al_add_reason "A command whose command word and next word the shell both build (G=gh; A=api; \$G \$A ..., \"\$P\" \"\$f\"), or whose command word may be gh and is followed by a gh command group and a subcommand the shell builds (\$G pr \$X): the first may be gh and the rest any gh command, so the hard stops can't read what runs. Write the command word out (gh api ..., python3 \"\$f\")."
+      fi
       return
     fi
     al_add_reason "A gh command whose subcommand the shell builds (gh {api,}, gh \$(echo api), gh \$X, a pattern such as ap? or backticks), so the hard stops can't read which gh command runs. Write it out: gh api ..., gh pr ..."
@@ -2482,7 +2505,9 @@ CHECKED_GH=$NL
 # a brace expansion or a pattern) and its value isn't a literal the command
 # sets (U lines), it may hold gh's command group and subcommand too
 # (G=$(echo gh secret); $G set FOO, a=(gh secret); "${a[@]}" set FOO), so it
-# is refused. A built word that may be gh anywhere else in a command (find .
+# is read as gh with each guarded group its text or a value the command
+# gives it names (check_built_split), and $PYTHON -m pytest passes. A built
+# word that may be gh anywhere else in a command (find .
 # -exec $G secret set {} +, sudo cp $G secret set ...) is read as gh only for
 # a command group its next words name (K lines), as the literal check reads
 # every gh word (check_built_gh's argument mode). This is best-effort: an
@@ -2496,12 +2521,12 @@ CHECKED_GH=$NL
 # hook reads as eval on built text, not as a command word.
 # shellcheck disable=SC2016 # awk program, not shell
 check_scanned_gh() {
-  local tag seg a b
-  while IFS=$TAB read -r tag seg a b; do
+  local tag seg a b nm w s t
+  while IFS=$TAB read -r tag seg a b nm w s t; do
     [ -n "$seg" ] || continue
     case "$tag" in
       T) BUILT_TOP="$BUILT_TOP$seg$NL"; continue ;;
-      U) if [ "$b" = 1 ] || [ "$seg" = - ] || word_splits "$seg" "$a"; then built_split_reason; fi; continue ;;
+      U) if [ "$b" = 1 ] || [ "$seg" = - ] || word_splits "$seg" "$a"; then check_built_split "${nm#:}" "${w#:}" "${s#:}" "${t#:}"; fi; continue ;;
       B) check_built_gh 1 "$seg"; continue ;;
       K) check_built_gh 2 "$seg"; continue ;;
     esac
@@ -2553,7 +2578,7 @@ $(scan_lines "$SCAN_UNESC$SCAN_CMDWORD_AWK$WORD_AWK"'
           w = wv[id, c]; kd = kind[id, c]; nm = varname(w)
           if (kd == "B") {
             print "B\t" substr(s " gh" t, 2)
-            if (!known(nm) || splitsat(w)) print "U\t" (((id, c) in es) ? es[id, c] : "-\t-") "\t" splitsat(w)
+            if (!known(nm) || splitsat(w)) print "U\t" (((id, c) in es) ? es[id, c] : "-\t-") "\t" splitsat(w) "\t:" untab(uname(w)) "\t:" untab(w) "\t:" untab(s) "\t:" untab(t)
           } else if (ghgroup(t)) print "K\t" substr(s " gh" t, 2)
           for (y = 1; nm != "" && y <= an[nm]; y++) {
             v = av[nm, y]; sub(/^[[:space:]]+/, "", v)
@@ -2576,8 +2601,9 @@ BUILT_SUB=0
 BUILT_TOP=""
 # check_built_gh <mode> <segment>: check_gh on a command with a word the
 # shell builds read as gh (issue 216). Mode 1: the word is the command word
-# or runs as one (after env, nohup, timeout...), so a built word after it
-# can be any gh command and is refused. Mode 2: the word is another
+# or runs as one (after env, nohup, timeout...), so a built word right after
+# it, or after a guarded command group right after it, can be any gh
+# command and is refused. Mode 2: the word is another
 # command's argument, so only what its next words name counts. Any reason
 # it gives comes with one that says why the command was read as gh.
 # CHECKED_GH is left as it was, so a plain gh api call isn't skipped for
@@ -2591,10 +2617,91 @@ check_built_gh() {
     al_add_reason "A command word the shell builds (G=gh; \$G ..., \$(echo gh) ..., \${G:-gh} ..., also after env, nohup, timeout, xargs or sudo) is read as gh, since that word may be gh. Write gh out (gh pr merge <number>, gh api ...), so the hard stops read the command that runs."
   fi
 }
+# check_built_split <name> <word> <before> <after>: a built command word that
+# may be gh splits into more words and has a value the command doesn't set
+# as plain text (U lines), so it may hold gh's command group and subcommand
+# too (G=$(echo gh secret); $G set FOO, a=(gh secret); "${a[@]}" set FOO).
+# The B line read it as gh with its next words; here each gh command group
+# the checks guard that the word itself or a value the command gives it
+# names (built_value_runs) is read in as well, with the words after that
+# group in the same text, as check_built_gh's mode 1. A word whose text and
+# values name no such group is left to the B line, so $PYTHON -m pytest and
+# a commit message line that starts with $EDITOR pass (PR 221 review, round
+# 3). A value the command can't show, such as one read from a file or set
+# before the command, isn't read: best-effort (decision 0054).
+check_built_split() {
+  local run before=$AL_REASONS
+  while IFS= read -r run; do
+    [ -n "$run" ] || continue
+    check_built_gh 1 "$3 gh $run$4"
+  done <<CBS_EOF
+$(built_value_runs "$1" "$2")
+CBS_EOF
+  [ "$AL_REASONS" = "$before" ] || built_split_reason
+}
+# built_value_runs <name> <word>: for each gh command group the checks guard
+# (gh_group_guarded) named in the word's own text or in a value the command
+# gives the variable it names, that group and the words after it there, one
+# a line. Values are read from TEXT: each NAME= or NAME+= at the start of a
+# word, its value to the end of that word with quotes, $( ) and ( ) kept
+# (G=$(echo gh secret), a=(gh secret), export X='gh secret'), and for $@
+# or $*, the words of each set command (set -- gh secret).
+# shellcheck disable=SC2016 # awk program, not shell
+built_value_runs() {
+  printf '%s\n' "$TEXT" | LC_ALL=C awk -v nm="$1" -v w="$2" '
+    function runs(text,   n, tk, k, j, r) {
+      n = split(text, tk, /[^A-Za-z0-9_-]+/)
+      for (k = 1; k <= n; k++) {
+        if (tk[k] !~ /^(alias|extensions?|ext|pr|repo|secret|variable|ruleset|workflow|run|cache|api)$/) continue
+        r = ""; for (j = k; j <= n; j++) if (tk[j] != "") r = r " " tk[j]
+        if (!(r in seen)) { seen[r] = 1; print substr(r, 2) }
+      }
+    }
+    # val(p, cmd): the text from p to the end of its word (cmd: of its
+    # command), with quotes, $( ) and ( ) read as the shell nests them.
+    function val(p, cmd,   o, c, d, st) {
+      o = ""; d = 0
+      for (; p <= L; p++) {
+        c = substr(s, p, 1); st = d ? S[d] : ""
+        if (st == "\047") { if (c == "\047") d--; o = o c; continue }
+        if (c == "\\") { o = o c substr(s, p + 1, 1); p++; continue }
+        if (st == "\"") {
+          if (c == "\"") d--
+          else if (c == "$" && substr(s, p + 1, 1) == "(") { S[++d] = "("; o = o c; c = "("; p++ }
+          o = o c; continue
+        }
+        if (c == "\047" || c == "\"" || c == "(") S[++d] = c
+        else if (c == ")") { if (!d) break; d-- }
+        else if (!d && (c ~ /[;&|<>\n]/ || (!cmd && c ~ /[ \t]/))) break
+        o = o c
+      }
+      return o
+    }
+    { s = s $0 "\n" }
+    END {
+      L = length(s); runs(w)
+      if (nm == "") exit
+      if (nm == "@" || nm == "*") { k = "set"; e = "[ \t]" } else { k = nm; e = "[+]?=" }
+      for (p = 1; p <= L; p++) {
+        if (substr(s, p, length(k)) != k) continue
+        if (p > 1 && substr(s, p - 1, 1) !~ /[ \t\n;&|(`{\047"]/) continue
+        rest = substr(s, p + length(k))
+        if (!match(rest, "^" e)) continue
+        runs(val(p + length(k) + RLENGTH, nm == "@" || nm == "*"))
+      }
+    }'
+}
+# built_cut_reason: the reason for a command word that a $( ) or backticks
+# build inside a string the shell runs (bash -c, eval, trap), which the
+# segments cut, so the words it makes can't be read.
+built_cut_reason() {
+  al_add_reason "A command word a \$( ) or backticks build inside a string the shell runs (bash -c '\$(echo gh) secret set ...', eval or trap): it may be gh and hold gh's command group and subcommand, and the hard stops can't read the words it makes. Write the command out."
+}
 # built_split_reason: the reason for a built command word that may be gh,
-# splits into more words and has a value the command doesn't set.
+# splits into more words and has a value the command sets to text that
+# names a gh command group.
 built_split_reason() {
-  al_add_reason "A command word the shell builds that may be gh and splits into more words (\$G or \$(echo gh) unquoted, \"\$@\", \"\${a[@]}\", a brace expansion or a pattern), with a value the command doesn't set as plain text: it may hold gh's command group and subcommand too (G=\$(echo gh secret); \$G set ...). Quote the word (\"\$EDITOR\" notes.md), set it in the command (G=gh), or write the command out."
+  al_add_reason "A command word the shell builds that may be gh and splits into more words (\$G or \$(echo gh) unquoted, \"\$@\", \"\${a[@]}\", a brace expansion or a pattern), with a value that names a gh command group (G=\$(echo gh secret); \$G set ..., a=(gh secret); \"\${a[@]}\" set ...), is read as gh with that group, since it may hold gh's command group and subcommand. Write the gh command out."
 }
 
 # built_gh_segments: each command, read as segments from the gh_args_cut
@@ -2608,8 +2715,9 @@ built_split_reason() {
 # set ...', bash -c '$0 ...' gh: PR 221 review), as B lines; a value read
 # from the segments' own NAME=value words only when a segment holds nothing
 # else, since quotes are out (G='gh secret' reads as G=gh secret); and, for
-# such a word whose value isn't read, a U line with the word, its next word
-# and the segment, which check_segments_built refuses unless
+# such a word whose value isn't read, a U line with the word, its next word,
+# the segment, the word's variable name, the word, and the words before and
+# after it, which check_segments_built reads with check_built_split unless
 # check_scanned_gh read that word (BUILT_TOP) or the segment
 # is only a gh command's data (a body line of gh pr comment <<EOF). Any
 # other built word that may be gh, as K lines. A redirect and its target
@@ -2651,7 +2759,7 @@ built_gh_segments() {
             nm = varname($k)
             if (kd == "B") {
               print "B\t" substr(s " gh" t, 2)
-              if (!known(nm) || splitsat($k)) print "U\t" segkey($k, $(k + 1)) "\t" L[j]
+              if (!known(nm) || splitsat($k)) print "U\t" segkey($k, $(k + 1)) "\t" L[j] "\t:" uname($k) "\t:" $k "\t:" s "\t:" t
             } else if (ghgroup(t)) print "K\t" substr(s " gh" t, 2)
             for (y = 1; known(nm) && y <= an[nm]; y++) {
               v = av[nm, y]; split(v, vw, " ")
@@ -2668,22 +2776,30 @@ built_gh_segments() {
 }
 
 # check_segments_built: the checks on built_gh_segments' lines. A U line
-# counts when the word is not one check_scanned_gh read (BUILT_TOP), and
-# only when its segment is code, not only a gh command's data or text cat
-# prints: one of the segments of gh_args_cut's code text with the bodies of
-# quoted heredocs to a plain cat cut (cat_bodies_cut: git commit -m "$(cat
-# <<'EOF' with a line that starts with $HOME), read once (CODE_SEGS).
+# is read (check_built_split) when the word is not one check_scanned_gh
+# read (BUILT_TOP), and only when its segment is code, not only a gh
+# command's data or text cat prints: one of the segments of gh_args_cut's
+# code text with the bodies of quoted heredocs to a plain cat cut
+# (cat_bodies_cut: git commit -m "$(cat <<'EOF' with a line that starts with
+# $HOME), read once (CODE_SEGS). A $( ) or backticks cut at the segment's
+# end (bash -c '$(echo gh) secret set ...') hide both the words it makes and
+# the words after it, so that one is refused (built_cut_reason).
 CODE_SEGS=""
 check_segments_built() {
-  local tag seg line
-  while IFS=$TAB read -r tag seg line; do
+  local tag seg line nm w s t
+  while IFS=$TAB read -r tag seg line nm w s t; do
     [ -n "$seg" ] || continue
     case "$tag" in
       B) check_built_gh 1 "$seg" ;;
       K) check_built_gh 2 "$seg" ;;
       U) case "$NL$BUILT_TOP" in *"$NL$seg$NL"*) continue ;; esac
          [ -n "$CODE_SEGS" ] || CODE_SEGS="$NL$(segments "$(gh_args_cut code | cat_bodies_cut | ticks_as_subst)")$NL"
-         case "$CODE_SEGS" in *"$NL$line$NL"*) built_split_reason ;; esac ;;
+         case "$CODE_SEGS" in *"$NL$line$NL"*) ;; *) continue ;; esac
+         # A $( ) or backticks at the end of a segment were cut there, so
+         # neither what it prints nor the words after it can be read
+         # (bash -c '$(echo gh) secret set ...').
+         w=${w#:}
+         if [ "${w%\$}" != "$w" ]; then built_cut_reason; else check_built_split "${nm#:}" "$w" "${s#:}" "${t#:}"; fi ;;
     esac
   done <<CSB_EOF
 $(built_gh_segments)
@@ -3134,6 +3250,9 @@ function cmdword(v, list) {
 #   splitsat(v): the word holds an expansion that splits even in double
 #     quotes: $@, ${@...}, ${a[@]...}, ${!a@}.
 #   varname(v): NAME when the word is $NAME or ${NAME}, else empty.
+#   uname(v): the name of the variable the word starts with: NAME for
+#     $NAME, ${NAME...} or ${NAME[@]}, @ for $@ and * for $*, else empty.
+#   untab(v): v with each tab a space, for a tab-separated line.
 #   assign(v): reads a NAME=value word into av[NAME, n] (an[NAME] of them);
 #     unk[NAME] when one adds to it (+=) or its value holds a $ or backtick.
 #   known(nm): every value the text gives NAME is one of av's, read as
@@ -3174,6 +3293,8 @@ function lastlit(v,   k, t) {
 }
 function maygh(v,   t) { t = lastlit(v); return t == "" || t == "h" || t == "gh" || t ~ /\/gh$/ }
 function splitsat(v) { return v ~ /[$]@|[$][{]!?(@|[A-Za-z_][A-Za-z0-9_]*([[]@[]]|@))/ }
+function uname(v) { if (!match(v, /^[$][{]?[!#]?(@|[*]|[A-Za-z_][A-Za-z0-9_]*)/)) return ""; v = substr(v, 1, RLENGTH); gsub(/[^A-Za-z0-9_@*]/, "", v); return v }
+function untab(v) { gsub(/\t/, " ", v); return v }
 function varname(v) { if (v !~ /^[$]([A-Za-z_][A-Za-z0-9_]*|[{][A-Za-z_][A-Za-z0-9_]*[}])$/) return ""; gsub(/[${}]/, "", v); return v }
 function assign(v,   k, nm) {
   k = index(v, "="); nm = substr(v, 1, k - 1)

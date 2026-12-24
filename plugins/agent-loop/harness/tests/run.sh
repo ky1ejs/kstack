@@ -2965,19 +2965,19 @@ fix: x
 EOF
 )\"" "$REPO" author)"
 # PR 221 review: a built word that may be gh splits into more words and has
-# a value the command doesn't set, so it may hold gh's command group and
-# subcommand too; such a word after env, nohup, timeout, xargs, exec -a or
-# sudo, or first in a bash -c string, is read as gh; $@ may be gh; xargs
-# before gh may add its subcommand; a built word elsewhere is read as gh for
-# the group its next words name; and a heredoc is data only for cat.
+# a value the command doesn't set as plain text, so it may hold gh's command
+# group and subcommand too: it is read as gh with each guarded group its own
+# text or a value the command gives it names (round 3); such a word after
+# env, nohup, timeout, xargs, exec -a or sudo, or first in a bash -c string,
+# is read as gh; $@ may be gh; xargs before gh may add its subcommand; a
+# built word elsewhere is read as gh for the group its next words name; and
+# a heredoc is data only for cat.
 splits="splits into more words"
-hook_says "an editor from an unquoted variable" "$splits" "$(bash_in '$EDITOR notes.md' "$REPO" author)"
-hook_says "a read through gh from an unquoted \$(echo gh)" "$splits" "$(bash_in '$(echo gh) pr view 3' "$REPO" author)"
+cut="build inside a string the shell runs"
 hook_says "secret set through \$(echo gh secret)" "$splits" "$(bash_in 'G=$(echo gh secret); $G set FOO -b x' "$REPO" author)"
 hook_says "secret set through an array" "$splits" "$(bash_in 'a=(gh secret); ${a[@]} set FOO -b x' "$REPO" author)"
 hook_says "secret set through a quoted array" "$splits" "$(bash_in 'a=(gh secret); "${a[@]}" set FOO -b x' "$REPO" author)"
 hook_says "secret set through a variable added to" "$splits" "$(bash_in 'G=gh; G+=" secret"; $G set FOO -b x' "$REPO" author)"
-hook_says "secret set through a variable read" "$splits" "$(bash_in 'G=gh; read G; $G set FOO -b x' "$REPO" author)"
 hook_says "secret set through a variable after env" "Repo settings, rules and secrets" "$(bash_in 'G=gh; env $G secret set FOO -b x' "$REPO" author)"
 hook_says "secret set through a variable after nohup" "Repo settings, rules and secrets" "$(bash_in 'G=gh; nohup $G secret set FOO -b x' "$REPO" author)"
 hook_says "secret set through a variable after timeout" "Repo settings, rules and secrets" "$(bash_in 'G=gh; timeout 5 $G secret set FOO -b x' "$REPO" author)"
@@ -2990,7 +2990,7 @@ hook 0 "gh pr view after xargs" "$(bash_in 'ls | xargs gh pr view' "$REPO" autho
 hook_says "secret set through an exported variable in bash -c" "Repo settings, rules and secrets" "$(bash_in "export X=gh; bash -c '\$X secret set FOO -b x'" "$REPO" author)"
 hook_says "secret set through \$0 in bash -c" "Repo settings, rules and secrets" "$(bash_in "bash -c '\$0 secret set FOO -b x' gh" "$REPO" author)"
 hook_says "secret set through an exported variable that holds gh secret in bash -c" "$splits" "$(bash_in "export X='gh secret'; bash -c '\$X set FOO -b x'" "$REPO" author)"
-hook_says "secret set through backticks in bash -c" "$splits" "$(bash_in "bash -c '\`echo gh\` secret set FOO -b x'" "$REPO" author)"
+hook_says "secret set through backticks in bash -c" "$cut" "$(bash_in "bash -c '\`echo gh\` secret set FOO -b x'" "$REPO" author)"
 hook 0 "a read through gh from quoted backticks" "$(bash_in '"`echo gh`" pr view 3' "$REPO" author)"
 hook 0 "a commit message from a quoted heredoc with a line that starts with \$HOME" "$(bash_in "git commit -m \"\$(cat <<'EOF'
 fix: x
@@ -3000,8 +3000,8 @@ EOF
 )\"" "$REPO" author)"
 hook 0 "eval of a \$( )" "$(bash_in 'eval "$(ssh-agent -s)"' "$REPO" author)"
 hook 0 "bash -c with a quoted variable" "$(bash_in 'bash -c "$CMD"' "$REPO" author)"
-hook_says "secret set through a variable that holds gh secret in an eval string" "$splits" "$(bash_in "eval '\$X set FOO -b x'" "$REPO" author)"
-hook_says "secret set through \$(echo gh) in bash -c" "$splits" "$(bash_in "bash -c '\$(echo gh) secret set FOO -b x'" "$REPO" author)"
+hook_says "secret set through a variable that holds gh secret in an eval string" "$splits" "$(bash_in "X='gh secret'; eval '\$X set FOO -b x'" "$REPO" author)"
+hook_says "secret set through \$(echo gh) in bash -c" "$cut" "$(bash_in "bash -c '\$(echo gh) secret set FOO -b x'" "$REPO" author)"
 hook_says "secret set through \$@" "Repo settings, rules and secrets" "$(bash_in 'set -- gh; $@ secret set FOO -b x' "$REPO" author)"
 hook_says "auto-merge through a quoted \$@" "Auto-merge skips the merge gate" "$(bash_in 'set -- gh; "$@" pr merge 3 --auto' "$REPO" author)"
 hook_says "secret set through \$@ that holds gh secret" "$splits" "$(bash_in 'set -- gh secret; $@ set FOO -b x' "$REPO" author)"
@@ -3024,7 +3024,7 @@ hook_says "secret set through a variable in a quoted heredoc from \$(cat) to bas
 \$X set FOO -b x
 X
 )\"" "$REPO" author)"
-hook_says "secret set through a variable in a quoted heredoc from \$(cat) to eval" "$splits" "$(bash_in "eval \"\$(cat <<'X'
+hook_says "secret set through a variable in a quoted heredoc from \$(cat) to eval" "$splits" "$(bash_in "X='gh secret'; eval \"\$(cat <<'X'
 \$X set FOO -b x
 X
 )\"" "$REPO" author)"
@@ -3108,6 +3108,38 @@ hook_says "secret set through a variable in a heredoc to cat written to a file t
 \$G secret set FOO -b x
 EOF
 chmod +x x.sh; ./x.sh" "$REPO" author)"
+# PR 221 review, round 3: a command word the shell builds that splits, with
+# a value the command doesn't set, is read as gh with its next words and
+# with each guarded gh command group its own text or a value the command
+# gives it names, so one that names none passes; read as gh, only the word
+# right after the command word is gh's command group, and only after a
+# guarded group is the next word its subcommand (decision 0054). Beside a
+# contents write, such a command word still meets the older rule that it
+# may be eval, source or hash, and no other.
+for c in '$EDITOR notes.md' '$(echo gh) pr view 3' '$PYTHON -m pytest' '${PYTHON:-python3} -m pytest' '$MAKE -j4' 'time $PYTHON x.py' \
+  'for f in tests/*.sh; do $f; done' 'cmd=(npm test); "${cmd[@]}"' '"$PYTHON" x.py "$f"' '"$PYTHON" -m pytest "$T"' '"$CC" -o out "$SRC"' '"$EDITOR" notes.md "$f"'; do
+  hook 0 "an ordinary command word the shell builds: $c" "$(bash_in "$c" "$REPO" author)"
+  hook_says "API file write after an ordinary command word the shell builds: $c" "$built_word" "$(bash_in "$c; $pw" "$REPO" author)" "may be gh"
+done
+msg_body="git commit -F - <<'EOF'
+fix: quote \$EDITOR
+\$EDITOR notes.md was refused
+EOF"
+notes_body="tee notes.md <<'EOF'
+\$PYTHON -m pytest
+EOF"
+hook 0 "a commit message from a heredoc with a line that starts with a variable" "$(bash_in "$msg_body" "$REPO" author)"
+hook 0 "API file write after a commit message from a heredoc with a line that starts with a variable" "$(bash_in "$msg_body
+$pw" "$REPO" author)"
+hook 0 "a heredoc to tee with a line that starts with a variable" "$(bash_in "$notes_body" "$REPO" author)"
+hook 0 "API file write after a heredoc to tee with a line that starts with a variable" "$(bash_in "$notes_body
+$pw" "$REPO" author)"
+hook_says "auto-merge through a variable set from \$(echo gh pr)" "Auto-merge skips the merge gate" "$(bash_in 'G=$(echo gh pr); $G merge 3 --auto' "$REPO" author)"
+hook_says "secret set through \$(echo gh secret) as the command word" "Repo settings, rules and secrets" "$(bash_in '$(echo gh secret) set FOO -b x' "$REPO" author)"
+hook_says "secret set through a default that holds gh secret" "Repo settings, rules and secrets" "$(bash_in '${G:-gh secret} set FOO -b x' "$REPO" author)"
+hook_says "a variable set from \$(echo gh secret), then a built subcommand" "command word and next word the shell both build" "$(bash_in 'G=$(echo gh secret); $G "$X"' "$REPO" author)"
+hook_says "a built command word, then a guarded group and a built subcommand" "command word and next word the shell both build" "$(bash_in 'G=gh; $G pr $X' "$REPO" author)"
+
 # PR 211 review, round 2: a gh word before the gh that runs, as an argument
 # to exec -a or env -u, doesn't hide gh's subcommand.
 hook_says "auto-merge after exec -a gh" "Auto-merge skips the merge gate" "$(bash_in "exec -a gh gh pr merge 3 --auto" "$REPO" author)"
