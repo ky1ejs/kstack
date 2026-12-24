@@ -3015,35 +3015,19 @@ EOF
 hook_says "secret set through a variable in a heredoc to awk system" "Repo settings, rules and secrets" "$(bash_in "awk '{system(\$0)}' <<'EOF'
 \$G secret set FOO -b x
 EOF" "$REPO" author)"
-# Issue 216, after PR 221's review: a built word that may be gh, splits and
-# has a value the command doesn't set is refused as an argument of a command
-# that may run its arguments (any command but gh, echo, printf, test, grep,
-# git log and the like), first in a double-quoted string of more words, or
-# anywhere in an eval, trap or bash -c string; and a heredoc in a $(cat ...)
-# given to such a command is code.
-argrun="is an argument of a command that may run it"
-hook_says "secret set through a variable that holds gh secret after parallel" "$argrun" "$(bash_in 'G=$(echo gh secret); parallel $G set ::: FOO' "$REPO" author)"
-hook_says "secret set through a variable that holds gh secret after ssh" "$argrun" "$(bash_in 'G=$(echo gh secret); ssh host $G set FOO' "$REPO" author)"
-hook_says "secret set through a variable that holds gh secret in a string to su -c" "$argrun" "$(bash_in 'G=$(echo gh secret); su -c "$G set FOO"' "$REPO" author)"
-hook_says "secret set through a variable that holds gh secret in a string to script -c" "$argrun" "$(bash_in 'G=$(echo gh secret); script -c "$G set FOO" /dev/null' "$REPO" author)"
-hook_says "secret set through \$(echo gh secret) in a string to ssh" "$argrun" "$(bash_in 'ssh host "$(echo gh secret) set FOO"' "$REPO" author)"
-hook_says "secret set through a variable after parallel inside \$( )" "$argrun" "$(bash_in 'x=$(G=$(echo gh secret); parallel $G set ::: FOO)' "$REPO" author)"
-hook_says "secret set through a variable after parallel in a bash -c string" "$argrun" "$(bash_in "bash -c 'parallel \$G set ::: FOO'" "$REPO" author)"
-hook_says "secret set through a variable after parallel in an eval string" "$argrun" "$(bash_in "eval 'parallel \$G set ::: FOO'" "$REPO" author)"
-hook_says "secret set through a variable after git bisect run" "$argrun" "$(bash_in 'G=$(echo gh secret); git bisect run $G set FOO' "$REPO" author)"
-hook_says "an unquoted variable to git log after git -c" "$argrun" "$(bash_in 'git -c core.pager=less log $G' "$REPO" author)"
-hook_says "secret set through a variable after parallel in a heredoc to bash" "$argrun" "$(bash_in "bash <<'EOF'
-parallel \$G set ::: FOO
-EOF" "$REPO" author)"
+# Issue 216, after PR 221's review: a heredoc in a $(cat ...) that is the
+# string after a shell's -c, or an argument of eval, is code. A built word
+# that is only another command's argument isn't read as a command line
+# (parallel $G set ::: FOO, ssh host $G ...: best-effort, decision 0054), so
+# ordinary commands with an unquoted variable pass.
 hook_says "secret set through a variable in a quoted heredoc from \$(cat) to bash -c" "$splits" "$(bash_in "X='gh secret'; bash -c \"\$(cat <<'X'
 \$X set FOO -b x
 X
 )\"" "$REPO" author)"
-hook_says "secret set through a variable in a quoted heredoc from \$(cat) to ssh" "$splits" "$(bash_in "ssh host \"\$(cat <<'X'
+hook_says "secret set through a variable in a quoted heredoc from \$(cat) to eval" "$splits" "$(bash_in "eval \"\$(cat <<'X'
 \$X set FOO -b x
 X
 )\"" "$REPO" author)"
-hook_says "an unquoted variable to a command that may run it" "$argrun" "$(bash_in 'shellcheck $FILES' "$REPO" author)"
 hook 0 "a quoted variable to echo" "$(bash_in 'echo "$X"' "$REPO" author)"
 hook 0 "an unquoted variable to printf" "$(bash_in "printf '%s\n' \$X" "$REPO" author)"
 hook 0 "an unquoted variable in a test" "$(bash_in '[ -n $X ] && echo y' "$REPO" author)"
@@ -3085,6 +3069,45 @@ prompt="expands a prompt string"
 hook_says "API file write after PS4 with an ANSI-C escaped eval" "$prompt" "$(bash_in "PS4=\$'\${ \\x65val \"\$Y\"; }'; set -x; $pw" "$REPO" author)"
 hook_says "API file write after a prompt expansion of an ANSI-C escaped eval" "$prompt" "$(bash_in "X=\$'\${ \\x65val \"\$Y\"; }'; : \"\${X@P}\"; $pw" "$REPO" author)"
 hook 0 "API file write after a read of \$PS4" "$(bash_in "echo \"\$PS4\"; $pw" "$REPO" author)"
+# PR 221 review, round 2: after a wrapper, only the first word that isn't
+# its own option, option value or NAME=value word is the command it runs; a
+# redirect target is never a command word; and a built word that is only
+# another command's argument isn't refused for it (decision 0054). Each
+# passes on its own and beside a contents write. A built gh as a wrapped
+# command's argument is still read for the group its next words name.
+for c in 'timeout 600 npm test >"$LOG" 2>&1' 'timeout 600 npm test 2> "$ERR"' 'timeout 60 ./run.sh "$A" "$B"' 'sudo cp "$a" "$b"' \
+  'shellcheck $FILES' 'make $T' 'npm test -- $ARGS' 'docker run $IMG' 'python3 x.py $A' "trap 'cleanup \$D' EXIT" 'sed -n "$N p" f' \
+  '>"$LOG" npm test' 'exec >"$LOG" 2>&1' 'exec 3>"$F"' 'type $X' 'nice -n 5 make $T' 'sudo -u root env A=1 ./x.sh "$A" "$B"'; do
+  hook 0 "an ordinary command: $c" "$(bash_in "$c" "$REPO" author)"
+  hook 0 "API file write after an ordinary command: $c" "$(bash_in "$c; $pw" "$REPO" author)"
+done
+hook 0 "an ordinary command: nohup npm run dev > \"\$LOG\" 2>&1 &" "$(bash_in 'nohup npm run dev > "$LOG" 2>&1 &' "$REPO" author)"
+hook 0 "API file write after an ordinary command: nohup npm run dev > \"\$LOG\" 2>&1 &" "$(bash_in "nohup npm run dev > \"\$LOG\" 2>&1 & $pw" "$REPO" author)"
+hook 0 "a command looked up from an unquoted variable" "$(bash_in 'command -v $TOOL' "$REPO" author)"
+hook 0 "a JSON body from a quoted heredoc in \$(cat) to curl" "$(bash_in "curl -d \"\$(cat <<'EOF'
+{\"a\":1,\"b\":2}
+EOF
+)\" https://example.com" "$REPO" author)"
+hook 0 "API file write after a JSON body from a quoted heredoc in \$(cat) to curl" "$(bash_in "curl -d \"\$(cat <<'EOF'
+{\"a\":1,\"b\":2}
+EOF
+)\" https://example.com; $pw" "$REPO" author)"
+hook 0 "an unquoted heredoc to cat written to a file, with a line that starts with \$HOME" "$(bash_in "cat <<EOF > notes.txt
+\$HOME is here
+EOF" "$REPO" author)"
+hook 0 "API file write after a heredoc to cat written to a file, with a line that starts with \$HOME" "$(bash_in "cat > notes.txt <<EOF
+\$HOME is here
+EOF
+$pw" "$REPO" author)"
+hook_says "secret set through a variable after timeout -s KILL" "Repo settings, rules and secrets" "$(bash_in 'G=gh; timeout -s KILL 5 $G secret set FOO -b x' "$REPO" author)"
+hook_says "secret set through a variable after sudo -u and env NAME=value" "Repo settings, rules and secrets" "$(bash_in 'G=gh; sudo -u root env A=1 $G secret set FOO -b x' "$REPO" author)"
+hook_says "secret set through a variable after nohup command" "Repo settings, rules and secrets" "$(bash_in 'G=gh; nohup command $G secret set FOO -b x' "$REPO" author)"
+hook_says "a built command word after timeout, then a built subcommand" "command word and next word the shell both build" "$(bash_in 'G=gh; timeout -s KILL 5 $G $A' "$REPO" author)"
+hook_says "secret set through a variable as an argument of a command after sudo" "Repo settings, rules and secrets" "$(bash_in 'G=gh; sudo cp $G secret set FOO -b x' "$REPO" author)"
+hook_says "secret set through a variable in a heredoc to cat written to a file that runs" "Repo settings, rules and secrets" "$(bash_in "cat > x.sh <<'EOF'
+\$G secret set FOO -b x
+EOF
+chmod +x x.sh; ./x.sh" "$REPO" author)"
 # PR 211 review, round 2: a gh word before the gh that runs, as an argument
 # to exec -a or env -u, doesn't hide gh's subcommand.
 hook_says "auto-merge after exec -a gh" "Auto-merge skips the merge gate" "$(bash_in "exec -a gh gh pr merge 3 --auto" "$REPO" author)"

@@ -1,0 +1,41 @@
+# 0054: the hard stops read a gh command word the shell builds best-effort
+
+Date: 2026-12-24
+
+## Context
+
+Issue 216 found that `harness/hard-stops.sh` saw `gh` only as a literal word, so a command word the shell builds hid the call from every `gh` check. Four forms got through for `author`: `$(echo gh) api -X PUT .../contents/a.txt ... -f branch=main`, `G=gh; $G api ...` to main, `G=gh; $G pr merge 3 --auto` and `$(echo gh) secret set FOO -b x`. The last one lands only if the token can write secrets.
+
+PR 221 refuses those four. Each cold review round then found more ways for the shell to build a `gh` word that reaches `gh secret set`, and each fix refused ordinary commands too:
+
+- Round 1 found four: a built word that splits (`G=$(echo gh secret); $G set FOO`), a built word after a wrapper (`env`, `nohup`, `timeout`, `xargs`, `exec -a`, `sudo`) or first in a `bash -c` string, `$@`, and heredocs that run (`$S <<'EOF'`, `tee x.sh <<'EOF'`, `awk '{system($0)}' <<'EOF'`). The fixes are tested.
+- A later commit refused a built word that splits as an argument of any command but a short list that never runs one (`parallel $G set ::: FOO`, `ssh host $G set FOO`). It also refused `shellcheck $FILES`, `make $T`, `docker run $IMG`, `python3 x.py $A` and `trap 'cleanup $D' EXIT`.
+- Round 2 found the wrapper fix reading every later word as a command word, so `timeout 600 npm test >"$LOG" 2>&1`, `nohup npm run dev > "$LOG" 2>&1 &` and `sudo cp "$a" "$b"` were refused, though main passes them. It also found three more ways around the check: a value bash changes after the command sets it (`IFS`, a nameref, `eval`, `${H:=...}`, an element assignment, `source`, a pattern), a `cat` heredoc written to a file by an enclosing group, subshell, function call or `exec` descriptor, and `xargs -I% gh % set`.
+
+`hard-stops.sh` is a text matcher, not a sandbox (`AGENTS.md`). It can't follow every way bash builds a word without refusing commands the loop runs all the time.
+
+## Choice
+
+- The hard stops refuse the forms issue 216 lists and the variants round 1 pinned with tests: a built command word that may be `gh` (`$G`, `$(echo gh)`, backticks, `${G:-gh}`, `"$D/gh"`, `{gh,}`, `g?`, `$@`), with a value the command sets to a `gh` command read in its place. They also refuse such a word that splits and whose value the command doesn't set as plain text, a second built word after it, and such a word as the command a wrapper runs or first in a `bash -c` string. A `${X@P}` or `PS4` prompt string beside a contents write is refused too, and so is a heredoc a shell runs. A built word anywhere else is read as `gh` only for the command group its next words name (`find . -exec $G secret set {} +`).
+- After a wrapper, the command word is the first word that isn't the wrapper's own option, option value, leading operand or NAME=value word. A redirect's target is never a command word. `command -v` and `-V` run none.
+- An argument the shell builds isn't read as a command line. A `cat` heredoc counts as code only when it pipes, when it writes a file in a command that also runs a file by a path, or when its `$(cat ...)` is the string after a shell's `-c` or an argument of `eval`.
+- Every other way the shell can build a `gh` word is a non-blocking follow-up, not a blocker for the PR that finds it. That covers an argument a command runs as a command line, a value bash changes after the command sets it, a heredoc written to a file by an enclosing redirect, and an `xargs` placeholder in gh's words.
+- The guard for secrets and repo administration settings is the token's permissions: "Secrets" at most Read and "Administration" no access or Read on a fine-grained token or a GitHub App. The agent-loop README's setup and `LOOP.md`'s intake say so. Intake can read a classic token's scopes and says when one can write secrets or settings.
+
+## Reason
+
+- **The repo host's rules guard main, and the token guards secrets and settings.** A built `gh` word that writes to main, merges or enables auto-merge still meets the ruleset on main. A secret write or a settings change has no host rule in its way, so only the token stops it there.
+- **Each extra rule cost the loop ordinary commands.** Refusing an argument that may run as a command meant refusing nearly every command with an unquoted variable. The loop runs commands like `timeout 600 npm test >"$LOG" 2>&1` many times a run, and a refusal stops it to ask the human.
+- **A text matcher can't keep up with bash here.** Round 2's seven value changes and four file paths each need their own rule, and each new rule can refuse more ordinary commands. They go to issues, where each can be weighed against what it refuses.
+
+## Trade-offs
+
+- **The token guard holds only where the token is set up that way.** The setup guidance asks for it, but nothing enforces it. A classic token's `repo` scope can set secrets, and a classic token of a repo admin or owner can change settings and rulesets. With one of those, the hard stops are the only check on those writes, and this record makes them best-effort.
+- Some built `gh` words still get past the hook, such as `G=$(echo gh secret); parallel $G set ::: FOO` and `{ cat <<'EOF' ... } > x.sh; ./x.sh`. The follow-up issues list them.
+- A built command word that splits is still refused without `gh` in it (`$EDITOR notes.md`, `"$@"`, `"$P" "$f"`). The refusal says to quote the word, set its value in the command or write the command out.
+
+## What would reopen it
+
+- A way to read the token's secrets and administration permissions at intake for fine-grained tokens and GitHub Apps, so the loop can refuse to start without the guard.
+- A built `gh` word that reaches main or a merge past the repo host's rules.
+- A parser that reads commands as bash does, so the follow-ups can be closed without refusing ordinary commands.
