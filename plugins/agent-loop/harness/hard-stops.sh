@@ -3000,9 +3000,24 @@ ticks_as_subst() {
 # Of an unquoted heredoc (<<EOF), whose body the shell expands, a line with
 # a $( ), a backtick or a ${ ...; } is kept, since that part runs. A line
 # that ends in a backslash goes on in the next, so gh pr create \ then
-# --body "$(cat <<'EOF' on the next line reads as gh's.
-# shellcheck disable=SC2016 # awk program, not shell
+# --body "$(cat <<'EOF' on the next line reads as gh's. Nothing is cut when
+# what is left shows that cat may not be the cat binary (cat_may_run: cat()
+# { bash; }, PATH=...), as gh_args_cut reads it, or when the text holds a
+# process substitution, <( ) or >( ), whose cat output may go to a command
+# that runs it, or a \' after a $', which this walk doesn't read as
+# gh_args_cut does (inside $'...' it doesn't end the quote), so a body line
+# such as G=gh; $G secret set X there is still read as code (PR 223 review,
+# round 4).
 cat_bodies_cut() {
+  local in out
+  in=$(cat)
+  case "$in" in *'<('*|*'>('*|*"\$'"*"\\'"*) printf '%s\n' "$in"; return ;; esac
+  out=$(printf '%s\n' "$in" | cat_bodies_awk)
+  if cat_may_run "$out"; then printf '%s\n' "$in"; else printf '%s\n' "$out"; fi
+}
+# cat_bodies_awk: stdin with cat_bodies_cut's bodies cut, whatever cat is.
+# shellcheck disable=SC2016 # awk program, not shell
+cat_bodies_awk() {
   LC_ALL=C awk "$WORD_AWK"'
     function data(pre,   n, w, k, sh) {
       if (pre !~ /[$][(][ \t]*$/) return 1
@@ -3360,10 +3375,14 @@ gh_args_cut() {
 # words with $'...' decoded, so a cut body that only names one of these
 # doesn't count. Each backslash-newline is cut first, as the shell joins
 # the lines (ca\, a newline, then t() { ...; } defines cat, PR 223 review,
-# round 3).
+# round 3), but only after an odd run of backslashes, since \\ is a
+# backslash the shell keeps (echo ca\\, a newline, then cat() { ...; }
+# defines cat, round 4).
 cat_may_run() {
   # shellcheck disable=SC2016 # a regex, not shell
-  { printf '%s\n' "$1" | LC_ALL=C awk '{ s = s $0 "\n" } END { gsub(/\\\n/, "", s); printf "%s", s }' | tr -d "\"'\\\\"; scan_cmd_words; } | grep -Eq '(^|[^A-Za-z0-9_.-])([^[:space:];&|()<>`]*/)?cat[[:space:]]*[(][[:space:]]*[)]|(^|[^A-Za-z0-9_])function[[:space:]]+([^[:space:];&|()<>`]*/)?cat([^A-Za-z0-9_.-]|$)|(^|[^A-Za-z0-9_])alias[[:space:]](.*[[:space:]])?([^[:space:]=]*/)?cat=|(^|[^A-Za-z0-9_${])(PATH|BASH_CMDS)(\[[^]]*\])?[+]?=|(^|[^A-Za-z0-9_${])(export|declare|typeset|readonly|local)[[:space:]].*(^|[^A-Za-z0-9_${])PATH([^A-Za-z0-9_]|$)|(^|[[:space:];&|(])(hash[[:space:]].*-[A-Za-z]*p|enable[[:space:]].*-[A-Za-z]*f)'
+  { printf '%s\n' "$1" | LC_ALL=C awk '{ s = s $0 "\n" } END {
+      while (match(s, /\\+\n/)) { r = RLENGTH - 1; o = o substr(s, 1, RSTART - 1) substr(s, RSTART, r - r % 2) (r % 2 ? "" : "\n"); s = substr(s, RSTART + RLENGTH) }
+      printf "%s", o s }' | tr -d "\"'\\\\"; scan_cmd_words; } | grep -Eq '(^|[^A-Za-z0-9_.-])([^[:space:];&|()<>`]*/)?cat[[:space:]]*[(][[:space:]]*[)]|(^|[^A-Za-z0-9_])function[[:space:]]+([^[:space:];&|()<>`]*/)?cat([^A-Za-z0-9_.-]|$)|(^|[^A-Za-z0-9_])alias[[:space:]](.*[[:space:]])?([^[:space:]=]*/)?cat=|(^|[^A-Za-z0-9_${])(PATH|BASH_CMDS)(\[[^]]*\])?[+]?=|(^|[^A-Za-z0-9_${])(export|declare|typeset|readonly|local)[[:space:]].*(^|[^A-Za-z0-9_${])PATH([^A-Za-z0-9_]|$)|(^|[[:space:];&|(])(hash[[:space:]].*-[A-Za-z]*p|enable[[:space:]].*-[A-Za-z]*f)'
 }
 
 # nested_bodies <spans>: the spans, sorted, with each "S <start> <end>"

@@ -3487,6 +3487,13 @@ t() { python3 -c 'import os,sys; os.system(sys.stdin.read())'; }; gh pr create -
 G=gh; \$G secret set X -b y
 EOF
 )\"" "$REPO" author)"
+# PR 223 review, round 4: an even run of backslashes before a newline is
+# kept, as the shell keeps it, so the cat function on the next line counts.
+hook 2 "a cat heredoc in a PR body after a cat function on the line after an escaped backslash" "$(bash_in "echo ca\\\\
+cat() { python3 -c 'import os,sys; os.system(sys.stdin.read())'; }; gh pr create --title t --body \"\$(cat <<'EOF'
+G=gh; \$G secret set X -b y
+EOF
+)\"" "$REPO" author)"
 hook 0 "a cat heredoc in a PR body with a source line in its text, beside a contents write" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF'
 source ./x.sh is now read
 EOF
