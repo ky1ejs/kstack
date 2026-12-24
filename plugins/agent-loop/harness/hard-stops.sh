@@ -3358,10 +3358,12 @@ gh_args_cut() {
 # 2), or sets PATH or BASH_CMDS, or runs hash -p or enable -f, which pick
 # another cat. Read with quotes and backslashes out, and from the scan's
 # words with $'...' decoded, so a cut body that only names one of these
-# doesn't count.
+# doesn't count. Each backslash-newline is cut first, as the shell joins
+# the lines (ca\, a newline, then t() { ...; } defines cat, PR 223 review,
+# round 3).
 cat_may_run() {
   # shellcheck disable=SC2016 # a regex, not shell
-  { printf '%s\n' "$1" | tr -d "\"'\\\\"; scan_cmd_words; } | grep -Eq '(^|[^A-Za-z0-9_.-])([^[:space:];&|()<>`]*/)?cat[[:space:]]*[(][[:space:]]*[)]|(^|[^A-Za-z0-9_])function[[:space:]]+([^[:space:];&|()<>`]*/)?cat([^A-Za-z0-9_.-]|$)|(^|[^A-Za-z0-9_])alias[[:space:]](.*[[:space:]])?([^[:space:]=]*/)?cat=|(^|[^A-Za-z0-9_${])(PATH|BASH_CMDS)(\[[^]]*\])?[+]?=|(^|[^A-Za-z0-9_${])(export|declare|typeset|readonly|local)[[:space:]].*(^|[^A-Za-z0-9_${])PATH([^A-Za-z0-9_]|$)|(^|[[:space:];&|(])(hash[[:space:]].*-[A-Za-z]*p|enable[[:space:]].*-[A-Za-z]*f)'
+  { printf '%s\n' "$1" | LC_ALL=C awk '{ s = s $0 "\n" } END { gsub(/\\\n/, "", s); printf "%s", s }' | tr -d "\"'\\\\"; scan_cmd_words; } | grep -Eq '(^|[^A-Za-z0-9_.-])([^[:space:];&|()<>`]*/)?cat[[:space:]]*[(][[:space:]]*[)]|(^|[^A-Za-z0-9_])function[[:space:]]+([^[:space:];&|()<>`]*/)?cat([^A-Za-z0-9_.-]|$)|(^|[^A-Za-z0-9_])alias[[:space:]](.*[[:space:]])?([^[:space:]=]*/)?cat=|(^|[^A-Za-z0-9_${])(PATH|BASH_CMDS)(\[[^]]*\])?[+]?=|(^|[^A-Za-z0-9_${])(export|declare|typeset|readonly|local)[[:space:]].*(^|[^A-Za-z0-9_${])PATH([^A-Za-z0-9_]|$)|(^|[[:space:];&|(])(hash[[:space:]].*-[A-Za-z]*p|enable[[:space:]].*-[A-Za-z]*f)'
 }
 
 # nested_bodies <spans>: the spans, sorted, with each "S <start> <end>"
@@ -3370,14 +3372,20 @@ cat_may_run() {
 # expand, on gh_args_cut's data terms: of a plain cat that neither pipes
 # nor writes a file, inside a $( ) with no word that names a shell (issue
 # 217). Only cat's, in either mode, since any other command may run its
-# input (env -S'bash' <<'EOF', PR 223 review).
+# input (env -S'bash' <<'EOF', PR 223 review). Nothing is cut in a $( )
+# whose text holds a process substitution, <( ) or >( ), anywhere, its
+# heredoc bodies included, since cat's output there can go to a command that
+# runs it (awk '{system($0)}' <(cat <<'EOF' ...), cat <<'EOF' > >(awk ...),
+# PR 223 review, round 3).
 # shellcheck disable=SC2016 # awk programs, not shell
 nested_bodies() {
-  local a b sub
+  local a b raw sub
   {
     printf '%s\n' "$1" | grep -v '^S '
     while read -r _ a b; do
-      sub=$(printf '%s\n' "$TEXT" | LC_ALL=C awk -v a="$a" -v b="$b" '{ s = s $0 "\n" } END { printf "%s", substr(s, a, b - a + 1) }' | LC_ALL=C awk "$SCAN_AWK")
+      raw=$(printf '%s\n' "$TEXT" | LC_ALL=C awk -v a="$a" -v b="$b" '{ s = s $0 "\n" } END { printf "%s", substr(s, a, b - a + 1) }')
+      case "$raw" in *'<('*|*'>('*) continue ;; esac
+      sub=$(printf '%s\n' "$raw" | LC_ALL=C awk "$SCAN_AWK")
       printf '%s\n' "$sub" | grep -qx ERR && continue
       printf '%s\n' "$sub" | LC_ALL=C awk -F "$TAB" -v a="$a" '
         $1 == "W" && !($2 in fw) {

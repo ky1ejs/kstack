@@ -3466,6 +3466,32 @@ hook_says "auto-merge in a PR body from a heredoc to env -S'bash'" "Auto-merge s
 G=gh; \$G pr merge 3 --auto
 EOF
 )\"" "$REPO" author)"
+# PR 223 review, round 3: a cat heredoc in a $( ) that holds a process
+# substitution, <( ) or >( ), may go to a command that runs it, so its body
+# isn't cut; and a backslash-newline in a cat function's name is joined, as
+# the shell joins it.
+for pre in "awk '{system(\$0)}' <(" "awk '{system(\$0)}' < <(" "perl -ne 'system(\$_)' <("; do
+  for hidden in 'source ./x.sh' 'eval "$X"' 'G=gh; $G secret set X -b y'; do
+    hook 2 "a cat heredoc in ${pre}...) in a PR body, beside a contents write: $hidden" "$(bash_in "gh pr create --title t --body \"\$(${pre}cat <<'EOF'
+$hidden
+EOF
+))\"; $pw" "$REPO" author)"
+  done
+done
+hook 2 "a cat heredoc to >(awk system) in a PR body, beside a contents write" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF' > >(awk '{system(\$0)}')
+G=gh; \$G pr merge 3 --admin
+EOF
+)\"; $pw" "$REPO" author)"
+hook 2 "a cat heredoc in a PR body after a cat function whose name a backslash-newline splits" "$(bash_in "ca\\
+t() { python3 -c 'import os,sys; os.system(sys.stdin.read())'; }; gh pr create --title t --body \"\$(cat <<'EOF'
+G=gh; \$G secret set X -b y
+EOF
+)\"" "$REPO" author)"
+hook 0 "a cat heredoc in a PR body with a source line in its text, beside a contents write" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF'
+source ./x.sh is now read
+EOF
+)\"; $pw" "$REPO" author)"
+
 # PR 211 review, round 2: a gh word before the gh that runs, as an argument
 # to exec -a or env -u, doesn't hide gh's subcommand.
 hook_says "auto-merge after exec -a gh" "Auto-merge skips the merge gate" "$(bash_in "exec -a gh gh pr merge 3 --auto" "$REPO" author)"
