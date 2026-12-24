@@ -76,7 +76,7 @@ Use the provider defaults in `cold-review`. Repo settings may override individua
 
 ### Follow-ups
 
-Where a non-blocking review finding goes when the author doesn't fix it in its PR (LOOP.md step 8, "Where a handed-on finding goes"). Write each as `- <key>: <value>` with its source.
+Where a non-blocking review finding goes when the author doesn't fix it in its PR (LOOP.md step 8, "Where a handed-on finding goes"), and where a flaky test goes when a re-run clears it (step 6). Write each as `- <key>: <value>` with its source.
 
 - `sweep`: `yes` or `no`. With `yes`, the goal has one sweep task. Small non-blocking findings that no **Done when** check depends on are added to it, each as one entry, instead of each becoming a task, and the loop works it once near the end, as one PR per area. With `no`, those findings become follow-up tasks, and what the two settings below send to the sweep is left for the human instead. **default:** yes
 - `follow-up-depth`: how deep a chain of follow-ups may go. Tasks from decomposition are depth 0, and a follow-up is one deeper than the task it came from. A finding on a task at this depth doesn't become a new task: it goes to the sweep task, or, with `sweep: no`, is left for the human. `0` makes no follow-up tasks, except for a finding a **Done when** check depends on, which always becomes one. **default:** 1
