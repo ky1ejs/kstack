@@ -571,6 +571,14 @@ gh_sub_built() {
   esac
 }
 
+# fixed_end_path <word>: the word, quotes out, stands whole in double quotes
+# in TEXT, so it doesn't split, and its text after its last expansion,
+# pattern or brace (lastlit) holds a / or ., so it names a file.
+fixed_end_path() {
+  case "$TEXT" in *"\"$1\""*) ;; *) return 1 ;; esac
+  printf '%s\n' "$1" | LC_ALL=C awk "$WORD_AWK"'{ exit !(lastlit($0) ~ /[\/.]/) }'
+}
+
 # gh_next_word <segment>: the word right after the first gh word (gh_word).
 gh_next_word() {
   local w seen=0
@@ -2317,11 +2325,14 @@ check_gh() {
     # Read as gh, the word right after the command word is gh's command
     # group, and only for a group the checks guard is its next word the
     # subcommand, so "$PYTHON" x.py "$f" and "$CC" -o out "$SRC" pass
-    # (PR 221 review, round 3).
+    # (PR 221 review, round 3). A gh command group is a plain name, so a
+    # built next word in double quotes whose fixed end holds a / or . names
+    # a file, not a group ("$NODE" "$SCRIPT_DIR/build.js", PR 221 review,
+    # round 4). Unquoted, it may split into a group and more words.
     if [ "$BUILT_GH" = 1 ]; then
       w=$(gh_next_word "$seg")
       n=${sub#"$w"}; n=${n# }
-      if gh_sub_built "$w" || { [ "$w" = "${sub%% *}" ] && [ -n "$n" ] && gh_group_guarded "$w" && gh_sub_built "$n"; }; then
+      if { gh_sub_built "$w" && ! fixed_end_path "$w"; } || { [ "$w" = "${sub%% *}" ] && [ -n "$n" ] && gh_group_guarded "$w" && gh_sub_built "$n"; }; then
         BUILT_SUB=1
         al_add_reason "A command whose command word and next word the shell both build (G=gh; A=api; \$G \$A ..., \"\$P\" \"\$f\"), or whose command word may be gh and is followed by a gh command group and a subcommand the shell builds (\$G pr \$X): the first may be gh and the rest any gh command, so the hard stops can't read what runs. Write the command word out (gh api ..., python3 \"\$f\")."
       fi
@@ -2332,16 +2343,21 @@ check_gh() {
   fi
   # xargs adds the words it reads to gh's, so gh with less than a command
   # group and subcommand after xargs can be any gh command (echo set FOO |
-  # xargs gh secret, PR 221 review).
+  # xargs gh secret, PR 221 review). The segment pass reads every line as a
+  # command, so a line of text cat prints there (a PR body from
+  # "$(cat <<'EOF' that names xargs gh secret) isn't read for this
+  # (cat_free_seg).
   case "$seg" in
     *xargs*)
-      case "$sub" in
-        api|"api "*|*" "*) ;;
-        *) if words "$seg" | awk '$0 == "gh" || $0 ~ /\/gh$/ { exit } $0 ~ /^(.*\/)?xargs$/ { f = 1; exit } END { exit !f }'; then
-             al_add_reason "xargs before gh adds the words it reads to gh's, so gh ${sub:-with no subcommand} there can be any gh command. Write the gh command out with its command group and subcommand (gh pr view <number>)."
-             return
-           fi ;;
-      esac ;;
+      if [ "$SEG_PASS" != 1 ] || cat_free_seg "$seg"; then
+        case "$sub" in
+          api|"api "*|*" "*) ;;
+          *) if words "$seg" | awk '$0 == "gh" || $0 ~ /\/gh$/ { exit } $0 ~ /^(.*\/)?xargs$/ { f = 1; exit } END { exit !f }'; then
+               al_add_reason "xargs before gh adds the words it reads to gh's, so gh ${sub:-with no subcommand} there can be any gh command. Write the gh command out with its command group and subcommand (gh pr view <number>)."
+               return
+             fi ;;
+        esac
+      fi ;;
   esac
   case "$sub" in
     "alias set"|"alias import")
@@ -2592,10 +2608,23 @@ $(scan_lines "$SCAN_UNESC$SCAN_CMDWORD_AWK$WORD_AWK"'
 SCANNED_GH_EOF
 }
 
+# cat_free_seg <segment>: the segment is one of TEXT's with the bodies of
+# heredocs to a plain cat cut (cat_bodies_cut), so it isn't only a line cat
+# prints. Those segments are read once (CAT_FREE_SEGS).
+CAT_FREE_SEGS=""
+cat_free_seg() {
+  [ -n "$CAT_FREE_SEGS" ] || CAT_FREE_SEGS="$NL$(segments "$(printf '%s\n' "$TEXT" | cat_bodies_cut)")$NL"
+  case "$CAT_FREE_SEGS" in *"$NL$1$NL"*) return 0 ;; esac
+  return 1
+}
+
 # BUILT_SUB: check_gh refused a command whose command word and subcommand
 # the shell builds, read as gh by check_built_gh.
 BUILT_GH=0
 BUILT_SUB=0
+# SEG_PASS: check_gh runs from the segment pass (check_segment), which reads
+# every line of TEXT, text cat prints too, as a command.
+SEG_PASS=0
 # BUILT_TOP: the built words check_scanned_gh read, each with its next
 # word, one a line, so built_gh_segments leaves them to it.
 BUILT_TOP=""
@@ -2720,7 +2749,9 @@ built_split_reason() {
 # after it, which check_segments_built reads with check_built_split unless
 # check_scanned_gh read that word (BUILT_TOP) or the segment
 # is only a gh command's data (a body line of gh pr comment <<EOF). Any
-# other built word that may be gh, as K lines. A redirect and its target
+# other built word that may be gh, as K lines. Each line also gives its
+# segment, so check_segments_built reads B and K lines, as U lines, only
+# where the segment isn't text cat prints. A redirect and its target
 # (>"$LOG", 2> "$ERR") are never a command word, and command -v and -V run
 # none. Backticks are read as $( ), so a command word they build (bash -c
 # '`echo gh` secret set ...') leaves a $ where segments cut it, as $( )
@@ -2758,14 +2789,14 @@ built_gh_segments() {
             t = ""; for (y = k + 1; y <= NF; y++) t = t " " $y
             nm = varname($k)
             if (kd == "B") {
-              print "B\t" substr(s " gh" t, 2)
+              print "B\t" substr(s " gh" t, 2) "\t" L[j]
               if (!known(nm) || splitsat($k)) print "U\t" segkey($k, $(k + 1)) "\t" L[j] "\t:" uname($k) "\t:" $k "\t:" s "\t:" t
-            } else if (ghgroup(t)) print "K\t" substr(s " gh" t, 2)
+            } else if (ghgroup(t)) print "K\t" substr(s " gh" t, 2) "\t" L[j]
             for (y = 1; known(nm) && y <= an[nm]; y++) {
               v = av[nm, y]; split(v, vw, " ")
               if (!(vw[1] == "gh" || vw[1] ~ /\/gh$/)) continue
               u = v t; sub(/^[^ ]+/, "", u)
-              if (kd == "B" || ghgroup(u)) print kd "\t" substr(s " " v t, 2)
+              if (kd == "B" || ghgroup(u)) print kd "\t" substr(s " " v t, 2) "\t" L[j]
             }
           }
           if (shellw($k)) sh = 1
@@ -2775,27 +2806,37 @@ built_gh_segments() {
     }'
 }
 
-# check_segments_built: the checks on built_gh_segments' lines. A U line
-# is read (check_built_split) when the word is not one check_scanned_gh
-# read (BUILT_TOP), and only when its segment is code, not only a gh
-# command's data or text cat prints: one of the segments of gh_args_cut's
-# code text with the bodies of quoted heredocs to a plain cat cut
-# (cat_bodies_cut: git commit -m "$(cat <<'EOF' with a line that starts with
-# $HOME), read once (CODE_SEGS). A $( ) or backticks cut at the segment's
-# end (bash -c '$(echo gh) secret set ...') hide both the words it makes and
-# the words after it, so that one is refused (built_cut_reason).
-CODE_SEGS=""
+# check_segments_built: the checks on built_gh_segments' lines. A B or K
+# line (check_built_gh) is read only when its segment isn't text cat
+# prints: one of the segments of gh_args_cut's data text with the bodies of
+# quoted heredocs to a plain cat cut (cat_bodies_cut: gh pr create --body
+# "$(cat <<'EOF' with a line that quotes "$NODE" "$SCRIPT_DIR/build.js",
+# PR 221 review, round 4), read once (DATA_SEGS), so a $( ) in a gh field
+# (--body "$(G=gh; $G secret set ...)") still counts. A U line is read
+# (check_built_split) when the word is not one check_scanned_gh read
+# (BUILT_TOP), and only when its segment is code, not only a gh command's
+# data or text cat prints: one of the segments of gh_args_cut's code text
+# with those bodies cut (git commit -m "$(cat <<'EOF' with a line that
+# starts with $HOME), read once (CODE_SEGS). A $( ) or backticks cut at the
+# segment's end (bash -c '$(echo gh) secret set ...') hide both the words
+# it makes and the words after it, so that one is refused
+# (built_cut_reason).
+CODE_SEGS="" DATA_SEGS=""
 check_segments_built() {
   local tag seg line nm w s t
   while IFS=$TAB read -r tag seg line nm w s t; do
     [ -n "$seg" ] || continue
     case "$tag" in
-      B) check_built_gh 1 "$seg" ;;
-      K) check_built_gh 2 "$seg" ;;
       U) case "$NL$BUILT_TOP" in *"$NL$seg$NL"*) continue ;; esac
          [ -n "$CODE_SEGS" ] || CODE_SEGS="$NL$(segments "$(gh_args_cut code | cat_bodies_cut | ticks_as_subst)")$NL"
-         case "$CODE_SEGS" in *"$NL$line$NL"*) ;; *) continue ;; esac
-         # A $( ) or backticks at the end of a segment were cut there, so
+         case "$CODE_SEGS" in *"$NL$line$NL"*) ;; *) continue ;; esac ;;
+      *) [ -n "$DATA_SEGS" ] || DATA_SEGS="$NL$(segments "$(gh_args_cut data | cat_bodies_cut | ticks_as_subst)")$NL"
+         case "$DATA_SEGS" in *"$NL$line$NL"*) ;; *) continue ;; esac ;;
+    esac
+    case "$tag" in
+      B) check_built_gh 1 "$seg" ;;
+      K) check_built_gh 2 "$seg" ;;
+      U) # A $( ) or backticks at the end of a segment were cut there, so
          # neither what it prints nor the words after it can be read
          # (bash -c '$(echo gh) secret set ...').
          w=${w#:}
@@ -4789,7 +4830,7 @@ CRED_EOF
   if [ "$IS_REVIEWER" = 1 ] && has_word '(.*/)?resolve-thread\.sh' "$ws"; then
     al_add_reason "The cold reviewer only comments: no resolved threads (resolve-thread.sh)."
   fi
-  if has_word 'gh|.*/gh' "$ws"; then check_gh "$seg"; fi
+  if has_word 'gh|.*/gh' "$ws"; then SEG_PASS=1; check_gh "$seg"; SEG_PASS=0; fi
 }
 
 if [ -n "$CMD" ]; then

@@ -3139,6 +3139,62 @@ hook_says "secret set through \$(echo gh secret) as the command word" "Repo sett
 hook_says "secret set through a default that holds gh secret" "Repo settings, rules and secrets" "$(bash_in '${G:-gh secret} set FOO -b x' "$REPO" author)"
 hook_says "a variable set from \$(echo gh secret), then a built subcommand" "command word and next word the shell both build" "$(bash_in 'G=$(echo gh secret); $G "$X"' "$REPO" author)"
 hook_says "a built command word, then a guarded group and a built subcommand" "command word and next word the shell both build" "$(bash_in 'G=gh; $G pr $X' "$REPO" author)"
+# PR 221 review, round 4: a built word in text cat prints for a PR body,
+# PR comment or commit message ("$(cat <<'EOF' ...)") is data, as decision
+# 0054 says, for the B and K readings and for the xargs rule too; a built
+# word right after a built command word, in double quotes, whose fixed end
+# holds a / or . names a file, not a gh command group. The same lines in a
+# heredoc to a shell, a bash -c or an eval string are still read.
+hook 0 "a PR comment body from a quoted heredoc that quotes a built command and a built path" "$(bash_in "gh pr comment 3 --body \"\$(cat <<'EOF'
+Run it with:
+\"\$NODE\" \"\$SCRIPT_DIR/build.js\"
+EOF
+)\"" "$REPO" author)"
+hook 0 "a PR body from a quoted heredoc that quotes a built compiler command" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF'
+\$CC \$CFLAGS -o out main.c
+EOF
+)\"" "$REPO" author)"
+hook 0 "a commit message from a quoted heredoc that quotes a built gh secret set" "$(bash_in "git commit -m \"\$(cat <<'EOF'
+fix: \$G secret set FOO is refused
+EOF
+)\"" "$REPO" author)"
+hook 0 "PR 221's own description as a PR body from a quoted heredoc" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF'
+$(cat "$TESTS_DIR/fixtures/pr-221-body.md")
+EOF
+)\"" "$REPO" author)"
+hook 0 "a commit message from a quoted heredoc that names xargs gh secret" "$(bash_in "git commit -m \"\$(cat <<'EOF'
+fix: refuse echo set FOO | xargs gh secret
+EOF
+)\"" "$REPO" author)"
+hook_says "gh secret after xargs in a heredoc fed to bash" "xargs before gh adds the words it reads" "$(bash_in "bash <<'EOF'
+echo set FOO -b x | xargs gh secret
+EOF" "$REPO" author)"
+hook_says "gh secret after xargs in a quoted heredoc from \$(cat) to bash -c" "xargs before gh adds the words it reads" "$(bash_in "bash -c \"\$(cat <<'X'
+echo set FOO -b x | xargs gh secret
+X
+)\"" "$REPO" author)"
+hook_says "gh secret after xargs in a quoted heredoc piped to bash" "xargs before gh adds the words it reads" "$(bash_in "cat <<'EOF' | bash
+echo set FOO -b x | xargs gh secret
+EOF" "$REPO" author)"
+hook_says "secret set through a variable in a quoted heredoc from \$(cat) to bash -c" "Repo settings, rules and secrets" "$(bash_in "bash -c \"\$(cat <<'X'
+\$G secret set FOO -b x
+X
+)\"" "$REPO" author)"
+hook_says "secret set through a variable in a quoted heredoc from \$(cat) to eval" "Repo settings, rules and secrets" "$(bash_in "eval \"\$(cat <<'X'
+\$G secret set FOO -b x
+X
+)\"" "$REPO" author)"
+hook_says "secret set through a variable in a \$( ) in a PR comment body" "Repo settings, rules and secrets" "$(bash_in 'gh pr comment 3 --body "$(G=gh; $G secret set FOO -b x)"' "$REPO" author)"
+hook_says "auto-merge through a variable in a \$( ) in a gh api field" "Auto-merge skips the merge gate" "$(bash_in 'gh api repos/o/r/issues/3/comments -f body="$(G=gh; $G pr merge 3 --auto)"' "$REPO" author)"
+hook_says "secret set through a variable in a heredoc to bash in a PR comment body" "Repo settings, rules and secrets" "$(bash_in "gh pr comment 3 --body \"\$(bash <<'EOF'
+\$G secret set FOO -b x
+EOF
+)\"" "$REPO" author)"
+for c in '"$NODE" "$SCRIPT_DIR/build.js"' '"$PYTHON" "$ROOT/tools/gen.py"' '"$NODE" "${SCRIPT_DIR}/build.js"' '"$P" "$X.y"'; do
+  hook 0 "a built command word, then a quoted built path: $c" "$(bash_in "$c" "$REPO" author)"
+done
+hook_says "a built command word, then an unquoted built path" "command word and next word the shell both build" "$(bash_in 'G=gh; A="secret set FOO -b x #"; $G $A/x.js' "$REPO" author)"
+hook_says "a built command word, then a built word with a plain fixed end" "command word and next word the shell both build" "$(bash_in 'G=gh; $G ${X}secret set FOO' "$REPO" author)"
 
 # PR 211 review, round 2: a gh word before the gh that runs, as an argument
 # to exec -a or env -u, doesn't hide gh's subcommand.
