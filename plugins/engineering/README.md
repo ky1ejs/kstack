@@ -2,7 +2,7 @@
 
 For a new GitHub repository, run `plugins/engineering/start-repo.sh PATH_TO_REPO` in a checkout of kstack, where `PATH_TO_REPO` is the new repo's checkout and has no `.github` directory. [kstack-repo-template](https://github.com/ky1ejs/kstack-repo-template) is meant to hand out the same files through **Use this template**, once its `main` has them; nothing here keeps it in step with `templates/`. The [setup guide](skills/engineering/github-setup.md) covers both, and target scripts, labels and branch protection.
 
-Engineering defaults for starting or extending a project, each with the reason behind it: shipping, the repository, dead code, APIs, CI, dependencies, designing so an agent can verify its own work, security, GitHub repository setup, and iOS and macOS setup. Four of them are required in every repo, not defaults: dead code checks on every app and service, APIs declared in a schema with server and client code generated from it, CI that tests only the targets a change affects, with a schema change testing every side, and a forced update screen with a version check at launch in every client installed on devices you don't control, with every SDK that runs inside someone else's app and calls your API sending its own version and handing the server's refusal to its host app. `SKILL.md` (Required rules) and decision records [0015](../../docs/decisions/0015-engineering-required-rules.md) and [0019](../../docs/decisions/0019-engineering-forced-updates-required.md) say how they differ.
+Engineering defaults for starting or extending a project, each with the reason behind it: shipping, the repository, dead code, APIs, CI, dependencies, writing code, designing so an agent can verify its own work, security, GitHub repository setup, and iOS and macOS setup. Four of them are required in every repo, not defaults: dead code checks on every app and service, APIs declared in a schema with server and client code generated from it, CI that tests only the targets a change affects, with a schema change testing every side, and a forced update screen with a version check at launch in every client installed on devices you don't control, with every SDK that runs inside someone else's app and calls your API sending its own version and handing the server's refusal to its host app. `SKILL.md` (Required rules) and decision records [0015](../../docs/decisions/0015-engineering-required-rules.md) and [0019](../../docs/decisions/0019-engineering-forced-updates-required.md) say how they differ.
 
 The rules are plain text in one skill. They reach a session in four ways, and none of them needs the agent loop's harness:
 
@@ -25,7 +25,7 @@ engineering/
   cursor/hooks.json                 empty, so Cursor runs none of the other agents' hooks
   skills/engineering/
     SKILL.md                        the index: which area to read, how to apply and review the rules
-    any-tech.md                     shipping, repository, dead code, APIs, forced updates, CI, dependencies, design for verification, security
+    any-tech.md                     shipping, repository, dead code, APIs, forced updates, CI, dependencies, writing code, design for verification, security
     dependency-updates.md           procedure for majors and other updates that wait for a person
     github.md                       GitHub: settings, rulesets, review gate and approver app, pull request labels, Actions, environments, Dependabot
     github-setup.md                 the commands that apply github.md to a repo, in order
