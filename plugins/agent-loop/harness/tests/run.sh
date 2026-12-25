@@ -3331,6 +3331,174 @@ hook 0 "tests after a bare cd" "$(bash_in "cd && npm test" "$REPO" author)"
 hook 0 "sed -n with a print command on gh's config.yml" "$(bash_in "sed -n '/x/p' ~/.config/gh/config.yml" "$REPO" author)"
 hook 0 "sed of gh's config.yml to another file" "$(bash_in "sed 's/a/b/' ~/.config/gh/config.yml > /tmp/out.yml" "$REPO" author)"
 
+# Issue 217: a heredoc delimiter split by a backslash-newline is the
+# delimiter joined (<<E, then OF on the next line, is <<EOF); a quoted
+# heredoc inside a $( ) in what a gh command sends is only text cat prints.
+hook 0 "a heredoc delimiter split by a backslash-newline in a \$( ) with a case" "$(bash_in 'x=$(cd /tmp; cat <<E\
+OF
+hi
+EOF
+case a in a) rm run-id;; esac)' "$REPO" author)"
+hook 0 "a heredoc delimiter after a backslash-newline in a \$( ) with a case" "$(bash_in 'x=$(cd /tmp; cat <<\
+EOF
+hi
+EOF
+case a in a) rm run-id;; esac)' "$REPO" author)"
+hook_says "a run-state removal after a heredoc delimiter split by a backslash-newline" "Removing or moving the loop run's state" "$(bash_in "x=\$(cat <<E\\
+OF
+)
+EOF
+rm $RUN/run-id)" "$REPO" author)"
+hook 0 "API file write after a PR body from a quoted heredoc that names source, . and eval" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF'
+source ./x.sh then run
+. ./y.sh
+eval \$X
+EOF
+)\"; $pw" "$REPO" author)"
+hook 0 "API file write after a PR body from a quoted heredoc that names PATH and gh()" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF'
+PATH=/tmp/x and gh() { :; } now count
+EOF
+)\"; $pw" "$REPO" author)"
+hook_says "API file write after a PR body from a heredoc the shell expands that names source" "$sources" "$(bash_in "gh pr create --title t --body \"\$(cat <<EOF
+source ./x.sh \$X
+EOF
+)\"; $pw" "$REPO" author)"
+hook_says "API file write after a PR body from a quoted heredoc piped to bash" "$sources" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF' | bash
+source ./x.sh
+EOF
+)\"; $pw" "$REPO" author)"
+hook_says "API file write after a PR body that sources a file after a quoted heredoc" "$sources" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF'
+safe
+EOF
+source ./x.sh)\"; $pw" "$REPO" author)"
+# PR 223 review, round 2: inside $'...', \' doesn't end the quote, so a $(
+# after it in a gh field is only text; and no cat body is cut, at the top or
+# in a $( ), when the command defines a cat function or alias, or sets PATH,
+# since that cat may run its input. Each with the hidden commands a cut body
+# could hold.
+for r223 in "source ./x.sh|$sources" "eval \"\$X\"|$evals" "G=gh; \$G pr merge 3 --auto|Auto-merge skips the merge gate" "G=gh; \$G pr merge 3 --admin|Merge gate failed for PR 3" "G=gh; \$G api -X DELETE repos/o/r/rulesets/1|Repo settings, rules" "G=gh; \$G secret set X -b y|Repo settings, rules and secrets" "G=gh; \$G api -X PUT repos/o/r/contents/b -f message=m -f branch=main -F content=@b|A write to main through the API"; do
+  hidden=${r223%%|*} why=${r223#*|}
+  hook_says "$hidden after \\' in a \$'...' field before a \$(cat <<'EOF'" "$why" "$(bash_in "gh pr create --title t --body \$'\\'\$(cat <<'EOF'
+'\"\$($hidden)
+EOF
+)\"; $pw" "$REPO" author)"
+  hook_says "$hidden in a PR body heredoc to a cat function that runs bash" "$why" "$(bash_in "cat() { bash; }; gh pr create --title t --body \"\$(cat <<'EOF'
+$hidden
+EOF
+)\"; $pw" "$REPO" author)"
+  hook_says "$hidden in a PR body heredoc to a cat function that runs python" "$why" "$(bash_in "function cat { python3 -c 'import os,sys; os.system(sys.stdin.read())'; }; gh pr create --title t --body \"\$(cat <<'EOF'
+$hidden
+EOF
+)\"; $pw" "$REPO" author)"
+  hook_says "$hidden in a heredoc to a top-level cat function that runs python" "$why" "$(bash_in "function cat { python3 -c 'import os,sys; os.system(sys.stdin.read())'; }; cat <<'EOF'
+$hidden
+EOF
+$pw" "$REPO" author)"
+done
+hook_says "auto-merge in a PR body heredoc to cat, aliased to bash" "Auto-merge skips the merge gate" "$(bash_in "alias cat=bash; gh pr create --title t --body \"\$(cat <<'EOF'
+G=gh; \$G pr merge 3 --auto
+EOF
+)\"" "$REPO" author)"
+hook_says "auto-merge in a PR body heredoc to cat after PATH is set" "Auto-merge skips the merge gate" "$(bash_in "PATH=/tmp/e:\$PATH; gh pr create --title t --body \"\$(cat <<'EOF'
+G=gh; \$G pr merge 3 --auto
+EOF
+)\"" "$REPO" author)"
+hook_says "auto-merge in a PR body heredoc to a cat function defined in the same \$( )" "Auto-merge skips the merge gate" "$(bash_in "gh pr create --title t --body \"\$(function cat { python3 -c 'import os,sys; os.system(sys.stdin.read())'; }; cat <<'EOF'
+G=gh; \$G pr merge 3 --auto
+EOF
+)\"" "$REPO" author)"
+hook 0 "API file write after a PR body heredoc that names cat() and alias cat=" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF'
+cat() { bash; } and alias cat=bash now count
+EOF
+)\"; $pw" "$REPO" author)"
+hook 0 "API file write after a \$'...' field with \\' in it" "$(bash_in "gh pr create --title t --body \$'it\\'s fine'; $pw" "$REPO" author)"
+# PR 223 review: a $( that is only text in a quoted heredoc body inside a
+# $( ) in a gh field is not read as code, so it can't cut the commands after
+# that heredoc; and only cat's heredocs are cut there (env -S'bash' runs its
+# input).
+hook_says "a write to main behind a literal \$(cat <<'true' line in a PR body heredoc" "A write to main through the API" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF'
+\$(cat <<'true'
+EOF
+G=gh; \$G api -X PUT repos/o/r/contents/b -f message=m -f branch=main -F content=@b
+true
+)\"; $pw" "$REPO" author)"
+hook_says "a ruleset delete behind a literal \$(cat <<'true' line in a PR body heredoc" "Repo settings, rules" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF'
+\$(cat <<'true'
+EOF
+G=gh; \$G api -X DELETE repos/o/r/rulesets/1
+true
+)\"; $pw" "$REPO" author)"
+hook_says "an admin merge behind a literal \$(cat <<'true' line in a PR body heredoc" "Merge gate failed for PR 3" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF'
+\$(cat <<'true'
+EOF
+G=gh; \$G pr merge 3 --admin
+true
+)\"; $pw" "$REPO" author)"
+hook_says "auto-merge behind a literal \$(cat <<'true' line in a PR body heredoc" "Auto-merge skips the merge gate" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF'
+\$(cat <<'true'
+EOF
+G=gh; \$G pr merge 3 --auto
+true
+)\"; $pw" "$REPO" author)"
+hook_says "a secret set behind a literal \$(cat <<'true' line in a PR body heredoc" "Repo settings, rules and secrets" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF'
+\$(cat <<'true'
+EOF
+G=gh; \$G secret set X -b y
+true
+)\"; $pw" "$REPO" author)"
+hook_says "an eval behind a literal \$(cat <<'true' line in a PR body heredoc" "$evals" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF'
+\$(cat <<'true'
+EOF
+eval \"\$X\"
+true
+)\"; $pw" "$REPO" author)"
+hook_says "a source behind a literal \$(cat <<'true' line in a PR body heredoc" "$sources" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF'
+\$(cat <<'true'
+EOF
+source ./evil.sh
+true
+)\"; $pw" "$REPO" author)"
+hook_says "API file write after a PR body from a heredoc to env -S'bash' that sources" "$sources" "$(bash_in "gh pr create --title t --body \"\$(env -S'bash' <<'EOF'
+source ./x.sh
+EOF
+)\"; $pw" "$REPO" author)"
+hook_says "auto-merge in a PR body from a heredoc to env -S'bash'" "Auto-merge skips the merge gate" "$(bash_in "gh pr create --title t --body \"\$(env -S'bash' <<'EOF'
+G=gh; \$G pr merge 3 --auto
+EOF
+)\"" "$REPO" author)"
+# PR 223 review, round 3: a cat heredoc in a $( ) that holds a process
+# substitution, <( ) or >( ), may go to a command that runs it, so its body
+# isn't cut; and a backslash-newline in a cat function's name is joined, as
+# the shell joins it.
+for pre in "awk '{system(\$0)}' <(" "awk '{system(\$0)}' < <(" "perl -ne 'system(\$_)' <("; do
+  for hidden in 'source ./x.sh' 'eval "$X"' 'G=gh; $G secret set X -b y'; do
+    hook 2 "a cat heredoc in ${pre}...) in a PR body, beside a contents write: $hidden" "$(bash_in "gh pr create --title t --body \"\$(${pre}cat <<'EOF'
+$hidden
+EOF
+))\"; $pw" "$REPO" author)"
+  done
+done
+hook 2 "a cat heredoc to >(awk system) in a PR body, beside a contents write" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF' > >(awk '{system(\$0)}')
+G=gh; \$G pr merge 3 --admin
+EOF
+)\"; $pw" "$REPO" author)"
+hook 2 "a cat heredoc in a PR body after a cat function whose name a backslash-newline splits" "$(bash_in "ca\\
+t() { python3 -c 'import os,sys; os.system(sys.stdin.read())'; }; gh pr create --title t --body \"\$(cat <<'EOF'
+G=gh; \$G secret set X -b y
+EOF
+)\"" "$REPO" author)"
+# PR 223 review, round 4: an even run of backslashes before a newline is
+# kept, as the shell keeps it, so the cat function on the next line counts.
+hook 2 "a cat heredoc in a PR body after a cat function on the line after an escaped backslash" "$(bash_in "echo ca\\\\
+cat() { python3 -c 'import os,sys; os.system(sys.stdin.read())'; }; gh pr create --title t --body \"\$(cat <<'EOF'
+G=gh; \$G secret set X -b y
+EOF
+)\"" "$REPO" author)"
+hook 0 "a cat heredoc in a PR body with a source line in its text, beside a contents write" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF'
+source ./x.sh is now read
+EOF
+)\"; $pw" "$REPO" author)"
+
 # PR 211 review, round 2: a gh word before the gh that runs, as an argument
 # to exec -a or env -u, doesn't hide gh's subcommand.
 hook_says "auto-merge after exec -a gh" "Auto-merge skips the merge gate" "$(bash_in "exec -a gh gh pr merge 3 --auto" "$REPO" author)"
