@@ -2,6 +2,8 @@
 
 ## Start a new repository
 
+On GitHub, choose **Use this template** on [kstack-repo-template](https://github.com/ky1ejs/kstack-repo-template). If the checkout contains `.github/workflows/ci.yml`, skip the local installer and continue with the checklist below. GitHub copies files but leaves labels and rulesets behind.
+
 From `plugins/engineering`, run `./start-repo.sh /path/to/repo` in a checkout of kstack. The destination must exist and have no `.github` directory. This writes local files only. For an existing setup, use the individual templates below.
 
 - The starter assumes `main`. Adjust both CI and PR events if the default branch differs. Keep the paths in `.github/labeler.yml` and `.github/workflows/ci.yml` in sync when renaming or adding targets. Add each new job to the aggregate's `needs`.

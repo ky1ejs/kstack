@@ -12,7 +12,7 @@ Read only the area your task touches. Each file beside this one is one area:
 | File | Read it when the task touches |
 |---|---|
 | `any-tech.md` | any project: shipping and releases, forced updates for installed clients, the repo's layout and scripts, pull request descriptions, dead code, API schemas and generated code, CI and which targets it tests, dependencies, testability, tokens and secrets |
-| `github.md` | a repository on GitHub: its settings, rulesets, how pull requests get described, approved and labelled, Actions permissions, environments and secrets, Dependabot. For a new repo start with `start-repo.sh` in the plugin root. `github-setup.md` covers setup |
+| `github.md` | a repository on GitHub: its settings, rulesets, how pull requests get described, approved and labelled, Actions permissions, environments and secrets, Dependabot. For new repos follow `github-setup.md` to use kstack-repo-template or the local installer |
 | `dependency-updates.md` | an update pull request that waits for a person (a major, an action CI runs, a stuck minor) or a major upgrade: the procedure to group, read, adopt, get CI green and hand over. Read the Dependencies sections of `any-tech.md` and `github.md` too |
 | `apple.md` | an iOS or macOS app: the Xcode project, signing, notarization, distribution, the forced update screen, entitlements, platform services. Read `any-tech.md` too |
 | `apple-modules.md` | an iOS or macOS app's modules: adding or splitting a module, what it makes public, adding a target such as an extension, widget, watch app or App Clip, a module's resources, tests, fakes and previews. Read `apple.md` too |
