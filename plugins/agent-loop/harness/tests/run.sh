@@ -3499,6 +3499,58 @@ source ./x.sh is now read
 EOF
 )\"; $pw" "$REPO" author)"
 
+# Issue 219: a gh field or quoted word whose expansions all sit in single
+# quotes runs none of them; a trap whose string is one single-quoted word
+# that runs no built text passes whatever its signals.
+hook 0 "API file write after a single-quoted gh body that names \${ gh() ...; }" "$(bash_in "gh pr comment 3 --body 'the hook now refuses \${ gh() { :; }; }'; $pw" "$REPO" author)"
+hook 0 "API file write after a single-quoted gh body that names \$( ) and source" "$(bash_in "gh pr comment 3 --body 'run \$(cat x) then source it'; $pw" "$REPO" author)"
+hook 0 "API file write after a single-quoted gh field that names \${ gh() ...; }" "$(bash_in "gh api user -f x='\${ gh() { :; }; }'; $pw" "$REPO" author)"
+hook 0 "API file write after an ANSI-C quoted gh body that names \$( ) and source" "$(bash_in "gh pr comment 3 --body \$'a \\x27 \$(source x)'; $pw" "$REPO" author)"
+hook_says "API file write after a double-quoted gh body that sources in a \$( )" "$sources" "$(bash_in "gh pr comment 3 --body \"run \$(source x) then\"; $pw" "$REPO" author)"
+hook_says "API file write after a gh body that sources in a \$( ) after a single-quoted part" "$sources" "$(bash_in "gh pr comment 3 --body 'a'\"\$(source x)\"; $pw" "$REPO" author)"
+hook_says "API file write after a double-quoted gh body that defines gh in a \${ ...; }" "defines a gh function or alias" "$(bash_in "gh pr comment 3 --body \"x \${ gh() { :; }; }\"; $pw" "$REPO" author)"
+hook 0 "API file write after a cleanup trap on EXIT, INT and TERM" "$(bash_in "f=\$(mktemp); trap 'rm -f \"\$f\"' EXIT INT TERM; $pw" "$REPO" author)"
+hook 0 "API file write after a single-quoted ERR trap" "$(bash_in "trap 'echo failed >&2' ERR; $pw" "$REPO" author)"
+hook_says "API file write after a single-quoted DEBUG trap that evals a variable" "$evals" "$(bash_in "trap 'eval \"\$X\"' DEBUG; $pw" "$REPO" author)"
+hook_says "API file write after a single-quoted INT trap with a built command word" "$evals" "$(bash_in "trap '\$E x' INT; $pw" "$REPO" author)"
+hook_says "API file write after a single-quoted INT trap with an eval in a \${ ...; }" "$evals" "$(bash_in "trap 'x=\${ eval \"\$Y\"; }' INT; $pw" "$REPO" author)"
+hook_says "API file write after a single-quoted trap on a signal from a variable" "$evals" "$(bash_in "trap 'rm -f \"\$f\"' \$S; $pw" "$REPO" author)"
+hook_says "API file write after a single-quoted INT trap that sources a file" "$sources" "$(bash_in "trap 'source x.sh' INT; $pw" "$REPO" author)"
+# PR 224 review: a single-quoted trap string, and a ${ ...; } body, that set
+# a variable whose name the shell builds still count; an unquoted heredoc's
+# $( ) still has its quoted heredoc cut.
+hook_says "API file write after a single-quoted DEBUG trap with printf -v of a built name" "$evals" "$(bash_in "trap 'printf -v \"PA\${e}TH\" %s \"\$D\"' DEBUG; $pw" "$REPO" author)"
+hook_says "API file write after a single-quoted DEBUG trap that exports a built name" "$evals" "$(bash_in "trap 'export \"\$N=\$D\"' DEBUG; $pw" "$REPO" author)"
+hook_says "API file write after a single-quoted DEBUG trap with env and a built name" "$evals" "$(bash_in "trap 'env \"PA\${e}TH=x\" true' DEBUG; $pw" "$REPO" author)"
+hook_says "API file write after a \${ ...; } with printf -v of a built name" "with a \${ ...; }" "$(bash_in "X=\${ printf -v \"PA\${e}TH\" %s x; }; $pw" "$REPO" author)"
+hook 0 "API file write after a gh body from an unquoted heredoc with a quoted heredoc in a \$( ) that names source" "$(bash_in "gh pr comment 3 --body-file - <<EOF
+Notes: \$(cat <<'X'
+then source y
+X
+)
+EOF
+$pw" "$REPO" author)"
+hook_says "API file write after a gh body from an unquoted heredoc that sources in a \$( )" "$sources" "$(bash_in "gh pr comment 3 --body-file - <<EOF
+Notes: \$(source y)
+EOF
+$pw" "$REPO" author)"
+# PR 224 review, round 2: in the field walk a backslash is plain inside
+# '...' and escapes the next character inside $'...'; and mapfile or
+# readarray with -C runs its callback in this shell, as source does.
+hook_says "API file write after a gh field whose backslash is plain in single quotes, then \${ gh() ...; }" "defines a gh function or alias" "$(bash_in "gh pr comment 3 --body 'a\\'\"\${ gh() { :; }; }\"; $pw" "$REPO" author)"
+hook_says "API file write after a gh field whose backslash is plain in single quotes, then \$( )" "$sources" "$(bash_in "gh pr comment 3 --body 'a\\'\"\$(source x)\"; $pw" "$REPO" author)"
+hook_says "API file write after a gh field whose \$'...' ends in an escaped backslash, then \$( )" "$sources" "$(bash_in "gh pr comment 3 --body \$'a\\\\'\"\$(source x)\"; $pw" "$REPO" author)"
+hook 0 "API file write after a gh field with \\' inside \$'...'" "$(bash_in "gh pr comment 3 --body \$'it\\'s \$(source x)'; $pw" "$REPO" author)"
+hook_says "API file write after mapfile -C eval" "$sources" "$(bash_in "mapfile -C eval -c 1 a < x.sh; $pw" "$REPO" author)"
+hook_says "API file write after readarray with a quoted -C callback" "$sources" "$(bash_in "readarray -t -C 'eval' -c 1 a < x.sh; $pw" "$REPO" author)"
+hook_says "API file write after a single-quoted DEBUG trap with mapfile -C" "$sources" "$(bash_in "trap 'mapfile -C eval -c 1 a < x.sh' DEBUG; $pw" "$REPO" author)"
+hook 0 "API file write after mapfile without -C" "$(bash_in "mapfile -t lines < x.txt; $pw" "$REPO" author)"
+# PR 224 review, round 3: -C after a value-taking option in a cluster is
+# that option's value (-dC sets the delimiter to C).
+hook 0 "mapfile with C as its delimiter" "$(bash_in "mapfile -dC a < x" "$REPO" author)"
+hook 0 "API file write after mapfile with C as its delimiter" "$(bash_in "mapfile -dC a < x; $pw" "$REPO" author)"
+hook 0 "API file write after readarray -tdC" "$(bash_in "readarray -tdC a < x; $pw" "$REPO" author)"
+hook_says "API file write after mapfile -tC eval" "$sources" "$(bash_in "mapfile -tC eval -c 1 a < x.sh; $pw" "$REPO" author)"
 # PR 211 review, round 2: a gh word before the gh that runs, as an argument
 # to exec -a or env -u, doesn't hide gh's subcommand.
 hook_says "auto-merge after exec -a gh" "Auto-merge skips the merge gate" "$(bash_in "exec -a gh gh pr merge 3 --auto" "$REPO" author)"

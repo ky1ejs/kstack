@@ -434,7 +434,14 @@ words() {
 }
 
 # has_word <regex> <words>: one of the words matches the whole regex.
-has_word() { printf '%s\n' "$2" | grep -Eq -- "^($1)\$"; }
+# Matched in the shell, with no grep to start for each word list, since
+# check_segment asks it several times for each segment of a long command.
+has_word() {
+  local w re="^($1)\$" IFS='
+'
+  for w in $2; do [[ $w =~ $re ]] && return 0; done
+  return 1
+}
 
 current_branch() { git -C "$CWD" rev-parse --abbrev-ref HEAD 2>/dev/null; }
 
@@ -3315,42 +3322,67 @@ gh_args_cut() {
       END {
         for (j = 1; j <= n; j++) {
           split(r[j], f, "\t")
-          if (data && !sh && !keep && cat[f[2]] && !out[f[2]] && !(wf[f[2]] && runf) && f[1] == "B") { print f[3], f[4] - 1, (f[2] in x); continue }
+          if (data && !sh && !keep && cat[f[2]] && !out[f[2]] && !(wf[f[2]] && runf) && f[1] == "B") { print f[3], f[4] - 1, (f[2] in x), "b"; continue }
           if (!gh[f[2]]) continue
-          if (f[1] == "F") print f[4], f[5], !code
-          else if (f[1] == "Q") print f[3], f[4], !code
-          else if (f[1] == "B") print f[3], f[4] - 1, (f[2] in x) && !code
+          if (f[1] == "F") print f[4], f[5], !code, "w"
+          else if (f[1] == "Q") print f[3], f[4], !code, "w"
+          else if (f[1] == "B") print f[3], f[4] - 1, (f[2] in x) && !code, "b"
         }
       }' | sort -n -k1,1)
   # A span that holds a $(...), ${...} or backtick the shell runs is kept, so
   # a gh function defined in one (bash 5.3's ${ gh() { ...; }; }) counts
-  # (issue 207). Heredoc bodies the shell doesn't expand are cut all the same.
-  # A quoted heredoc inside a $( ) in a kept field or word (--body "$(cat
-  # <<'EOF' ... EOF)") is only text cat prints, so its body is cut too, past
-  # the commands of a shell (nested_bodies, issue 217). The walk goes on past
-  # the end of each $( ) it finds, so a $( that is only text in a heredoc
-  # body there isn't read as code (PR 223 review); a $( ) inside one is kept
-  # whole. It skips a $'...' whole, where \' doesn't end the quote, as the
-  # shell does, so a $( after it is read as the shell reads it (PR 223
-  # review, round 2).
+  # (issue 207). In a word or a field, only one outside single quotes and
+  # $'...' runs, so a span whose expansions all sit in them is cut
+  # (--body 'the hook refuses ${ gh() ...; }', issue 219); in a heredoc's
+  # body, quotes don't quote. Heredoc bodies the shell doesn't expand are cut
+  # all the same. A quoted heredoc inside a $( ) in a kept field or word
+  # (--body "$(cat <<'EOF' ... EOF)") is only text cat prints, so its body is
+  # cut too, past the commands of a shell (nested_bodies, issue 217). The walk
+  # goes on past the end of each $( ) it finds, so a $( that is only text in a
+  # heredoc body there isn't read as code (PR 223 review); a $( ) inside one
+  # is kept whole. A $'...' is skipped whole, where \' doesn't end the
+  # quote, as the shell does (PR 223 review, round 2).
   spans=$(printf '%s\n' "$TEXT" | LC_ALL=C awk -v spans="$spans" "$MATCH_AWK"'{ s = s $0 "\n" } END {
       n = split(spans, p, /[ \n]+/); L = length(s)
-      for (k = 1; k + 2 <= n; k += 3) {
+      for (k = 1; k + 3 <= n; k += 4) {
         w = substr(s, p[k], p[k + 1] - p[k] + 1)
         if (!p[k + 2] || w !~ /[$][({]|`/) { print p[k], p[k + 1]; continue }
-        sq = 0; dq = 0
+        # A heredoc body the shell expands: quotes are only text there, and
+        # a backslash escapes only $, a backtick, a backslash or a newline,
+        # so its $( ) are found with no quote state and their quoted
+        # heredocs cut as in a field (PR 224 review).
+        if (p[k + 3] == "b") {
+          for (j = p[k]; j <= p[k + 1]; j++) {
+            ch = substr(s, j, 1)
+            if (ch == "\\") { j++; continue }
+            if (ch == "`") { e = tick(s, L, j); if (!e) break; j = e; continue }
+            if (ch == "$" && (substr(s, j + 1, 1) == "(" || substr(s, j + 1, 1) == "{")) {
+              e = closer(s, L, j + 1); if (!e) break
+              if (substr(s, j + 1, 1) == "(" && substr(s, j + 2, 1) != "(" && e <= p[k + 1]) print "S", j + 2, e - 1
+              j = e; continue
+            }
+          }
+          continue
+        }
+        sq = 0; dq = 0; ex = 0
         for (j = p[k]; j <= p[k + 1]; j++) {
           ch = substr(s, j, 1)
-          if (sq) { if (ch == "\047") sq = 0; continue }
+          if (sq) { if (ch == "\047") sq = 0; else if (sq == 2 && ch == "\\") j++; continue }
           if (ch == "\\") { j++; continue }
           if (ch == "\"") { dq = !dq; continue }
-          if (ch == "$" && substr(s, j + 1, 1) == "\047" && !dq) { e = tick(s, L, j + 1); if (e) { j = e; continue } }
           if (ch == "\047" && !dq) { sq = 1; continue }
-          if (ch == "$" && substr(s, j + 1, 1) == "(" && substr(s, j + 2, 1) != "(") {
-            e = closer(s, L, j + 1)
-            if (e && e <= p[k + 1]) { print "S", j + 2, e - 1; j = e }
+          if (ch == "$" && substr(s, j + 1, 1) == "\047" && !dq) { sq = 2; j++; continue }
+          if (ch == "`") { ex = 1; e = tick(s, L, j); if (!e) break; j = e; continue }
+          if (ch == "$" && (substr(s, j + 1, 1) == "(" || substr(s, j + 1, 1) == "{")) {
+            ex = 1; e = closer(s, L, j + 1); if (!e) break
+            if (substr(s, j + 1, 2) == "((" ) { j = e; continue }
+            if (substr(s, j + 1, 1) == "(" && e <= p[k + 1]) S[++ns] = (j + 2) " " (e - 1)
+            j = e; continue
           }
         }
+        if (!ex && j > p[k + 1]) { print p[k], p[k + 1]; continue }
+        for (m = 1; m <= ns; m++) print "S", S[m]
+        ns = 0
       }
     }')
   if printf '%s\n' "$spans" | grep -q '^S '; then
@@ -3808,9 +3840,14 @@ assigns_built_name() {
 
 # sources_code: the command runs . or source (past NAME=value words, the
 # shell's own words, builtin, command, eval and trap, as cmd_heads reads it),
-# which can define a gh function from a file the hook never reads (issue 205).
+# which can define a gh function from a file the hook never reads (issue 205),
+# or mapfile or readarray with -C, which runs its callback in this shell for
+# the lines it reads, so mapfile -C eval -c 1 a < x.sh runs x.sh as source
+# does (PR 224 review). -C counts as its own word or after only -t in a
+# cluster, since every other option of theirs takes a value, so -dC sets
+# the delimiter to C (PR 224 review, round 3).
 sources_code() {
-  cmd_heads | grep -Eq '^(\.|source)( |$)'
+  cmd_heads | grep -Eq '^(\.|source)( |$)|^(mapfile|readarray)( [^ ]*)* -t*C'
 }
 
 # evals_built: the command runs eval or trap on text the shell builds: a
@@ -3848,13 +3885,15 @@ evals_built() {
       }
       $1 == "W" && k[$2] == "eval" && $3 ~ /^1/ { b[$2] = 1 }
       $1 == "W" && k[$2] == "trap" {
-        v = substr($4, 2); aw[$2] = 0
+        v = substr($4, 2); aw[$2] = 0; qw[$2] = 0
         if ($3 ~ /^1/ || v ~ /[$`]/) b[$2] = 1
         if (!a[$2] && !dd[$2] && v ~ /^-./) { if (v == "--") dd[$2] = 1; next }
-        if (!a[$2]) { a[$2] = 1; af[$2] = $3; aw[$2] = 1; next }
+        if (!a[$2]) { a[$2] = 1; af[$2] = $3; aw[$2] = 1; qw[$2] = 1; next }
         ns[$2]++
+        if ($3 ~ /^1/) sx[$2] = 1
         if (!($3 ~ /^0/ && (toupper(v) == "EXIT" || v == "0"))) other[$2] = 1
       }
+      $1 == "Q" && qw[$2] { qs[$2] = $3; qe[$2] = $4; qw[$2] = 0 }
       $1 == "E" && aw[$2] { as[$2] = $3; ae[$2] = $4; aw[$2] = 0 }
       END {
         for (j = 1; j <= n; j++) {
@@ -3864,12 +3903,21 @@ evals_built() {
             if (af[c] !~ /^1/) continue
             if (as[c] != "") { print "C\t" as[c] "\t" ae[c]; continue }
           }
+          if (k[c] == "trap" && ns[c] && !sx[c] && af[c] ~ /^01/ && qs[c] != "") { print "T\t" qs[c] "\t" qe[c]; continue }
           print "B"
         }
       }')
   printf '%s\n' "$out" | grep -qx B && return 0
-  while IFS="$TAB" read -r _ a b; do
+  while IFS="$TAB" read -r t a b; do
     [ -n "$a" ] || continue
+    # A trap on any signals whose string is one single-quoted word: fixed
+    # text, read as a command of its own, as a ${ ...; } body is, so it
+    # passes when that runs no eval or trap on built text and no command
+    # word the shell builds (trap 'rm -f "$f"' EXIT INT TERM, issue 219).
+    if [ "$t" = T ]; then
+      trap_text_built "$a" "$b" && return 0
+      continue
+    fi
     # The trap string as written: refused when an expansion in it sits
     # outside double quotes (it may split into a signal) or it holds a
     # ${ ...; }, which runs in this shell as the trap is set.
@@ -3890,6 +3938,20 @@ evals_built() {
 $out
 EB_EOF
   return 1
+}
+
+# trap_text_built <start> <end>: 0 unless the word at those places in TEXT
+# is one single-quoted string whose text, read as a command of its own,
+# runs no eval or trap on built text and no command word the shell builds,
+# and sets no variable whose name the shell builds, in a ${ ...; } either
+# (funsub_body_built, in a subshell so the command's TEXT and SCAN stay).
+trap_text_built() {
+  local w
+  w=$(printf '%s\n' "$TEXT" | LC_ALL=C awk -v a="$1" -v b="$2" '{ s = s $0 "\n" } END { printf "%s", substr(s, a, b - a + 1) }')
+  case "$w" in \'*\') ;; *) return 0 ;; esac
+  w=${w#\'}; w=${w%\'}
+  case "$w" in *\'*) return 0 ;; esac
+  (funsub_body_built "$(printf '%s' "$w" | sed 's/\\/\\\\/g')")
 }
 
 # cmd_word_built: a command's command word (past NAME=value words, the
@@ -4005,14 +4067,17 @@ funsub_bodies() {
 # shell, as the word that holds it expands, so eval or trap on text the
 # shell builds there, or a command word the shell builds, can define a gh
 # function as well (X=${ $E "$Y"; }, PR 213 review). Each body is read as a
-# command of its own, through evals_built, cmd_word_built and this check.
+# command of its own, through evals_built, cmd_word_built, this check and
+# assigns_built_name, since a variable set there through a name the shell
+# builds may be PATH or GH_CONFIG_DIR (${ printf -v "PA${e}TH" ...; }, and
+# a single-quoted trap string, read the same way: PR 224 review).
 funsub_body_built() {
   TEXT=$(printf '%b' "$1")
   SCANNED=0
   SCAN=""
   ARGS_CUT_SET=0
   ARGS_CUT_DATA_SET=0
-  evals_built || cmd_word_built || funsub_built
+  evals_built || cmd_word_built || funsub_built || assigns_built_name
 }
 funsub_built() {
   local b
@@ -4126,7 +4191,7 @@ check_gh_api() {
       fi
       # So can one from a file the command sources (issue 205).
       if sources_code; then
-        al_add_reason "A file write through the API in a command that runs . or source, whose file can define a gh function or alias that changes the words gh gets, such as --input. Run the write in a command of its own: gh api -X PUT <path> -F content=@<file.b64> -f message=<message> -f branch=<branch>."
+        al_add_reason "A file write through the API in a command that runs . or source (or mapfile -C, whose callback runs for each line it reads), whose file can define a gh function or alias that changes the words gh gets, such as --input. Run the write in a command of its own: gh api -X PUT <path> -F content=@<file.b64> -f message=<message> -f branch=<branch>."
         return
       fi
       # So can a gh other than the one PATH finds (issue 202).
