@@ -197,8 +197,8 @@ On an Orca without a change feed, or a harness that can't wake you when a backgr
 
 | Loop stage | Orca |
 |---|---|
-| ready | `TODO`, `isBlocked` false, no unread decision blocking it, no `loop.hold`, no `loop.pr`, and not the sweep task. On an Orca without `isBlocked`, no open blocker by the check above either |
-| blocked | `loop.hold` set, `isBlocked` true, or an unread decision blocking it. On an Orca without `isBlocked`, an open blocker by the check above. The status stays as it was while the task is owned, and is `TODO` once it is released, with a comment saying why |
+| ready | `TODO`, `isBlocked` false, no unread decision, or decision task without `loop-read`, blocking it, no `loop.hold`, no `loop.pr`, and not the sweep task. On an Orca without `isBlocked`, no open blocker by the check above either |
+| blocked | `loop.hold` set, `isBlocked` true, or an unread decision, or decision task without `loop-read`, blocking it. On an Orca without `isBlocked`, an open blocker by the check above. The status stays as it was while the task is owned, and is `TODO` once it is released, with a comment saying why |
 | authoring | `IN_PROGRESS` |
 | in review, actioning review | `IN_REVIEW` |
 | merged | `DONE`, set by the parent (or Orca's auto close on merge, which the parent then checks) |
