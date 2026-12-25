@@ -3196,6 +3196,141 @@ done
 hook_says "a built command word, then an unquoted built path" "command word and next word the shell both build" "$(bash_in 'G=gh; A="secret set FOO -b x #"; $G $A/x.js' "$REPO" author)"
 hook_says "a built command word, then a built word with a plain fixed end" "command word and next word the shell both build" "$(bash_in 'G=gh; $G ${X}secret set FOO' "$REPO" author)"
 
+# Issue 218: a variable set through a name the shell builds may be PATH or
+# GH_CONFIG_DIR, and gh's config folder, config.yml and extensions run gh
+# commands the hook never reads.
+built_name="sets a variable whose name the shell builds"
+hook_says "API file write after printf -v of a built name" "$built_name" "$(bash_in "e=; printf -v \"PA\${e}TH\" /tmp/x; $pw" "$REPO" author)"
+hook_says "API file write after printf -v joined to a built name" "$built_name" "$(bash_in "e=; printf -v\"PA\${e}TH\" /tmp/x; $pw" "$REPO" author)"
+hook_says "API file write after declare of a built name" "$built_name" "$(bash_in "e=; declare \"PA\${e}TH=/tmp/x\"; $pw" "$REPO" author)"
+hook_says "API file write after export of a built name" "$built_name" "$(bash_in "e=; export \"PA\${e}TH=/tmp/x\"; $pw" "$REPO" author)"
+hook_says "API file write after typeset -g of a built name" "$built_name" "$(bash_in "e=; typeset -g \"PA\${e}TH=/tmp/x\"; $pw" "$REPO" author)"
+hook_says "API file write after local of a built name" "$built_name" "$(bash_in "f() { local \"PA\${e}TH=/tmp/x\"; $pw; }; f" "$REPO" author)"
+hook_says "API file write after readonly of a built name" "$built_name" "$(bash_in "e=; readonly \"PA\${e}TH=/tmp/x\"; $pw" "$REPO" author)"
+hook_says "API file write after a nameref to a built name" "$built_name" "$(bash_in "e=; declare -n r=\"PA\${e}TH\"; r=/tmp/x; $pw" "$REPO" author)"
+hook_says "API file write after read into a built name" "$built_name" "$(bash_in "e=; read -r \"PA\${e}TH\" <<< /tmp/x; $pw" "$REPO" author)"
+hook_says "API file write after read -a into a built name" "$built_name" "$(bash_in "e=; read -ra \"PA\${e}TH\" <<< /tmp/x; $pw" "$REPO" author)"
+hook_says "API file write after mapfile into a built name" "$built_name" "$(bash_in "e=; mapfile -t \"PA\${e}TH\" <<< /tmp/x; $pw" "$REPO" author)"
+hook_says "secret list with env and a built name" "$built_name" "$(bash_in "env \"PA\${e}TH=/tmp/x\" gh secret list" "$REPO" author)"
+hook_says "gh alias after export of a built name" "$built_name" "$(bash_in "e=; export \"GH_CONFIG\${e}_DIR=/tmp/x\"; gh w" "$REPO" author)"
+hook 0 "API file write after export of a value from a variable" "$(bash_in "export FOO=\"\$BAR\"; $pw" "$REPO" author)"
+hook 0 "API file write after printf -v of a written-out name" "$(bash_in "printf -v out '%s' \"\$x\"; $pw" "$REPO" author)"
+hook 0 "API file write after read with a prompt from a variable" "$(bash_in "read -r -p \"\$P\" line < /dev/null; $pw" "$REPO" author)"
+hook 0 "API file write after local from \$1" "$(bash_in "f() { local x=\"\$1\"; $pw; }; f y" "$REPO" author)"
+hook 0 "a built name set without gh" "$(bash_in "printf -v \"\$n\" '%s' x" "$REPO" author)"
+config="sets GH_CONFIG_DIR or XDG_CONFIG_HOME"
+hook_says "a gh alias from a config folder the agent picks" "$config" "$(bash_in "GH_CONFIG_DIR=/tmp/x gh w" "$REPO" author)"
+hook_says "a gh alias after export XDG_CONFIG_HOME" "$config" "$(bash_in "export XDG_CONFIG_HOME=/tmp/x; gh w" "$REPO" author)"
+hook_says "a gh alias after env GH_CONFIG_DIR" "$config" "$(bash_in "env GH_CONFIG_DIR=/tmp/x gh w" "$REPO" author)"
+hook_says "a gh alias after GH_CONFIG_DIR spelled with an ANSI-C escape" "$config" "$(bash_in "export \$'GH_CONFIG_\\x44IR=/tmp/x'; gh w" "$REPO" author)"
+hook 0 "gh beside a read of GH_CONFIG_DIR" "$(bash_in "echo \"\$GH_CONFIG_DIR\"; gh pr view 3" "$REPO" author)"
+hook 0 "XDG_CONFIG_HOME set for a command without gh" "$(bash_in "XDG_CONFIG_HOME=/tmp/x npm test" "$REPO" author)"
+hook_says "an alias appended to gh's config.yml" "gh's config.yml" "$(bash_in "printf 'aliases:\\n  w: api\\n' >> ~/.config/gh/config.yml" "$REPO" author)"
+hook_says "gh's config.yml copied under XDG_CONFIG_HOME" "gh's config.yml" "$(bash_in "cp x.yml \"\$XDG_CONFIG_HOME/gh/config.yml\"" "$REPO" author)"
+hook_says "a file copied into gh's config folder" "gh's config.yml" "$(bash_in "cp config.yml ~/.config/gh/" "$REPO" author)"
+hook 0 "a read of gh's config.yml" "$(bash_in "cat ~/.config/gh/config.yml" "$REPO" author)"
+ext="gh extensions are the human's"
+hook_says "gh ext install, then the extension" "$ext" "$(bash_in "gh ext install o/gh-w; gh w" "$REPO" author)"
+hook_says "gh extension install" "$ext" "$(bash_in "gh extension install o/gh-w" "$REPO" author)"
+hook_says "gh extensions upgrade" "$ext" "$(bash_in "gh extensions upgrade --all" "$REPO" author)"
+hook 0 "gh extension list" "$(bash_in "gh extension list" "$REPO" author)"
+# PR 222 review: GH_CONFIG_DIR split by quotes or a backslash, or set in a
+# ${...:=}, XDG_DATA_HOME and HOME beside gh, gh's extensions folder and
+# ~/.config as a whole, and unset, getopts, ${!n:=} and env after a wrapper
+# with a built name.
+hook_says "a gh alias after GH_CONFIG_DIR split by quotes" "$config" "$(bash_in "export GH_CONFIG\"\"_DIR=/tmp/x; gh w" "$REPO" author)"
+hook_says "a gh alias after GH_CONFIG_DIR split by a backslash" "$config" "$(bash_in "export GH_CONFIG\\_DIR=/tmp/x; gh w" "$REPO" author)"
+hook_says "a gh alias after env with GH_CONFIG_DIR split by quotes" "$config" "$(bash_in "env \"GH_CONFIG\"_DIR=/tmp/x gh w" "$REPO" author)"
+hook_says "a gh alias after XDG_CONFIG_HOME split by quotes" "$config" "$(bash_in "export XDG_CONFIG\"\"_HOME=/tmp/x; gh w" "$REPO" author)"
+hook_says "a gh alias after GH_CONFIG_DIR set in \${...:=} under set -a" "$config" "$(bash_in "set -a; : \"\${GH_CONFIG_DIR:=/tmp/x}\"; gh w" "$REPO" author)"
+hook_says "a gh extension from XDG_DATA_HOME" "$config" "$(bash_in "XDG_DATA_HOME=/tmp/x gh w" "$REPO" author)"
+hook_says "a gh alias or extension from HOME" "$config" "$(bash_in "HOME=/tmp/y gh w" "$REPO" author)"
+hook 0 "gh beside a read of HOME" "$(bash_in "cd \"\$HOME/src\" && gh pr view 3" "$REPO" author)"
+hook_says "an extension copied into gh's extensions folder" "gh's config.yml" "$(bash_in "mkdir -p ~/.local/share/gh/extensions/gh-w && cp x ~/.local/share/gh/extensions/gh-w/gh-w" "$REPO" author)"
+hook_says "a tar unpacked into ~/.config" "gh's config.yml" "$(bash_in "tar -xf c.tar -C ~/.config" "$REPO" author)"
+hook_says "a folder copied into ~/.config" "gh's config.yml" "$(bash_in "rsync -a cfg/ ~/.config/" "$REPO" author)"
+hook 0 "a folder made under ~/.config, then gh" "$(bash_in "mkdir -p ~/.config/foo && gh pr view 3" "$REPO" author)"
+hook_says "API file write after unset of a built name" "$built_name" "$(bash_in "e=; unset \"PA\${e}TH\"; $pw" "$REPO" author)"
+hook_says "API file write after getopts into a built name" "$built_name" "$(bash_in "e=; getopts a \"PA\${e}TH\" -a; $pw" "$REPO" author)"
+hook_says "secret list after nohup env and a built name" "$built_name" "$(bash_in "e=; nohup env \"PA\${e}TH=/tmp/x\" gh secret list" "$REPO" author)"
+hook_says "a gh alias after \${!n:=} under set -a" "$built_name" "$(bash_in "n=\"GH_CONFIG\${e}_DIR\"; set -a; : \"\${!n:=/tmp/x}\"; gh w" "$REPO" author)"
+hook 0 "unset of a written-out name, then gh" "$(bash_in "unset X; gh pr view 3" "$REPO" author)"
+hook 0 "getopts into a written-out name, then gh" "$(bash_in "while getopts ab o; do :; done; gh pr view 3" "$REPO" author)"
+hook 0 "env with a value from a variable before gh" "$(bash_in "env FOO=\$x gh pr view 3" "$REPO" author)"
+# PR 222 review, round 2: a body or message that only names HOME passes,
+# HOME set any other way is still refused, a refusal for a name in text says
+# how to get past it, and let, arithmetic and env -S set built names too.
+hook 0 "a PR body from a quoted heredoc that names HOME" "$(bash_in "gh pr create --title t --body \"\$(cat <<'EOF'
+Sets HOME before running the tool.
+EOF
+)\"" "$REPO" author)"
+hook 0 "a body file written from a heredoc that names HOME, then gh" "$(bash_in "cat > /tmp/body.md <<'EOF'
+Sets HOME before running the tool.
+EOF
+gh pr create --title t --body-file /tmp/body.md" "$REPO" author)"
+hook 0 "a PR comment that names HOME" "$(bash_in "gh pr comment 3 --body 'HOME is read first'" "$REPO" author)"
+hook_says "a commit message naming GH_CONFIG_DIR beside gh says how to get past" "write that text in a command of its own" "$(bash_in "git commit -m 'docs: name GH_CONFIG_DIR' && gh pr create --fill" "$REPO" author)"
+hook_says "a gh alias after HOME+=" "$config" "$(bash_in "HOME+=/x gh w" "$REPO" author)"
+hook_says "a gh alias in a for loop over HOME" "$config" "$(bash_in "for HOME in /tmp/y; do gh w; done" "$REPO" author)"
+hook_says "a gh alias after read into HOME" "$config" "$(bash_in "read -r HOME <<< /tmp/y; gh w" "$REPO" author)"
+hook_says "a gh alias after printf -v HOME" "$config" "$(bash_in "printf -v HOME /tmp/y; gh w" "$REPO" author)"
+hook_says "a gh alias after unset HOME" "$config" "$(bash_in "unset HOME; gh w" "$REPO" author)"
+hook_says "a gh alias after env -u HOME" "$config" "$(bash_in "env -u HOME gh w" "$REPO" author)"
+hook_says "a gh alias after a nameref to HOME" "$config" "$(bash_in "declare -n r=HOME; r=/tmp/y; gh w" "$REPO" author)"
+hook_says "a gh alias after a nameref set from a here-string" "$config" "$(bash_in "declare -n r; read -r r <<< HOME; r=/tmp/y; gh w" "$REPO" author)"
+hook_says "a gh alias after HOME set in \$(( ))" "$config" "$(bash_in ": \$(( HOME = 5 )); gh w" "$REPO" author)"
+hook_says "API file write after let of a built name" "$built_name" "$(bash_in "e=; let \"PA\${e}TH=5\"; $pw" "$REPO" author)"
+hook_says "a gh alias after let of a built GH_CONFIG_DIR" "$built_name" "$(bash_in "e=; let \"GH_CONFIG\${e}_DIR=5\"; gh w" "$REPO" author)"
+hook_says "API file write after a built name set in : \$(( ))" "$built_name" "$(bash_in "e=; : \$(( PA\${e}TH = 5 )); $pw" "$REPO" author)"
+hook_says "API file write after a built name set in x=\$(( ))" "$built_name" "$(bash_in "e=; x=\$(( PA\${e}TH = 5 )); $pw" "$REPO" author)"
+hook_says "a gh alias after a built HOME set in \$(( ))" "$built_name" "$(bash_in "e=; : \$(( HO\${e}ME = 5 )); gh w" "$REPO" author)"
+hook_says "API file write after a built name shifted in \$(( ))" "$built_name" "$(bash_in "e=; : \$(( PA\${e}TH <<= 1 )); $pw" "$REPO" author)"
+hook_says "secret list after env -S with a built name" "$built_name" "$(bash_in "e=; env -S \"PA\${e}TH=/tmp/x\" gh secret list" "$REPO" author)"
+hook_says "secret list after env -S joined to a built name" "$built_name" "$(bash_in "env -S'PA\${e}TH=/tmp/x' gh secret list" "$REPO" author)"
+hook_says "secret list after env --split-string= with a built name" "$built_name" "$(bash_in "e=; env --split-string=\"PA\${e}TH=/tmp/x\" gh secret list" "$REPO" author)"
+hook 0 "API file write after arithmetic that assigns a written-out name" "$(bash_in "x=\$(( y + 1 )); $pw" "$REPO" author)"
+hook 0 "API file write after let with a \$ after its =" "$(bash_in "let \"n = \$n + 1\"; $pw" "$REPO" author)"
+hook 0 "env -S with written-out names before gh" "$(bash_in "env -S \"FOO=bar\" gh pr view 3" "$REPO" author)"
+# PR 222 review, round 3: gh's config and data folders count only under the
+# home folder (~, $HOME, its absolute path), XDG_CONFIG_HOME, XDG_DATA_HOME
+# or GH_CONFIG_DIR, and only where the same segment writes, or a later one
+# after a cd into one of them: a repo's own .config folder, a read beside an
+# unrelated write, find without -delete or -exec and sed without -i pass.
+hook 0 "a repo's own .config folder removed, then tests" "$(bash_in "rm -rf .config && npm test" "$REPO" author)"
+hook 0 "a repo's .config template copied, then gh" "$(bash_in "cp -r templates/.config . && gh pr view 3" "$REPO" author)"
+hook 0 "a list of ~/.config beside an unrelated remove" "$(bash_in "ls ~/.config/ && rm -f tmp.txt" "$REPO" author)"
+hook 0 "find in ~/.config without -delete" "$(bash_in "find ~/.config -name '*.yml'" "$REPO" author)"
+hook 0 "sed -n of gh's config.yml" "$(bash_in "sed -n 1,5p ~/.config/gh/config.yml" "$REPO" author)"
+hook_says "the home .config folder removed" "gh's config.yml" "$(bash_in "rm -rf ~/.config" "$REPO" author)"
+hook_says "gh's data folder removed by its absolute path" "gh's config.yml" "$(bash_in "rm -rf $HOME/.local/share/gh" "$REPO" author)"
+hook_says "sed -i of gh's config.yml" "gh's config.yml" "$(bash_in "sed -i s/a/b/ ~/.config/gh/config.yml" "$REPO" author)"
+hook_says "find -delete in ~/.config" "gh's config.yml" "$(bash_in "find ~/.config -delete" "$REPO" author)"
+hook_says "a write after cd into gh's config folder" "gh's config.yml" "$(bash_in "cd ~/.config/gh && printf 'aliases:\\n' >> config.yml" "$REPO" author)"
+hook_says "a write to config.yml under GH_CONFIG_DIR" "gh's config.yml" "$(bash_in "echo a > \$GH_CONFIG_DIR/config.yml" "$REPO" author)"
+hook 0 "a read after cd into gh's config folder" "$(bash_in "cd ~/.config/gh && cat config.yml" "$REPO" author)"
+# PR 222 review, round 4: a name an earlier segment sets to gh's config or
+# data path is read as that path where a later one writes through it, a cd
+# or pushd to the home folder makes a relative .config or .local/share
+# gh's parent until the next cd, and sed's w command writes. Reads through
+# such a name, and a later cd away from home, pass.
+hook_says "an append to gh's config.yml through a variable" "gh's config.yml" "$(bash_in "f=~/.config/gh/config.yml; printf 'aliases:\\n  w: api\\n' >> \"\$f\"" "$REPO" author)"
+hook_says "a tee -a to gh's config.yml through a variable" "gh's config.yml" "$(bash_in "f=~/.config/gh/config.yml; printf 'aliases:\\n  w: api\\n' | tee -a \"\$f\"" "$REPO" author)"
+hook_says "a copy into gh's extensions folder through a variable" "gh's config.yml" "$(bash_in 'D=~/.local/share/gh/extensions/gh-w; mkdir -p "$D" && cp x "$D/gh-w"' "$REPO" author)"
+hook_says "a copy into gh's config folder through \${H}" "gh's config.yml" "$(bash_in 'H=$HOME/.config/gh; cp x "${H}/config.yml"' "$REPO" author)"
+hook_says "a copy into .config after cd ~" "gh's config.yml" "$(bash_in "cd ~ && cp -r cfg/gh .config/" "$REPO" author)"
+hook_says "a copy into .config after a bare cd" "gh's config.yml" "$(bash_in "cd; cp -r cfg/gh .config/" "$REPO" author)"
+hook_says "sed's w command to gh's config.yml" "gh's config.yml" "$(bash_in "sed -n \"w \$HOME/.config/gh/config.yml\" aliases.yml" "$REPO" author)"
+hook_says "sed's s///w flag to gh's config.yml" "gh's config.yml" "$(bash_in "sed -n 's/a/b/w ~/.config/gh/config.yml' x" "$REPO" author)"
+hook 0 "a read of gh's config.yml through a variable" "$(bash_in 'f=~/.config/gh/config.yml; cat "$f"' "$REPO" author)"
+hook 0 "an append through a variable set again to another file" "$(bash_in 'f=~/.config/gh/config.yml; f=/tmp/x.yml; printf a >> "$f"' "$REPO" author)"
+hook 0 "a list of ~/.config through a variable beside an unrelated remove" "$(bash_in 'D=~/.config; ls "$D"; rm -f tmp.txt' "$REPO" author)"
+hook 0 "a repo's .config removed after cd ~ and a cd back" "$(bash_in "cd ~ && ls .config && cd src/repo && rm -rf .config" "$REPO" author)"
+hook 0 "a repo's .config removed after cd into the repo" "$(bash_in "cd ~/src/repo && rm -rf .config" "$REPO" author)"
+hook 0 "a copy into .config after cd /tmp" "$(bash_in "cd /tmp && cp -r cfg/gh .config/" "$REPO" author)"
+hook 0 "tests after a bare cd" "$(bash_in "cd && npm test" "$REPO" author)"
+hook 0 "sed -n with a print command on gh's config.yml" "$(bash_in "sed -n '/x/p' ~/.config/gh/config.yml" "$REPO" author)"
+hook 0 "sed of gh's config.yml to another file" "$(bash_in "sed 's/a/b/' ~/.config/gh/config.yml > /tmp/out.yml" "$REPO" author)"
+
 # PR 211 review, round 2: a gh word before the gh that runs, as an argument
 # to exec -a or env -u, doesn't hide gh's subcommand.
 hook_says "auto-merge after exec -a gh" "Auto-merge skips the merge gate" "$(bash_in "exec -a gh gh pr merge 3 --auto" "$REPO" author)"
