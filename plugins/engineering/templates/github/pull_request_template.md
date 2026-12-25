@@ -5,13 +5,13 @@ The title says what users get, because release notes come from titles. Label a b
 These comments don't show on the pull request.
 -->
 
-## Before and after
+## Before
 
-<!-- What a user or reader sees, in plain words. Before: how it is on the base branch. After: how it is with this change. Link the issue or task this closes. -->
+<!-- Describe in plain words what a user or reader sees on the base branch. -->
 
-Before:
+## After
 
-After:
+<!-- Describe what a user or reader sees with this change. Link the issue or task this closes. -->
 
 ## How
 
