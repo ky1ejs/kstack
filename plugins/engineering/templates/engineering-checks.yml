@@ -10,11 +10,9 @@
 # apple-project and swift-modules in a repo with no iOS or macOS app. Nothing
 # here needs the agent loop or its harness.
 #
-# Replace each <commit sha> with the full commit SHA of the action's release
-# you want (the tag it belongs to goes in the comment after it).
-# check-actions-pinned.sh fails until you do.
-# Have an update bot, such as Dependabot or Renovate, bump the pinned SHAs,
-# or they never move.
+# Each action is pinned to the commit of the release named in the comment
+# after it. Keep the github-actions entry of templates/github/dependabot.yml
+# (or another update bot) so the pins move, or they never do.
 #
 # The release rule ("every expected artifact exists and passes verification")
 # runs in the repo's own release job, after the build and before upload:
@@ -39,14 +37,14 @@ jobs:
   actions-pinned:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@<commit sha> # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Actions pinned to a commit SHA
         run: bash scripts/engineering/check-actions-pinned.sh
 
   apple-project:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@<commit sha> # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Generated project, deployment target, Xcode selected
         run: bash scripts/engineering/check-apple-project.sh
 
@@ -56,11 +54,11 @@ jobs:
   swift-modules:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@<commit sha> # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Read the pinned Swift version
         id: swift
         run: echo "version=$(cat .swift-version)" >>"$GITHUB_OUTPUT"
-      - uses: swift-actions/setup-swift@<commit sha> # v2
+      - uses: swift-actions/setup-swift@7ca6abe6b3b0e8b5421b88be48feee39cbf52c6a # v2.4.0
         with:
           swift-version: ${{ steps.swift.outputs.version }}
       - name: Extension-safe modules, feature and Testing directions
@@ -69,6 +67,6 @@ jobs:
   dead-code-setup:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@<commit sha> # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Every part has a dead code checker, and CI runs one
         run: bash scripts/engineering/check-dead-code.sh

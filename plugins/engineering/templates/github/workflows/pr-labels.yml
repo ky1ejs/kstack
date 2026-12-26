@@ -31,7 +31,7 @@ jobs:
     steps:
       - name: Find the PR
         id: pr
-        uses: actions/github-script@<commit sha> # v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             // The run's own list of PRs is empty for a fork, so this looks the PR up by its head branch,
@@ -47,7 +47,7 @@ jobs:
       # No checkout: with no .github/labeler.yml on disk, the labeler reads it from the default branch's latest commit.
       - name: Label the PR
         if: steps.pr.outputs.number
-        uses: actions/labeler@<commit sha> # v7
+        uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
         with:
           pr-number: ${{ steps.pr.outputs.number }}
           # A PR that stops changing an area loses its label. Labels not named in labeler.yml are left alone.

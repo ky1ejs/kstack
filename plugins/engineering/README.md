@@ -1,5 +1,7 @@
 # engineering
 
+For a new GitHub repository, run `plugins/engineering/start-repo.sh PATH_TO_REPO` in a checkout of kstack, where `PATH_TO_REPO` is the new repo's checkout and has no `.github` directory. [kstack-repo-template](https://github.com/ky1ejs/kstack-repo-template) is meant to hand out the same files through **Use this template**, once its `main` has them; nothing here keeps it in step with `templates/`. The [setup guide](skills/engineering/github-setup.md) covers both, and target scripts, labels and branch protection.
+
 Engineering defaults for starting or extending a project, each with the reason behind it: shipping, the repository, dead code, APIs, CI, dependencies, designing so an agent can verify its own work, security, GitHub repository setup, and iOS and macOS setup. Four of them are required in every repo, not defaults: dead code checks on every app and service, APIs declared in a schema with server and client code generated from it, CI that tests only the targets a change affects, with a schema change testing every side, and a forced update screen with a version check at launch in every client installed on devices you don't control, with every SDK that runs inside someone else's app and calls your API sending its own version and handing the server's refusal to its host app. `SKILL.md` (Required rules) and decision records [0015](../../docs/decisions/0015-engineering-required-rules.md) and [0019](../../docs/decisions/0019-engineering-forced-updates-required.md) say how they differ.
 
 The rules are plain text in one skill. They reach a session in four ways, and none of them needs the agent loop's harness:
@@ -37,6 +39,7 @@ engineering/
     check-github-repo.sh            a GitHub repo's settings against github.md; read-only, prints fixes with --plan
     check-dead-code.sh              every TypeScript, JavaScript, Swift and Go part has a dead code checker, and a workflow runs one per stack
     check-copies.sh                 each file a repo copied from this plugin against the plugin's current version
+  start-repo.sh                     Install the GitHub starter into a new repository
   templates/engineering-checks.yml  GitHub Actions workflow that runs the repo checks
   templates/affected-ci.yml         CI that tests only affected targets, a schema change testing every side, with one aggregate required job
   templates/github/                 rulesets, Dependabot config, release notes config, review gate and labeler workflows and script, labeler config, pull request template
