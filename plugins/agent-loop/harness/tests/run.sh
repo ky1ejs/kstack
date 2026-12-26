@@ -3421,6 +3421,15 @@ for c in '"$NPM" run $S' 'G=$(echo gh); $G run $X' 'P=/usr/bin/gh; $P $A' 'P=pyt
   'x || P=python3; "$P" "$f"' '"$P" "$f"; P=python3' 'P=env; $P $A $B' 'P=eval; $P $A' 'IFS=-; P=env-g-h; $P $A' 'for f in tests/*; do "$f" "$TMP"; done' 'for f in "$D"/*.sh; do $f $A; done'; do
   hook_says "a command word that may still be gh: $c" "command word and next word the shell both build" "$(bash_in "$c" "$REPO" author)"
 done
+# A shell or a file the command runs may read text that names the variable,
+# where it isn't set, and a word from another variable may be eval.
+for c in $'P=x; cat <<\'E\' | bash\nA=gh; B="pr merge"\n$P $A $B 3 --auto\nE' $'P=x; cat > x.sh <<\'E\'\nA=gh; $P $A\nE\n./x.sh' $'P=x; tee x.sh <<\'E\'\nA=gh; $P $A\nE\nbash x.sh' \
+  $'P=x; echo \'A=gh; $P $A\' | sh' $'P=x\nbash<<\'E\'\nA=gh; $P $A\nE' 'P=x; X=$(cat f); $X; $P $A' 'P=python3; E=eval; $E "$Y/a.b"; $P $A'; do
+  hook_says "a command word whose variable another command may read unset: $c" "command word and next word the shell both build" "$(bash_in "$c" "$REPO" author)"
+done
+for c in $'P=python3; "$P" "$f" \\\n  tests/x.py \\\n  $ARGS | tee a/x.log' 'P=python3; N=node; "$P" "$f"; "$N" "$g" 2>/dev/null' 'D=/tmp/x; P=python3; mkdir -p "$D" && "$P" "$f" > "$D/log" 2>&1 || cat "$D/log"'; do
+  hook 0 "a command word from a variable set to a plain word, beside other commands: $c" "$(bash_in "$c" "$REPO" author)"
+done
 # The check runs once for a variable, however often the command uses it.
 c='P=python3'; for i in 1 2 3 4 5; do c="$c; \"\$P\" x$i.py --out build"; done
 n=$(bash_in "$c" "$REPO" author | bash -x "$HARNESS/hard-stops.sh" 2>&1 | grep -c '^+* set_not_gh P$')
