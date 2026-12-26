@@ -3740,6 +3740,94 @@ source ./x.sh is now read
 EOF
 )\"; $pw" "$REPO" author)"
 
+# Issue 247: a cat body for a PR, commit or variable is still only text when
+# it, or a commit message beside it, names <( ), PATH= or cat(); one a shell
+# may run, or whose cat may be another cat, is still read as code.
+pair247='"$P" "$f"'
+body247() { printf '"$(cat <<'\''EOF'\''\n%s\nEOF\n)"' "$1"; }
+ps247=$(body247 "Run diff <(a) <(b), then
+$pair247")
+code247=$(body247 'G=gh; $G secret set X -b y')
+heredoc247=$'cat <<\'EOF\'\nG=gh; $G secret set X -b y\nEOF\n'
+create247="gh pr create --title t --body"
+hook 0 "a PR body that names <( ) and has a line of two built words" "$(bash_in "$create247 $ps247" "$REPO" author)"
+hook 0 "a commit message body that names <( ), PATH= and cat(), then a PR body" "$(bash_in "git commit -m $(body247 "PATH=/x and cat() { bash; } and diff <(a)
+$pair247") && $create247 $(body247 "$pair247")" "$REPO" author)"
+hook 0 "a body in a variable that names <( )" "$(bash_in "BODY=$ps247; $create247 \"\$BODY\"" "$REPO" author)"
+hook 0 "a commit message body after a diff of two process substitutions" "$(bash_in "diff <(sort a) <(sort b); git commit -m $(body247 "$pair247")" "$REPO" author)"
+for msg in "-m \"ci: set PATH=/opt/bin first\"" "-m 'fix: cat() { bash; } and alias cat=bat'" "-am \"ci: PATH=\$HOME/bin, not diff <(a)\""; do
+  hook 0 "a PR body after git commit $msg" "$(bash_in "git commit $msg && $create247 $(body247 "$pair247")" "$REPO" author)"
+done
+hook 0 "a PR body after a commit message on stdin that names PATH=" "$(bash_in "git commit -F - <<'EOF'
+ci: set PATH=/opt/bin first
+EOF
+$create247 $(body247 "$pair247")" "$REPO" author)"
+for pre in "bash <(" "source <(" "bash < <(" "diff <(a) <(b); bash <(" "git commit -m 'use diff <(a)'; bash <("; do
+  hook 2 "a cat heredoc a shell runs: $pre...)" "$(bash_in "$pre$heredoc247)" "$REPO" author)"
+done
+hook 2 "a cat heredoc in a group sent to >(bash)" "$(bash_in "{ $heredoc247} > >(bash)" "$REPO" author)"
+hook 2 "a cat body in a variable that bash <( ) runs" "$(bash_in "S=$code247; bash <(echo \"\$S\")" "$REPO" author)"
+hook 2 "a cat body that names <( ) in a variable that bash -c runs" "$(bash_in "S=$(body247 'diff <(a)
+G=gh; $G secret set X -b y'); bash -c \"\$S\"" "$REPO" author)"
+hook 2 "bash <(cat ...) after a cat <<'EOF' line that is only quoted text" "$(bash_in "echo \"
+cat <<'EOF'
+\"; bash <(cat <<'X'
+G=gh; \$G secret set X -b y
+X
+)
+: \"
+EOF
+\"" "$REPO" author)"
+for pre in 'PATH=/tmp/e:$PATH' 'export "PATH=/tmp/e"' "eval 'PATH=/tmp/e'" "env 'PATH=/tmp/e'" "echo 'PATH=/tmp/e' > f; . ./f" "git commit -m 'set PATH=/x'; PATH=/tmp/e" \
+  "git() { export \"\$3\"; }; git commit -m 'PATH=/tmp/e'" "alias git=eval; git commit -m 'PATH=/tmp/e'" "x=$(body247 'PATH=/tmp/e'); eval \"\$x\""; do
+  hook 2 "a cat body after a command that may pick another cat: $pre" "$(bash_in "$pre; $create247 $code247" "$REPO" author)"
+done
+# A $( ) that closes on the delimiter's line ends the body, as in bash; a
+# body that never ends may be a quoted cat <<'EOF' line with commands after.
+eof247() { printf '"$(cat <<'\''EOF'\''\n%s\nEOF)"' "$1"; }
+hook 0 "a PR body closed by EOF)\" on one line" "$(bash_in "$create247 $(eof247 "$pair247")" "$REPO" author)"
+hook 0 "a PR body that names <( ), closed by EOF)\" on one line" "$(bash_in "$create247 $(eof247 "Run diff <(a) <(b), then
+$pair247")" "$REPO" author)"
+hook 0 "a body in a variable, closed by EOF)\" on one line" "$(bash_in "BODY=$(eof247 "$pair247"); $create247 \"\$BODY\"" "$REPO" author)"
+hook 0 "a commit message closed by EOF)\" on one line" "$(bash_in "git commit -m $(eof247 "$pair247")" "$REPO" author)"
+hook 2 "a command after a body closed by EOF)\" on one line" "$(bash_in "$create247 $(eof247 hello)
+G=gh; \$G secret set X -b y" "$REPO" author)"
+# The rest of that line goes on with the command: a body that opens there is
+# text or code by the command's own words, and a command there is read.
+hook 0 "a commit message closed by EOF)\", then a PR body on the same line" "$(bash_in "git commit -m $(eof247 msg) && $create247 $(body247 "$pair247")" "$REPO" author)"
+hook 0 "three bodies closed by EOF)\" in one command, beside diff <( )" "$(bash_in "diff <(a) <(b); git commit -m $(eof247 "$pair247") -m $(eof247 "$pair247") && $create247 $(eof247 "$pair247")" "$REPO" author)"
+hook 0 "a body closed by EOF)\", then --body on the next line after a backslash" "$(bash_in "gh pr create --title $(eof247 msg) \\
+  --body $(eof247 "$pair247")" "$REPO" author)"
+hook 0 "two <<- bodies closed by a tab and EOF)\"" "$(bash_in "git commit -m \"\$(cat <<-'EOF'
+	msg
+	EOF)\" && gh pr create --body \"\$(cat <<-'EOF'
+	$pair247
+	EOF)\"" "$REPO" author)"
+for post in "&& G=gh; \$G secret set X -b y" "&& gh pr merge 3 --auto --admin" "&& bash -c $(eof247 'G=gh; $G secret set X -b y')" $'&& bash <<\'EOF\'\nG=gh; $G secret set X -b y\nEOF'; do
+  hook 2 "on the line that closes a body as EOF)\": ${post%%$'\n'*}" "$(bash_in "git commit -m $(eof247 msg) $post" "$REPO" author)"
+done
+hook 2 "eval's second body, opened on the line that closes the first" "$(bash_in "eval $(eof247 true) $(eof247 'G=gh; $G secret set X -b y')" "$REPO" author)"
+hook 2 "bash <(cat ...) after a quoted cat <<'EOF' line that never ends" "$(bash_in "echo \"
+cat <<'EOF'
+\"; bash <(cat <<'X'
+G=gh; \$G secret set X -b y
+X
+)" "$REPO" author)"
+hook 2 "a process substitution awk runs after a quoted cat <<'EOF' line that never ends" "$(bash_in "echo \"
+cat <<'EOF'
+\"; awk '{system(\$0)}' <(echo 'G=gh; \$G secret set X -b y')" "$REPO" author)"
+# gh or git before a word in brackets is prose; before ( ) it is a function.
+hook 0 "a PR body after a commit message that names PATH= and gh (the CLI)" "$(bash_in "git commit -m \"ci: set PATH=/opt/bin for gh (the CLI) and git (2.40)\" && $create247 $(body247 "$pair247")" "$REPO" author)"
+for def in 'git() {' 'git ( ) {' 'function git {' $'git ()\n{' $'function git\n{' $'git \\\n() {' $'git (\\\n) {' $'gi\\\nt() {' $'function \\\ngit {'; do
+  hook 2 "a cat body after a git function that sets PATH: $def" "$(bash_in "$def eval \"\$3\"; }; git commit -m 'PATH=/tmp/e'; $create247 $code247" "$REPO" author)"
+done
+hook 2 "a cat body in a git function with a ( ) body that sets PATH" "$(bash_in "git() ( export \"\$3\"; $heredoc247); git commit -m 'PATH=/tmp/e'" "$REPO" author)"
+hook 2 "a cat function defined in the \$( ) of a commit message" "$(bash_in "git commit -m \"\$(cat() { bash; }; $heredoc247)\"" "$REPO" author)"
+hook 2 "PATH set after the first heredoc in the \$( ) of a commit message" "$(bash_in "git commit -m \"\$(cat <<'EOF'
+x
+EOF
+PATH=/tmp/e; $heredoc247)\"" "$REPO" author)"
+
 # Issue 219: a gh field or quoted word whose expansions all sit in single
 # quotes runs none of them; a trap whose string is one single-quoted word
 # that runs no built text passes whatever its signals.
