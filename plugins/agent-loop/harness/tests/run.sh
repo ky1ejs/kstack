@@ -3275,7 +3275,8 @@ hook 0 "a command looked up from an unquoted variable" "$(bash_in 'command -v $T
 # Issue 238: a built word among a command's arguments is read as gh for the
 # group its next words name only when that command may run its arguments, or
 # the command shows gh for the word.
-for c in 'echo $X pr merge 3' 'make $T run delete' 'npm $A run delete' 'echo "$(date)" pr merge 3' 'X=main; echo $X run delete'; do
+for c in 'echo $X pr merge 3' 'make $T run delete' 'npm $A run delete' 'echo "$(date)" pr merge 3' 'X=main; echo $X run delete' \
+  $'X=$(cd r && gh pr view 3)\ngh pr view 4\necho $X pr merge 3' $'X=$(\n  gh pr view 3\n); X+=" b"; echo $X pr merge 3'; do
   hook 0 "a built argument, then words that name a gh group: $c" "$(bash_in "$c" "$REPO" author)"
 done
 hook 0 "API file write after a built argument, then words that name a gh group" "$(bash_in "echo \$X pr merge 3; $pw" "$REPO" author)"
@@ -3283,7 +3284,9 @@ for c in 'find . -exec $G secret set {} +' 'parallel $G secret set ::: FOO' 'ssh
   'git bisect run $G secret set FOO' 'function f { $G secret set FOO; }; f' 'coproc $G secret set FOO' 'a[0]=1 $G secret set FOO' '$R $G secret set FOO' \
   "sh -x -c '\$G secret set FOO'" 'env $G secret set FOO' 'sudo cp $G secret set FOO' \
   'G=gh; strace $G secret set FOO' 'G=$(echo gh); strace $G secret set FOO' 'a=(gh); strace ${a[@]} secret set FOO' 'set -- gh; strace $@ secret set FOO' \
-  'set -- gh; strace $1 secret set FOO' 'read G <<< gh; strace $G secret set FOO' 'for G in gh; do strace $G secret set FOO; done' 'strace "$D/gh" secret set FOO'; do
+  'set -- gh; strace $1 secret set FOO' 'read G <<< gh; strace $G secret set FOO' 'for G in gh; do strace $G secret set FOO; done' 'strace "$D/gh" secret set FOO' \
+  'G=$(command -v hub || command -v gh); strace $G secret set FOO' 'G=$(true && command -v gh); caffeinate $G secret set FOO' 'G=`true; command -v gh`; strace $G secret set FOO' \
+  $'G=$(\n  command -v gh\n)\ncaffeinate $G secret set FOO' 'G=g; G+=h; strace $G secret set FOO'; do
   hook_says "secret set through a built argument that may run as gh: $c" "Repo settings, rules and secrets" "$(bash_in "$c" "$REPO" author)"
 done
 hook 0 "a JSON body from a quoted heredoc in \$(cat) to curl" "$(bash_in "curl -d \"\$(cat <<'EOF'
@@ -3395,12 +3398,22 @@ EOF
 for c in '"$NODE" "$SCRIPT_DIR/build.js"' '"$PYTHON" "$ROOT/tools/gen.py"' '"$NODE" "${SCRIPT_DIR}/build.js"' '"$P" "$X.y"'; do
   hook 0 "a built command word, then a quoted built path: $c" "$(bash_in "$c" "$REPO" author)"
 done
-# Issue 238: a built command word is not gh when all the command says of its
-# variable is plain words that aren't gh (built_not_gh); any other way to
-# set it leaves it as one that may be gh.
-for c in 'P=python3; "$P" "$f"' 'NPM=npm; "$NPM" run $S' 'cd x && export P=python3 && $P "$f"' 'if [ -n "$V" ]; then P=python; else P=python3; fi; "${P}" "$f"' \
-  'P=python3; while IFS= read -r f; do "$P" "$f"; done < list' 'for f in tests/*.sh; do "$f" "$TMP"; done'; do
+# Issue 238: a built command word is not gh when the plain statements the
+# command starts with, or the loop right after them, set its variable to
+# plain words that aren't gh (built_not_gh); any other way to set it leaves
+# it as one that may be gh.
+for c in 'P=python3; "$P" "$f"' 'NPM=npm; "$NPM" run $S' 'cd x; export P=python3; $P "$f"' $'# build\nset -euo pipefail\nD="$HOME/x" O=\'a b\'\nT=$(mktemp -d)\nP=.venv/bin/python\n"${P}" "$f" "$T"' \
+  'P=python3; while IFS= read -r f; do "$P" "$f"; done < list' 'P=python3; x | "$P" "$f" && ("$P" "$g")' \
+  'for f in tests/*.sh; do "$f" "$TMP"; done' $'T=tests\nfor f in a/x.sh b/*.sh\ndo\n  "$f" "$T"\ndone'; do
   hook 0 "a command word from a variable set to a plain word: $c" "$(bash_in "$c" "$REPO" author)"
+done
+# An assignment that never takes effect where the word is read, and names
+# bash sets by itself (PR 256 review).
+for c in 'A=gh; B="pr merge"; (P=x); $P $A $B 3 --auto' 'A=gh; { P=x; } | cat; $P $A' 'P=x | cat; $P $A' 'P=x & $P $A' 'false && P=python3; $P $A' 'f() { P=python3; }; $P $A' \
+  'X=$(P=python3); $P $A' 'if x; then P=python3; fi; $P $A' 'X=$($P $A); P=python3' 'P=; $P $A' "echo 'P=x; '; \$P \$A" "A='; P=x; '; \$P \$A" \
+  '(for P in a/x.sh; do :; done); $P $A' 'for P in a/x.sh; do :; done | cat; $P $A' 'P=x; bash -c '"'"'$P $A'"'" $'P=x; bash <<\'EOF\'\n$P $A\nEOF' \
+  'P=python3; G=gh; "$P" "$f"; $G $A' 'REPLY=x; read <<< gh; $REPLY $A' 'OPTARG=x; getopts a: o -agh; $OPTARG $A' '_=x; : gh; $_ $A' 'BASH_REMATCH=x; [[ gh =~ gh ]]; $BASH_REMATCH $A'; do
+  hook_says "a command word whose variable may not be set where it is read: $c" "command word and next word the shell both build" "$(bash_in "$c" "$REPO" author)"
 done
 for c in '"$NPM" run $S' 'G=$(echo gh); $G run $X' 'P=/usr/bin/gh; $P $A' 'P=python3; P=gh; $P $A' 'P=g; P=${P}h; $P $A' 'P=python3; P+=x; $P $A' \
   'P=python3; read -r P < x; $P $A' "P=python3; read \$'\\x50' < x; \$P \$A" 'P=python3; printf -v P %s gh; $P $A' 'P=python3; printf -v "$n" gh; $P $A' \
@@ -3408,6 +3421,10 @@ for c in '"$NPM" run $S' 'G=$(echo gh); $G run $X' 'P=/usr/bin/gh; $P $A' 'P=pyt
   'x || P=python3; "$P" "$f"' '"$P" "$f"; P=python3' 'P=env; $P $A $B' 'P=eval; $P $A' 'IFS=-; P=env-g-h; $P $A' 'for f in tests/*; do "$f" "$TMP"; done' 'for f in "$D"/*.sh; do $f $A; done'; do
   hook_says "a command word that may still be gh: $c" "command word and next word the shell both build" "$(bash_in "$c" "$REPO" author)"
 done
+# The check runs once for a variable, however often the command uses it.
+c='P=python3'; for i in 1 2 3 4 5; do c="$c; \"\$P\" x$i.py --out build"; done
+n=$(bash_in "$c" "$REPO" author | bash -x "$HARNESS/hard-stops.sh" 2>&1 | grep -c '^+* set_not_gh P$')
+if [ "$n" = 1 ]; then ok; else bad "a variable used five times is checked $n times, want 1"; fi
 hook_says "a built command word, then an unquoted built path" "command word and next word the shell both build" "$(bash_in 'G=gh; A="secret set FOO -b x #"; $G $A/x.js' "$REPO" author)"
 hook_says "a built command word, then a built word with a plain fixed end" "command word and next word the shell both build" "$(bash_in 'G=gh; $G ${X}secret set FOO' "$REPO" author)"
 
