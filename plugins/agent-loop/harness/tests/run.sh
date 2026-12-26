@@ -3582,6 +3582,10 @@ hook 0 "a repo's .config removed after quiet pushd and popd" "$(bash_in "pushd ~
 hook 0 "a repo's .config removed after a subshell in ~" "$(bash_in "(cd ~ && ls); rm -rf .config" "$REPO" author)"
 hook 0 "a repo's .config removed after a \$( ) in ~ in quotes" "$(bash_in "h=\"\$(cd ~ && echo \"it's \$(pwd)\")\"; rm -rf .config # (" "$REPO" author)"
 hook 0 "a file removed after a subshell that reads gh's config" "$(bash_in "(cd ~/.config/gh && cat config.yml); rm -f tmp.txt" "$REPO" author)"
+hook 0 "a repo's .config removed after cd - in an && list" "$(bash_in "cd ~; cd - && ls -la 2>&1; rm -rf .config" "$REPO" author)"
+hook 0 "a repo's .config removed after pushd --" "$(bash_in "pushd -- sub; rm -rf .config" "$REPO" author)"
+hook 0 "a repo's .config removed after pushd -n" "$(bash_in "pushd -n /tmp/a; rm -rf .config" "$REPO" author)"
+hook 0 "a repo's .config removed after pushd +1 with no home folder" "$(bash_in "pushd a; pushd b; pushd +1; popd; rm -rf .config" "$REPO" author)"
 home_config="gh's config.yml"
 hook_says "the home .config removed after cd ~" "$home_config" "$(bash_in "cd ~; rm -rf .config" "$REPO" author)"
 hook_says "the home .config removed after cd ~ and a subshell" "$home_config" "$(bash_in "cd ~ && (ls); rm -rf .config" "$REPO" author)"
@@ -3597,6 +3601,12 @@ hook_says "the home .config removed after a cd - that may not run" "$home_config
 hook_says "the home .config removed after a cd - in an if" "$home_config" "$(bash_in "cd ~; if ls x; then ls; cd -; fi; rm -rf .config" "$REPO" author)"
 hook_says "the home .config removed after a cd - in a pipe" "$home_config" "$(bash_in "cd ~; cd - | cat; rm -rf .config" "$REPO" author)"
 hook_says "the home .config removed after a cd - in the background" "$home_config" "$(bash_in "cd ~; cd - & rm -rf .config" "$REPO" author)"
+hook_says "the home .config removed after a cd - in an && list in the background" "$home_config" "$(bash_in "cd ~; cd - && ls -la & rm -rf .config" "$REPO" author)"
+hook_says "the home .config removed after a popd in a pipe over two lines" "$home_config" "$(bash_in "pushd ~; ls |
+popd; rm -rf .config" "$REPO" author)"
+hook_says "the home .config removed after pushd -n ~ and popd" "$home_config" "$(bash_in "pushd -n ~; popd; rm -rf .config" "$REPO" author)"
+hook_says "the home .config removed after pushd -- ~" "$home_config" "$(bash_in "pushd -- ~; rm -rf .config" "$REPO" author)"
+hook_says "the home .config removed after pushd - back to ~" "$home_config" "$(bash_in "cd ~; cd /tmp; pushd -; rm -rf .config" "$REPO" author)"
 # Issue 241: git clone, gh repo clone, curl and wget whose target is in gh's
 # config or extensions folder, or that run after a cd there, are refused. Only
 # the target counts, so a clone or download elsewhere, a read of gh's folder
