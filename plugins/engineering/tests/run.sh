@@ -962,6 +962,16 @@ expect "warnings: a package's count unless its folder is excluded" 1 warnings --
 expect_out "warnings: a package's warning" "FAIL: build/SourcePackages/checkouts/Lib/Lib.swift:1:1"
 grep -v "^$R/App/.*warning" "$L" >"$WORK/clean.log"
 expect "warnings: a clean build passes" 0 warnings --log "$WORK/clean.log" --exclude build
+printf '%s/App/Assets.xcassets:./Hero Image.imageset/[universal][][1x]: warning: no file\n' "$R" >"$WORK/item.log"
+touch -t 202001010000 "$R/App/Assets.xcassets/Icon.appiconset/Contents.json"
+expect "warnings: a catalog item with a space in its name" 1 warnings --log "$WORK/item.log"
+expect_out "warnings: names the catalog item" "FAIL: App/Assets.xcassets:./Hero Image.imageset/[universal][][1x]: warning: no file"
+expect "warnings: touches the catalog of an item that warned" 0 test "$R/App/Assets.xcassets/Icon.appiconset/Contents.json" -nt "$WORK/before"
+touch -t 202001010000 "$R/App/Clean.swift"
+ln -s Clean.swift "$R/App/Linked.swift"
+printf '%s/App/Linked.swift:1:1: warning: x\n' "$R" >"$WORK/linked.log"
+expect "warnings: a file that is a symlink" 1 warnings --log "$WORK/linked.log"
+expect "warnings: touches the file a symlink leads to" 0 test "$R/App/Clean.swift" -nt "$WORK/before"
 printf '%s/App/Store.swift:7:1: warning: caf\351 \r\n' "$R" >"$WORK/latin1.log"
 expect "warnings: a log that isn't valid UTF-8" 1 warnings --log "$WORK/latin1.log"
 ln -s "$R" "$WORK/warnings-link"
@@ -978,6 +988,7 @@ expect_out "warnings: names the missing log" "can't read: $WORK/gone.log"
 expect_out "warnings: lists the other log's warnings" "FAIL: App/Store.swift:7:1"
 : >"$WORK/empty.log"
 expect "warnings: an empty log" 2 warnings --log "$WORK/empty.log"
+expect_out "warnings: says why a log may be empty" "empty log (was xcodebuild run with -quiet?): $WORK/empty.log"
 expect "warnings: a missing bundle" 2 warnings --log "$WORK/clean.log" --exclude build --results "$WORK/gone.xcresult"
 
 X="$WORK/Unit.xcresult"
@@ -1012,6 +1023,19 @@ expect_out "warnings: a marked test whose details show none" "FAIL: AppTests/odd
 expect_out "warnings: runtime warnings counted" "0 compiler and 4 runtime warnings."
 expect "warnings: a bundle with none passes" 0 warnings --results "$WORK/Clean.xcresult" --log "$WORK/clean.log" --exclude build
 expect "warnings: a bundle in a shape it doesn't know" 2 warnings --results "$WORK/Odd.xcresult"
+mkdir "$WORK/Outside.xcresult" "$WORK/Empty.xcresult"
+cat >"$WORK/Outside.xcresult/tests.json" <<'JSON'
+{"testNodes": [{"nodeType": "Unit test bundle", "name": "AppTests", "children": [
+  {"nodeType": "Runtime Warning", "name": "a warning under the bundle"},
+  {"nodeType": "Test Suite", "name": "S", "children": [
+    {"nodeType": "Runtime Warning", "name": "Multiple Runtime Warnings"},
+    {"nodeType": "Test Case", "name": "a()", "nodeIdentifier": "S/a()"}]}]}]}
+JSON
+: >"$WORK/Empty.xcresult/tests.json"
+expect "warnings: runtime warnings outside a test" 1 warnings --results "$WORK/Outside.xcresult"
+expect_out "warnings: one under the test bundle" "FAIL: outside a test: a warning under the bundle"
+expect_out "warnings: several under a suite" "FAIL: outside a test: Multiple Runtime Warnings"
+expect "warnings: a bundle whose tests come back empty" 2 warnings --results "$WORK/Empty.xcresult"
 rm "$X/AppTests-launch().json"
 expect "warnings: a test's details that can't be read" 2 warnings --results "$X"
 expect_out "warnings: names the test it can't read" "can't read: the details of AppTests/launch()"
