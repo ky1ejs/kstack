@@ -1329,6 +1329,51 @@ cut_spans() {
       printf "%s", o substr(s, at) }'
 }
 
+# FILE_TEXT, FILE_SEGS: TEXT with the body of each heredoc to cat or tee cut
+# (written_text_cut), and its segments; FILE_SEGS stays empty when nothing is
+# cut. Such a body is text for a file, not commands (issue 229: a review
+# summary that quotes git checkout, or names .github/workflows beside the
+# loop-review marker).
+FILE_TEXT="" FILE_SEGS="" FILE_TEXT_SET=0
+# written_text_cut: sets both, once. A body is cut only when no command left
+# could run it: each is on a short list that only reads, prints or stores
+# files, so one that also runs a shell, an interpreter, a file by its path or
+# anything else keeps every body (cat > x.sh <<'EOF' ... EOF, then bash x.sh).
+# A body with a $( ), ${ or backtick the shell runs is kept too, and so is
+# every body when cat may not be the cat binary (cat_may_run).
+# shellcheck disable=SC2016 # awk programs, not shell
+written_text_cut() {
+  local cut
+  [ "$FILE_TEXT_SET" = 0 ] || return 0
+  FILE_TEXT_SET=1 FILE_TEXT=$TEXT
+  case "$TEXT" in *'<<'*) ;; *) return 0 ;; esac
+  scan_text || return 0
+  cut=$(cut_spans "$(scan_lines '
+      $1 == "W" && !($2 in w) && substr($4, 2) !~ /^[A-Za-z_][A-Za-z0-9_]*=/ { w[$2] = substr($4, 2) }
+      $1 == "X" { x[$2] = 1 }
+      $1 == "B" { b = $3 " " ($4 - 1) }
+      $1 == "Y" && (w[$2] == "cat" || w[$2] == "tee") && !(($2 in x) && $3 ~ /[$][({]|`/) { print b }')")
+  [ "$cut" != "$TEXT" ] || return 0
+  # The delimiter each heredoc ends with is left as a segment of its own.
+  segments "$cut" | awk -v ok="$READ_ONLY_CMDS mkdir mktemp touch cd tee set gh " '
+    { sub(/^([A-Za-z_][A-Za-z0-9_]*=[^ ]*( |$))+/, "") }
+    $0 == "" { next }
+    $0 in delim { delete delim[$0]; next }
+    !index(ok, " " $1 " ") && !/^git (-C [^ ]+ )?(add|commit|status|diff|log|show|rev-parse)( |$)/ { bad = 1; exit }
+    { gsub(/<<</, " "); while (match($0, /<<-? ?[^ <>]+/)) { d = substr($0, RSTART, RLENGTH); sub(/^<<-? ?/, "", d); delim[d] = 1; $0 = substr($0, RSTART + RLENGTH) } }
+    END { exit bad }' || return 0
+  cat_may_run "$cut" && return 0
+  FILE_TEXT=$cut FILE_SEGS="$NL$(segments "$cut")$NL"
+}
+# only_written <segment>: the segment is only in a body written_text_cut cut,
+# so the shell never runs it.
+only_written() {
+  written_text_cut
+  [ -n "$FILE_SEGS" ] || return 1
+  case "$FILE_SEGS" in *"$NL$1$NL"*) return 1 ;; esac
+  return 0
+}
+
 # gh_data_text: the text uses_history reads. In a plain command (plain_cmd),
 # what gh only sends is data, never run, so it is cut: the -f, -F and
 # --input values, quoted words and heredoc or here-string of each command
@@ -5231,6 +5276,8 @@ CRED_EOF
   # Words such as open(".github/workflows/x.yml","w") hold a path among
   # quotes and brackets: take the path-shaped part.
   for w in $(printf '%s\n' "$ws" | grep -oE -- "[^\"'(),;=\`]*\\.github[^\"'(),;=\`]*"); do
+    # A path in the text of a file that nothing here runs isn't its target.
+    only_written "$seg" && break
     a=$(abs_path "$w")
     case "${a%/}" in
       # The folders themselves: copying a workflow into one is fine, removing
@@ -5258,7 +5305,7 @@ CRED_EOF
   if [ "$holds" = 1 ] && { has_word 'rm|rmdir|mv|unlink' "$ws" || { has_word find "$ws" && has_word '-delete|-exec|-execdir' "$ws"; }; }; then
     al_add_reason "Removing or moving the loop run's state."
   fi
-  if has_word 'git|.*/git' "$ws"; then
+  if has_word 'git|.*/git' "$ws" && ! only_written "$seg"; then
     for w in $ws; do
       if [ "$after" = 0 ]; then case "$w" in git|*/git) after=1 ;; esac; continue; fi
       if [ "$skip" = 1 ]; then skip=0; continue; fi
@@ -5278,7 +5325,7 @@ CRED_EOF
       al_add_reason "The cold reviewer only comments: git $sub can change the repo. Review another commit in a plain clone of your own, as REVIEW.md step 4 says."
     fi
   fi
-  if [ "$IS_REVIEWER" = 1 ] && has_word 'git|.*/git|gh|.*/gh' "$ws" && has_word 'branch|clone' "$ws"; then
+  if [ "$IS_REVIEWER" = 1 ] && has_word 'git|.*/git|gh|.*/gh' "$ws" && has_word 'branch|clone' "$ws" && ! only_written "$seg"; then
     check_reviewer_places "$ws"
   fi
   if [ "$IS_REVIEWER" = 1 ] && has_word '(.*/)?resolve-thread\.sh' "$ws"; then
@@ -5335,6 +5382,13 @@ SEG_EOF
     fi
     # A write to another workflow: the whole command, heredoc bodies included,
     # is the text it may write. The push check below reads the file itself.
+    # What makes it a write is read without the text of files nothing runs,
+    # unless a cd may have put a relative target in the workflows folder.
+    if [ "$WORKFLOW_MENTION" = 1 ] && [ "$WRITES" = 1 ] && [ "$MOVES" = 0 ]; then
+      written_text_cut
+      if [ -n "$FILE_SEGS" ] && ! has_word "$WRITE_WORDS_RE" "$(words "$FILE_SEGS")" \
+        && TEXT=$FILE_TEXT redirects_are_safe; then WRITES=0; fi
+    fi
     if [ "$WORKFLOW_MENTION" = 1 ] && [ "$WRITES" = 1 ]; then
       add_workflow_reasons "$(printf '%s\n' "$CMD" | al_workflow_risks)"
     fi
@@ -5342,7 +5396,10 @@ SEG_EOF
 
   # A named agent other than the reviewer never sends the verdict marker.
   if [ "$IS_REVIEWER" = 0 ] && [ -n "$AGENT_TYPE" ]; then
-    case "$TEXT" in *loop-review:*) al_add_reason "Only the cold reviewer posts a loop-review verdict." ;; esac
+    # A marker in a file that nothing here runs or posts isn't sent.
+    REST=$TEXT
+    case "$TEXT" in *loop-review:*) written_text_cut; has_word 'gh|.*/gh' "$(words "$FILE_SEGS")" || REST=$FILE_TEXT ;; esac
+    case "$REST" in *loop-review:*) al_add_reason "Only the cold reviewer posts a loop-review verdict." ;; esac
     # A re-label marker anywhere else in the command: a reply by curl, a
     # script or an endpoint the hook can't read, or a body cut across lines.
     # Only a gh api reply whose inline body the hook read (READ_BODY) may
