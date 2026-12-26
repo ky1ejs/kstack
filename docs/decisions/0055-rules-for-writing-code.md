@@ -15,7 +15,7 @@ The engineering rules said a lot about how code ships and little about how it ge
 - **Flaky tests** (`any-tech.md`, CI; `LOOP.md`, steps 6 and 9): a test that fails and then passes on a re-run gets a follow-up the first time. This adds to 0034, which settled the re-run itself. In the loop, the parent hands it on by the same settings as a review finding, so 0037's sweep and depth limit hold. A follow-up task is the usual place, since the size of the fix isn't known.
 - **Left out by the owner:** a rule that an author runs each new test without the change to see it fail, and shows both runs in the pull request. They gave no reason, so none is recorded here. The reviewer still asks whether a test would fail if the criterion weren't met (`cold-review`, `REVIEW.md`).
 
-All five are defaults, not required rules (0015). The `any-tech.md` parts ship in engineering 0.13.0 ([PR 239](https://github.com/ky1ejs/kstack/pull/239)), and the `LOOP.md` parts in agent-loop 0.15.75 ([PR 240](https://github.com/ky1ejs/kstack/pull/240)).
+All five are defaults, not required rules (0015). The `any-tech.md` parts ship in engineering 0.14.0 ([PR 239](https://github.com/ky1ejs/kstack/pull/239)), and the `LOOP.md` parts in agent-loop 0.15.75 ([PR 240](https://github.com/ky1ejs/kstack/pull/240)).
 
 ## Reason
 
