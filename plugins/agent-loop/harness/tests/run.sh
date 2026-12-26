@@ -3792,6 +3792,21 @@ hook 0 "a body in a variable, closed by EOF)\" on one line" "$(bash_in "BODY=$(e
 hook 0 "a commit message closed by EOF)\" on one line" "$(bash_in "git commit -m $(eof247 "$pair247")" "$REPO" author)"
 hook 2 "a command after a body closed by EOF)\" on one line" "$(bash_in "$create247 $(eof247 hello)
 G=gh; \$G secret set X -b y" "$REPO" author)"
+# The rest of that line goes on with the command: a body that opens there is
+# text or code by the command's own words, and a command there is read.
+hook 0 "a commit message closed by EOF)\", then a PR body on the same line" "$(bash_in "git commit -m $(eof247 msg) && $create247 $(body247 "$pair247")" "$REPO" author)"
+hook 0 "three bodies closed by EOF)\" in one command, beside diff <( )" "$(bash_in "diff <(a) <(b); git commit -m $(eof247 "$pair247") -m $(eof247 "$pair247") && $create247 $(eof247 "$pair247")" "$REPO" author)"
+hook 0 "a body closed by EOF)\", then --body on the next line after a backslash" "$(bash_in "gh pr create --title $(eof247 msg) \\
+  --body $(eof247 "$pair247")" "$REPO" author)"
+hook 0 "two <<- bodies closed by a tab and EOF)\"" "$(bash_in "git commit -m \"\$(cat <<-'EOF'
+	msg
+	EOF)\" && gh pr create --body \"\$(cat <<-'EOF'
+	$pair247
+	EOF)\"" "$REPO" author)"
+for post in "&& G=gh; \$G secret set X -b y" "&& gh pr merge 3 --auto --admin" "&& bash -c $(eof247 'G=gh; $G secret set X -b y')" $'&& bash <<\'EOF\'\nG=gh; $G secret set X -b y\nEOF'; do
+  hook 2 "on the line that closes a body as EOF)\": ${post%%$'\n'*}" "$(bash_in "git commit -m $(eof247 msg) $post" "$REPO" author)"
+done
+hook 2 "eval's second body, opened on the line that closes the first" "$(bash_in "eval $(eof247 true) $(eof247 'G=gh; $G secret set X -b y')" "$REPO" author)"
 hook 2 "bash <(cat ...) after a quoted cat <<'EOF' line that never ends" "$(bash_in "echo \"
 cat <<'EOF'
 \"; bash <(cat <<'X'

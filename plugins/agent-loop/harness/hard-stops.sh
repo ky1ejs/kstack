@@ -3227,7 +3227,8 @@ ticks_as_subst() {
 # <<'EOF' line may be only text in a quoted word, and the lines after it
 # commands. For the same reason a body that never ends is kept when it holds
 # a process substitution. A $( ) may close on the delimiter's line (EOF)"),
-# which ends the body there, as in bash.
+# which ends the body there, as in bash; the rest of that line goes on with
+# the command the $( ) sits in, so it is read after that command's words.
 cat_bodies_cut() {
   local in out
   in=$(cat)
@@ -3249,7 +3250,7 @@ cat_bodies_awk() {
     function data(pre,   n, w, k, sh) {
       insub = (pre ~ /[$][(][ \t]*$/)
       if (!insub) return !sent
-      sub(/["]?[$][(][ \t]*$/, "", pre)
+      sub(/["]?[$][(][ \t]*$/, "", pre); head = pre
       if (match(pre, /.*[;&|(`]/)) pre = substr(pre, RLENGTH + 1)
       gsub(/^[ \t]+|[ \t]+$/, "", pre)
       n = split(pre, w, /[ \t]+/); sh = 0
@@ -3263,11 +3264,13 @@ cat_bodies_awk() {
     }
     d != "" {
       t = $0; if (dash) sub(/^\t+/, "", t)
-      if (t == d || (insub && index(t, d ")") == 1)) { if (bd ~ /[<>][(]/ && bd ~ /<</) printf "%s", bd; else printf "%s", run; d = ""; print; next }
-      bd = bd $0 "\n"; if (uq && $0 ~ /[$][(]|`|[$][{][ \t\n|]/) run = run $0 "\n"
-      next
+      if (t != d && !(insub && index(t, d ")") == 1)) { bd = bd $0 "\n"; if (uq && $0 ~ /[$][(]|`|[$][{][ \t\n|]/) run = run $0 "\n"; next }
+      if (bd ~ /[<>][(]/ && bd ~ /<</) printf "%s", bd; else printf "%s", run
+      print
+      if (t == d) { d = ""; next }
+      cont = head; $0 = substr(t, length(d) + 2); d = ""; shown = 1
     }
-    { print; ln = $0; t = $0; nb = 0; while (sub(/\\$/, "", t)) nb++ }
+    { if (!shown) print; shown = 0; ln = $0; t = $0; nb = 0; while (sub(/\\$/, "", t)) nb++ }
     match($0, /(^|[^A-Za-z0-9_.\/-])cat([ \t]+-[^ \t<]*)*[ \t]*<<-?[ \t]*(\047[A-Za-z0-9_.-]+\047|"[A-Za-z0-9_.-]+"|\\[A-Za-z0-9_.-]+|[A-Za-z0-9_.-]+)[ \t]*$/) && data(cont substr($0, 1, RSTART - (substr($0, RSTART, 1) == "c" ? 1 : 0))) {
       d = $0; sub(/^.*<</, "", d); dash = (d ~ /^-/); sub(/^-?[ \t]*/, "", d); sub(/[ \t]*$/, "", d); uq = (d !~ /["\047\\]/); gsub(/["\047\\]/, "", d); bd = run = ""
     }
