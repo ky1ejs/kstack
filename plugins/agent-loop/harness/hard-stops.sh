@@ -2503,7 +2503,7 @@ check_gh() {
       n=${sub#"$w"}; n=${n# }
       if { gh_sub_built "$w" && ! fixed_end_path "$w"; } || { [ "$w" = "${sub%% *}" ] && [ -n "$n" ] && gh_group_guarded "$w" && gh_sub_built "$n"; }; then
         BUILT_SUB=1
-        al_add_reason "A command whose command word and next word the shell both build (G=gh; A=api; \$G \$A ..., \"\$P\" \"\$f\"), or whose command word may be gh and is followed by a gh command group and a subcommand the shell builds (\$G pr \$X): the first may be gh and the rest any gh command, so the hard stops can't read what runs. Write the command word out (gh api ..., python3 \"\$f\"), or start the command by setting its variable to a plain word that isn't gh, as a statement of its own (P=python3; \"\$P\" \"\$f\")."
+        al_add_reason "A command whose command word and next word the shell both build (G=gh; A=api; \$G \$A ..., \"\$P\" \"\$f\"), or whose command word may be gh and is followed by a gh command group and a subcommand the shell builds (\$G pr \$X): the first may be gh and the rest any gh command, so the hard stops can't read what runs. Write the command word out (gh api ..., python3 \"\$f\"), or start the command by setting its variable to a plain word that isn't gh, as a statement of its own, in a command that runs no shell or script by its path (P=python3; \"\$P\" \"\$f\")."
       fi
       return
     fi
@@ -2926,10 +2926,12 @@ built_not_gh() {
 # Each other mention only reads it, after it is set (issue 238). An
 # assignment anywhere else may never take effect (in a ( ), a pipe, a
 # function or after &&, PR 256 review), so it leaves the word as one that may
-# be gh. So do read NAME, declare -n r=NAME, a string or heredoc another
-# shell runs, any code or name the hook can't read that could set NAME, a
-# value that holds gh, and an IFS set for more than one read, since the shell
-# splits $NAME by it.
+# be gh. So do read NAME, declare -n r=NAME, any code or name the hook can't
+# read that could set NAME, a value that holds gh, and an IFS set for more
+# than one read, since the shell splits $NAME by it. So does a command that
+# also names a shell, or runs a file by its path (./x.sh) or a command word
+# from a variable these statements don't set to a plain word: NAME may stand
+# in text that one runs, where it isn't set.
 # shellcheck disable=SC2016 # awk program, not shell
 set_not_gh() {
   case "$TEXT" in *"\$'"*\\[xuUc0-7]*) return 1 ;; *"$1="*|*"for $1 in "*) ;; *) return 1 ;; esac
@@ -2948,18 +2950,25 @@ set_not_gh() {
     }
     { s = s $0 "\n" }
     END {
-      L = length(nm); b = bareq(s)
+      L = length(nm); b = s; gsub(/\\\n/, " ", b); b = "\n" bareq(b)
       gsub(/IFS=[^ ;&|\n]*[ \t]+read[ \t]/, "read ", b)
-      if (("\n" b) ~ /[^A-Za-z0-9_${]IFS[^A-Za-z0-9_]/) exit 1
-      if (("\n" b) ~ /[^A-Za-z0-9_.-](ba|da|z|k)?sh[ \t]([^;&|\n]*[ \t])?(-[A-Za-z]*c|<<)/) exit 1
+      if (b ~ /[^A-Za-z0-9_${]IFS[^A-Za-z0-9_]/) exit 1
+      if (b ~ /[^A-Za-z0-9_.-](ba|da|z|k|s)?sh([^A-Za-z0-9_.-]|$)/) exit 1
       v = "[$]([A-Za-z_][A-Za-z0-9_]*|[{][A-Za-z_][A-Za-z0-9_]*[}]|[(][^()\"\047`\\\\#<]*[)])"
       v = "([A-Za-z0-9_./+:@%,=~-]|" v "|\047[^\047]*\047|\"([^\"`\\\\$]|" v ")*\")"
       while (match(s, "^[ \t\n]*(#[^\n]*\n|((export|readonly)[ \t]+)?([A-Za-z_][A-Za-z0-9_]*=" v "*[ \t]*)+[;\n]|(cd|set)([ \t]+" v "+)+[ \t]*[;\n])")) {
         w = bareq(substr(s, 1, RLENGTH - 1)); s = substr(s, RLENGTH + 1)
         if (w ~ /^[ \t\n]*#/) continue
         sub(/^[ \t\n]*((export|readonly)[ \t]+)?/, "", w); sub(/[ \t]+$/, "", w)
+        if (w ~ /^[A-Za-z_][A-Za-z0-9_]*=/) pl[substr(w, 1, index(w, "=") - 1)] = plain(substr(w, index(w, "=") + 1))
         if (index(w, nm "=") == 1) { if (!plain(substr(w, L + 2))) exit 1; good = 1 }
         else if (!reads(w, good)) exit 1
+      }
+      pl[nm] = 1
+      while (match(b, /[;&|(\n][ \t]*((do|then|else|elif|if|while|until|time|exec|nohup|sudo|env|!|[{]|[A-Za-z_][A-Za-z0-9_]*=[^ \t\n;&|()<>]*)[ \t]+)*[^ \t\n;&|()<>]+/)) {
+        w = substr(b, RSTART + 1, RLENGTH - 1); b = substr(b, RSTART + RLENGTH); sub(/^.*[ \t]/, "", w)
+        if (w ~ /^[A-Za-z_][A-Za-z0-9_]*=/) continue
+        if (w ~ /\// || (w ~ /^[$]/ && !pl[varname(w)])) exit 1
       }
       s = bareq(s)
       if (match(s, "^[ \t\n]*for[ \t]+" nm "[ \t]+in[ \t]+[A-Za-z0-9_./*?+ \t-]+[;\n][ \t\n]*do[ \t\n]")) {
