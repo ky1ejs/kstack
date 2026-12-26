@@ -20,9 +20,9 @@ The workflow templates handed out a `<commit sha>` placeholder beside a release 
 
 ## Trade-offs
 
-- A Dependabot bump in a template changes the plugin, so its pull request fails the version check until someone bumps the plugin's version. Actions updates wait for a person anyway.
+- A Dependabot bump in a template changes the plugin, so its pull request fails the version check until someone bumps the plugin's version. That holds whether the PR touches only templates or also kstack's own workflows: the one `actions` group may put both in a single PR. Actions updates wait for a person anyway.
 - Dependabot proposes majors in the templates too. Each waits for a person, who reads its notes before taking it.
 
 ## What would reopen it
 
-Dependabot no longer reading every YAML file in a folder outside `/`, or the version bumps on template-only updates costing enough that the templates should move with the plugin's release instead.
+Dependabot no longer reading every YAML file in a folder outside `/`, or the version bumps on updates that touch a template costing enough that the templates should move with the plugin's release instead.
