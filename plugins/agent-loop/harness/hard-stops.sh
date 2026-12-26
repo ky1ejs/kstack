@@ -19,7 +19,8 @@
 #   - run a gh command whose subcommand the shell builds, or set or import a
 #     gh alias (issue 205); a command word the shell builds that may be gh
 #     ($G, $(echo gh)) is read as gh (issue 216); install or upgrade a gh
-#     extension, write gh's config.yml, or, beside gh, set GH_CONFIG_DIR,
+#     extension, clone or download one into gh's folders (issue 241), write
+#     gh's config.yml, or, beside gh, set GH_CONFIG_DIR,
 #     XDG_CONFIG_HOME or a variable whose name the shell builds (issue 218)
 #   - post a loop-review verdict, a re-label reply (**now non-blocking** or
 #     **now blocking**) or a PR review from a named agent other than
@@ -173,6 +174,10 @@ PROTECTED_RE='\.gitlab-ci\.yml|\.circleci(/|$)|\.buildkite(/|$)|\.claude/setting
 # (PR 222 review, round 3).
 HOME_RE=$(printf '%s' "${HOME:-}" | sed 's/[][\.*^$+?(){}|]/\\&/g')
 GH_CONFIG_RE='(^|/)gh/config\.yml$|(^|/)gh/extensions(/|$)|^(~|[$]HOME|[$][{]HOME[}]'"${HOME_RE:+|$HOME_RE}"')/\.(config|local/share)(/gh)?/?$|^[$][{]?XDG_(CONFIG|DATA)_HOME[}]?(/gh)?/?$|^[$][{]?GH_CONFIG_DIR[}]?(/|$)'
+# GH_SAVE_RE: a clone's or download's target in gh's config folder or its
+# extensions folder (issue 241). ~/.config itself and other tools' folders in
+# it don't match, so git clone <url> ~/.config/nvim passes.
+GH_SAVE_RE='(^|/)gh/config\.yml$|(^|/)gh/extensions(/|$)|^(~|[$]HOME|[$][{]HOME[}]'"${HOME_RE:+|$HOME_RE}"')/\.(config|local/share)/gh(/|$)|^[$][{]?XDG_(CONFIG|DATA)_HOME[}]?/gh(/|$)|^[$][{]?GH_CONFIG_DIR[}]?(/|$)'
 
 is_credential_path() {
   local w
@@ -239,6 +244,9 @@ GH_CONFIG_CD=0
 # GH_HOME_CD: the last cd or pushd went to the home folder (cd, cd ~, cd
 # "$HOME"), so a relative .config or .local/share there is gh's parent.
 GH_HOME_CD=0
+# GH_CD: the folder the last cd or pushd named, where later relative paths
+# are read; empty for the start folder and for one with .. in it.
+GH_CD=""
 # GH_CONFIG_VARS: NAME=value, one a line, for each name an earlier segment
 # set to a path under the home folder, XDG_CONFIG_HOME, XDG_DATA_HOME or
 # GH_CONFIG_DIR, or one with a gh folder in it (f=~/.config/gh/config.yml).
@@ -266,9 +274,10 @@ gh_config_seg() {
       }
       print s }' | if [ "$GH_HOME_CD" = 1 ]; then sed -E 's#(^|[[:space:]>])(\./)?\.(config|local/share)(/|[[:space:]]|$)#\1~/.\3\4#g'; else cat; fi
 }
-# gh_config_note <words>: after a segment's checks, the names it sets for
-# GH_CONFIG_VARS (a name set to any other value is dropped) and where a cd
-# or pushd in it goes (GH_HOME_CD).
+# gh_config_note <words> <read words>: after a segment's checks, the names it
+# sets for GH_CONFIG_VARS (a name set to any other value is dropped) and, from
+# its words as gh_config_seg reads them, where a cd or pushd in it goes (GH_CD
+# and GH_HOME_CD).
 gh_config_note() {
   local w nm d="" seen=0
   case "$1" in *=*)
@@ -283,12 +292,18 @@ gh_config_note() {
     done ;;
   esac
   case "$NL$1$NL" in *"${NL}cd$NL"*|*"${NL}pushd$NL"*) ;; *) return 0 ;; esac
-  for w in $1; do
+  for w in $2; do
     if [ "$seen" = 1 ]; then case "$w" in -*) ;; *) d=$w; break ;; esac; fi
     case "$w" in cd|pushd) seen=1 ;; esac
   done
+  case "$d" in
+    *..*) GH_CD="" ;;
+    ''|/*|"~"*|'$'*) GH_CD=${d:-\~} ;;
+    *) GH_CD="${GH_CD:+$GH_CD/$d}" ;;
+  esac
   GH_HOME_CD=0
-  if [ -z "$d" ] || printf '%s\n' "$d" | grep -Eq -- '^(~|[$]HOME|[$][{]HOME[}]'"${HOME_RE:+|$HOME_RE}"')/?$'; then GH_HOME_CD=1; fi
+  printf '%s\n' "$GH_CD" | grep -Eq -- '^(~|[$]HOME|[$][{]HOME[}]'"${HOME_RE:+|$HOME_RE}"')/?$' && GH_HOME_CD=1
+  return 0
 }
 # gh_config_writes <segment> <words>: the segment can write a file it names:
 # a write word other than sed or find (WRITE_WORDS_RE), sed -i or a sed
@@ -299,6 +314,79 @@ gh_config_writes() {
   has_word sed "$2" && has_word '-[nrEsuz]*i.*|--in-place.*|[0-9$,~+]*[wW]|.*/[gpIiMme0-9]*[wW]|.*[}][wW]' "$2" && return 0
   has_word find "$2" && has_word '-delete|-exec|-execdir|-ok|-okdir|-fprint.*|-fls' "$2" && return 0
   printf '%s\n' "$1" | grep -oE '>+[|]?[[:space:]]*[^[:space:]<>]+' | sed -E 's/^>+[|]?[[:space:]]*//' | grep -Eq -- "$GH_CONFIG_RE"
+}
+# gh_config_saves <segment without redirects>: it runs git clone, gh repo
+# clone, curl with -o, --output or -O, or wget, and saves into a folder
+# GH_SAVE_RE matches (issue 241). Only the target counts, read from GH_CD when
+# it is relative, and only where the tool is the command, or follows a wrapper,
+# so a clone or download elsewhere, and text that quotes one, pass.
+gh_config_saves() {
+  local w prev="" tool="" dir="" outs="" n=0
+  for w in $1; do
+    case "$tool" in
+      '')
+        case "$w" in
+          git|gh|curl|wget|*/git|*/gh|*/curl|*/wget) tool=${w##*/} ;;
+          *=*|-*|[0-9]*|sudo|env|command|exec|nohup|time|timeout|nice|xargs|bash|sh|eval|if|then|else|elif|while|until|do|!|'{') ;;
+          *) return 1 ;;
+        esac ;;
+      git)
+        case "$prev" in
+          -C) dir=$w ;;
+          -c|--git-dir|--work-tree) ;;
+          *) case "$w" in clone) tool=clone ;; -*) ;; *) return 1 ;; esac ;;
+        esac ;;
+      gh)
+        case "$prev $w" in "repo clone") tool=clone ;; *" repo"|*" -"*) ;; *) return 1 ;; esac ;;
+      clone)
+        case "$prev" in
+          -b|--branch|-o|--origin|-c|--config|--depth|--reference|--reference-if-able|-u|--upload-pack|--upstream-remote-name|--template|--separate-git-dir|--shallow-since|--shallow-exclude|-j|--jobs|--filter) ;;
+          *) case "$w" in -*) ;; *) n=$((n + 1)); [ "$n" = 2 ] && outs=$w ;; esac ;;
+        esac ;;
+      curl)
+        case "$prev" in
+          --output-dir) dir=$w ;;
+          --output|-o|-[A-Za-z]*o) outs="$outs $w" ;;
+          *)
+            case "$w" in
+              --output-dir=*) dir=${w#*=} ;;
+              --output=*) outs="$outs ${w#*=}" ;;
+              --remote-name|--remote-name-all) outs="$outs ." ;;
+              --*) ;;
+              -*o?*) outs="$outs ${w#*o}" ;;
+              -*O*) outs="$outs ." ;;
+            esac ;;
+        esac ;;
+      wget)
+        case "$prev" in
+          --output-document|-O|-[A-Za-z]*O) outs=$w ;;
+          --directory-prefix|-P|-[A-Za-z]*P) dir=$w ;;
+          *)
+            case "$w" in
+              --output-document=*) outs=${w#*=} ;;
+              --directory-prefix=*) dir=${w#*=} ;;
+              --*) ;;
+              -*O?*) outs=${w#*O} ;;
+              -*P?*) dir=${w#*P} ;;
+            esac ;;
+        esac ;;
+    esac
+    prev=$w
+  done
+  case "$tool" in
+    clone) [ "$n" = 0 ] && return 1; outs=${outs:-.} ;;
+    # wget -O takes no notice of -P. With neither, it saves where it runs.
+    wget) if [ -n "$outs" ]; then dir=""; else outs=.; fi ;;
+    curl) ;;
+    *) return 1 ;;
+  esac
+  for w in $outs; do
+    [ "$w" = - ] && continue
+    case "$w" in /*|"~"*|'$'*) ;; *) w="${dir:+$dir/}$w" ;; esac
+    case "$w" in /*|"~"*|'$'*) ;; *) w="${GH_CD:+$GH_CD/}$w" ;; esac
+    printf '%s\n' "$w" | grep -Eq -- "$GH_SAVE_RE" && return 0
+  done
+  return 1
 }
 
 # holds_run_state <path>: the path is the run's state or a folder above it.
@@ -5603,7 +5691,13 @@ CRED_EOF
   if [ "$GH_CONFIG_CD" = 1 ] && ! has_word 'cd|pushd' "$ws" && GH_CONFIG_RE=. gh_config_writes "$seg" "$ws"; then
     al_add_reason "A write to a protected file (a gate workflow, another CI system's config, agent hooks, gh's config.yml, or the run's GOAL.md, marker, run id or event log)."
   fi
-  gh_config_note "$ws"
+  case "$gws" in
+    *clone*|*curl*|*wget*)
+      if gh_config_saves "$(printf '%s\n' "$gseg" | sed -E 's/[<>]+[|]?[[:space:]]*[^[:space:]<>]+/ /g')"; then
+        al_add_reason "A clone or download into gh's config or extensions folder, which are the human's. Save it in another folder."
+      fi ;;
+  esac
+  gh_config_note "$ws" "$gws"
   # Words such as open(".github/workflows/x.yml","w") hold a path among
   # quotes and brackets: take the path-shaped part.
   for w in $(printf '%s\n' "$ws" | grep -oE -- "[^\"'(),;=\`]*\\.github[^\"'(),;=\`]*"); do
