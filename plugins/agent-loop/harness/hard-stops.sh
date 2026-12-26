@@ -1335,13 +1335,9 @@ cut_spans() {
 # summary that quotes git checkout, or names .github/workflows beside the
 # loop-review marker).
 FILE_TEXT="" FILE_SEGS="" FILE_TEXT_SET=0
-# written_text_cut: sets both, once. A body is cut only when no command left
-# could run it: each is on a short list that only reads, prints or stores
-# files, so one that also runs a shell, an interpreter, a file by its path or
-# anything else keeps every body (cat > x.sh <<'EOF' ... EOF, then bash x.sh).
-# A body with a $( ), ${ or backtick the shell runs is kept too, and so is
-# every body when cat may not be the cat binary (cat_may_run).
-# shellcheck disable=SC2016 # awk programs, not shell
+# written_text_cut: sets both, once. A body with a $( ), ${ or backtick the
+# shell runs is kept, and so is every body unless stores_only passes.
+# shellcheck disable=SC2016 # awk program, not shell
 written_text_cut() {
   local cut
   [ "$FILE_TEXT_SET" = 0 ] || return 0
@@ -1353,17 +1349,32 @@ written_text_cut() {
       $1 == "X" { x[$2] = 1 }
       $1 == "B" { b = $3 " " ($4 - 1) }
       $1 == "Y" && (w[$2] == "cat" || w[$2] == "tee") && !(($2 in x) && $3 ~ /[$][({]|`/) { print b }')")
-  [ "$cut" != "$TEXT" ] || return 0
-  # The delimiter each heredoc ends with is left as a segment of its own.
-  segments "$cut" | awk -v ok="$READ_ONLY_CMDS mkdir mktemp touch cd tee set gh " '
+  [ "$cut" != "$TEXT" ] && stores_only "$cut" || return 0
+  FILE_TEXT=$cut FILE_SEGS="$NL$(segments "$cut")$NL"
+}
+# stores_only <text>: no command in the text, TEXT with data cut, could run
+# that data: each is on a short list that only reads, prints or stores files,
+# so a shell, an interpreter, a file run by its path or anything else fails
+# it (cat > x.sh <<'EOF' ... EOF, then bash x.sh). So does what makes git run
+# a file: a write to a hooks folder or git's config, or a GIT_* variable
+# (GIT_EXTERNAL_DIFF), and gh config, which sets gh's pager and editor. So
+# does a cat that may not be the cat binary (cat_may_run), and an unquoted
+# heredoc line that ends in a backslash, since the shell joins the next line
+# to it, the delimiter too, and the scan doesn't.
+# shellcheck disable=SC2016 # awk programs, not shell
+stores_only() {
+  [ -z "$(scan_lines '$1 == "X" { x[$2] = 1 } $1 == "Y" && ($2 in x) && $3 ~ /\\\\\\n/')" ] || return 1
+  # The delimiter each heredoc ends with is left as a segment of its own, and
+  # so are the options or the redirect after a $( ).
+  segments "$1" | awk -v ok="$READ_ONLY_CMDS mkdir mktemp touch cd tee set gh " '
+    /^gh config / || /(^|[^A-Za-z0-9_])GIT_[A-Z_]*=/ || /(^(tee|cd) (.*[ \/])?|[=>] ?([^ ]*\/)?)(\.?(git)?hooks(\/| |$)|\.husky|\.git(\/config| |$)|\.gitconfig)/ { bad = 1; exit }
     { sub(/^([A-Za-z_][A-Za-z0-9_]*=[^ ]*( |$))+/, "") }
     $0 == "" { next }
     $0 in delim { delete delim[$0]; next }
-    !index(ok, " " $1 " ") && !/^git (-C [^ ]+ )?(add|commit|status|diff|log|show|rev-parse)( |$)/ { bad = 1; exit }
+    !index(ok, " " $1 " ") && !/^-|^>+ ?[^ ]+$/ && !/^git (-C [^ ]+ )?(add|commit|status|diff|log|show|rev-parse)( |$)/ { bad = 1; exit }
     { gsub(/<<</, " "); while (match($0, /<<-? ?[^ <>]+/)) { d = substr($0, RSTART, RLENGTH); sub(/^<<-? ?/, "", d); delim[d] = 1; $0 = substr($0, RSTART + RLENGTH) } }
-    END { exit bad }' || return 0
-  cat_may_run "$cut" && return 0
-  FILE_TEXT=$cut FILE_SEGS="$NL$(segments "$cut")$NL"
+    END { exit bad }' || return 1
+  ! cat_may_run "$1"
 }
 # only_written <segment>: the segment is only in a body written_text_cut cut,
 # so the shell never runs it.
@@ -1371,6 +1382,25 @@ only_written() {
   written_text_cut
   [ -n "$FILE_SEGS" ] || return 1
   case "$FILE_SEGS" in *"$NL$1$NL"*) return 1 ;; esac
+  return 0
+}
+# only_data <segment>: the same, for what gh_args_cut run cuts: also the
+# quoted words of gh, echo, printf, grep and jq (gh api ... -f body="$(cat
+# <<'EOF' ... EOF)", grep 'git checkout main' README.md). A segment that lost
+# only some of its words counts, so this is for git commands, whose own words
+# are never cut.
+RUN_SEGS="" RUN_SEGS_SET=0
+only_data() {
+  local cut
+  if [ "$RUN_SEGS_SET" = 0 ]; then
+    RUN_SEGS_SET=1
+    if scan_text; then
+      cut=$(gh_args_cut run)
+      [ "$cut" != "$TEXT" ] && stores_only "$cut" && RUN_SEGS="$NL$(segments "$cut")$NL"
+    fi
+  fi
+  [ -n "$RUN_SEGS" ] || return 1
+  case "$RUN_SEGS" in *"$NL$1$NL"*) return 1 ;; esac
   return 0
 }
 
@@ -3339,25 +3369,30 @@ contents_call_hidden() {
 # a shell (sh, bash, zsh, dash, ksh, ., source, eval or xargs), which may
 # run one (bash <(cat <<'EOF' ...), bash x.sh). With code, as with data, and a gh command's fields and
 # bodies are cut even when they expand, so what is left is only commands.
+# With run (only_data), cat, tee, echo, printf, grep and jq are read as gh is,
+# but the words of cat and tee, which name files, and any before the command
+# word (EDITOR='...' gh) are kept.
 # No cat body is cut, here or in a $( ), when the text left after the cuts
 # shows that cat may not be the cat binary (cat_may_run, PR 223 review,
 # round 2): the cuts are made again with keep (a second argument of 1).
 # shellcheck disable=SC2016 # awk programs, not shell
 gh_args_cut() {
-  local spans out data=0 code=0 keep="${2:-0}"
+  local spans out data=0 code=0 run=0 keep="${2:-0}"
   if [ "${1:-}" = data ]; then
     data=1
     [ "$ARGS_CUT_DATA_SET" = 1 ] && { printf '%s\n' "$ARGS_CUT_DATA"; return; }
   elif [ "${1:-}" = code ]; then
     data=1 code=1
+  elif [ "${1:-}" = run ]; then
+    run=1
   else
     [ "$ARGS_CUT_SET" = 1 ] && { printf '%s\n' "$ARGS_CUT"; return; }
   fi
   scan_text || { printf '%s\n' "$TEXT"; return; }
-  spans=$(scan_lines "BEGIN { data = $data; code = $code; keep = $keep }"'
+  spans=$(scan_lines "BEGIN { data = $data; code = $code; keep = $keep; run = $run }"'
       $1 == "W" && !($2 in gh) {
         v = substr($4, 2)
-        if (!(v == "" || v ~ /^(!|[{]|if|then|else|elif|do|while|until)$/ || v ~ /^[A-Za-z_][A-Za-z0-9_]*[+]?=/)) { gh[$2] = (v == "gh" || v ~ /\/gh$/); cat[$2] = (v == "cat"); if (v ~ /\//) runf = 1 }
+        if (!(v == "" || v ~ /^(!|[{]|if|then|else|elif|do|while|until)$/ || v ~ /^[A-Za-z_][A-Za-z0-9_]*[+]?=/)) { gh[$2] = (v == "gh" || v ~ /\/gh$/ || (run && v ~ /^(cat|tee|echo|printf|grep|jq)$/)); from[$2] = !run ? 0 : (v ~ /^(cat|tee)$/ ? 1e9 : NR); cat[$2] = (v == "cat"); if (v ~ /\//) runf = 1 }
       }
       $1 == "W" && substr($4, 2) ~ /^((.*\/)?(ba|z|da|k)?sh|source|[.]|eval|xargs)$/ { sh = 1 }
       $1 == "P" { out[$2] = 1 }
@@ -3370,7 +3405,7 @@ gh_args_cut() {
           if (data && !sh && !keep && cat[f[2]] && !out[f[2]] && !(wf[f[2]] && runf) && f[1] == "B") { print f[3], f[4] - 1, (f[2] in x), "b"; continue }
           if (!gh[f[2]]) continue
           if (f[1] == "F") print f[4], f[5], !code, "w"
-          else if (f[1] == "Q") print f[3], f[4], !code, "w"
+          else if (f[1] == "Q" && j > from[f[2]]) print f[3], f[4], !code, "w"
           else if (f[1] == "B") print f[3], f[4] - 1, (f[2] in x) && !code, "b"
         }
       }' | sort -n -k1,1)
@@ -5305,7 +5340,7 @@ CRED_EOF
   if [ "$holds" = 1 ] && { has_word 'rm|rmdir|mv|unlink' "$ws" || { has_word find "$ws" && has_word '-delete|-exec|-execdir' "$ws"; }; }; then
     al_add_reason "Removing or moving the loop run's state."
   fi
-  if has_word 'git|.*/git' "$ws" && ! only_written "$seg"; then
+  if has_word 'git|.*/git' "$ws" && ! only_data "$seg"; then
     for w in $ws; do
       if [ "$after" = 0 ]; then case "$w" in git|*/git) after=1 ;; esac; continue; fi
       if [ "$skip" = 1 ]; then skip=0; continue; fi
@@ -5325,7 +5360,9 @@ CRED_EOF
       al_add_reason "The cold reviewer only comments: git $sub can change the repo. Review another commit in a plain clone of your own, as REVIEW.md step 4 says."
     fi
   fi
-  if [ "$IS_REVIEWER" = 1 ] && has_word 'git|.*/git|gh|.*/gh' "$ws" && has_word 'branch|clone' "$ws" && ! only_written "$seg"; then
+  # gh's own quoted words are cut, so a gh repo clone is always read.
+  if [ "$IS_REVIEWER" = 1 ] && has_word 'git|.*/git|gh|.*/gh' "$ws" && has_word 'branch|clone' "$ws" \
+    && { ! only_data "$seg" || [[ $seg =~ (^|[ /])gh\ (.*\ )?repo\ (.*\ )?clone ]]; }; then
     check_reviewer_places "$ws"
   fi
   if [ "$IS_REVIEWER" = 1 ] && has_word '(.*/)?resolve-thread\.sh' "$ws"; then
