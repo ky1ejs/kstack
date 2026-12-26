@@ -124,7 +124,7 @@ The rules work without these. A repo that wants the rules a script can see enfor
 1. Copy the scripts it wants from `checks/` into the repo's `scripts/engineering/`.
 2. Copy `templates/engineering-checks.yml` to `.github/workflows/engineering-checks.yml`, delete the jobs it doesn't want, and pin each action to a commit SHA as its comments say.
 3. Add `bash scripts/engineering/verify-release-artifacts.sh` with every shipped artifact to the release job, after the build and before upload.
-4. For an Xcode app, add `bash scripts/engineering/check-apple-warnings.sh --log <xcodebuild's output> --results <bundle> --exclude <derived data folder>` to the end of the test script, so it runs after every test and also when a test failed. When the tests failed, keep their exit status. Plant one warning of each kind the first time and see it fail.
+4. For an Xcode app, add `bash scripts/engineering/check-apple-warnings.sh --log <xcodebuild's output> --results <bundle> --exclude <derived data folder>` to the end of the test script (build without `-quiet`, or a clean build's log is empty and refused), so it runs after every test and also when a test failed. When the tests failed, keep their exit status. Plant one warning of each kind the first time and see it fail.
 
 The repo keeps its own copy, so the checks change only when someone copies them again, the same as any pinned dependency. Each script and template names its source on a `Source:` line in its first five lines. To see which copies have fallen behind the plugin, copy `checks/check-copies.sh` too and run it:
 

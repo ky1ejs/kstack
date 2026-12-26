@@ -9,11 +9,14 @@
 #                                [--exclude FOLDER]...
 #
 #   --log FILE        xcodebuild's own output, saved with tee before any
-#                     formatter such as xcbeautify. Each warning at a file in
-#                     this repo counts once, with a line (Swift, C) or without
-#                     (an asset catalog, Info.plist, the project).
-#   --results BUNDLE  a test action's -resultBundlePath. Each runtime warning a
-#                     test recorded counts, whichever code raised it.
+#                     formatter such as xcbeautify, and without -quiet: a clean
+#                     quiet build prints nothing, and an empty log is refused.
+#                     Each warning at a file in this repo counts once, with a
+#                     line (Swift, C) or without (an asset catalog, Info.plist,
+#                     the project).
+#   --results BUNDLE  a test action's -resultBundlePath. Each runtime warning
+#                     recorded counts, in a test or outside one, whichever code
+#                     raised it.
 #   --exclude FOLDER  a folder in the repo, given from its root, whose compiler
 #                     warnings aren't the repo's: the derived data folder,
 #                     where Swift packages are checked out, or Pods.
@@ -90,42 +93,50 @@ in_repo() {
     }'
 }
 
-# "path:line:column: warning: ", "path:object: warning: " for a storyboard, or
-# "path: warning: " for a whole file. The compiler prints one again for each
-# architecture and target the file is compiled for.
-PLACE='(:[^: ]*)?(:[^: ]*)?: warning: '
+# "path:line:column: warning: ", "path:object: warning: " for a storyboard,
+# "path:./item: warning: " for an item in an asset catalog, whose name can hold
+# spaces, or "path: warning: " for a whole file. The compiler prints one again
+# for each architecture and target the file is compiled for.
+PLACE='(:\./[^:]*|:[^: ]*)?(:[^: ]*)?: warning: '
 while IFS= read -r file; do
-  if [ ! -f "$file" ] || [ ! -s "$file" ]; then unread "$file"; continue; fi
+  [ -f "$file" ] || { unread "$file"; continue; }
+  [ -s "$file" ] || { echo "empty log (was xcodebuild run with -quiet?): $file" >>"$WORK/unread"; continue; }
   tr -d '\r' <"$file" | grep -aE "^/[^:]+$PLACE" | in_repo >>"$WORK/compiler"
 done <"$WORK/logs"
 sort -u -o "$WORK/compiler" "$WORK/compiler"
 
-sed -E "s/^([^:]+)$PLACE.*/\\1/" "$WORK/compiler" | sort -u | while IFS= read -r path; do
+sed -E "s#^([^:]+)$PLACE.*#\\1#" "$WORK/compiler" | sort -u | while IFS= read -r path; do
   [ -e "$ROOT/$path" ] || continue
-  find "$ROOT/$path" -type f -exec touch {} + || echo "note: couldn't touch $path, so the next build may not repeat its warning"
+  # -H: the path itself may be a symlink.
+  find -H "$ROOT/$path" -type f -exec touch {} + || echo "note: couldn't touch $path, so the next build may not repeat its warning"
 done
 
 # The bundle's test tree marks each test that recorded a runtime warning. One
 # with several shows a single "Multiple Runtime Warnings" node there, so the
 # warnings are read from each marked test's details.
 # shellcheck disable=SC2016 # jq's variables, not the shell's
-DETAILS='
-.. | objects | select(.nodeType? == "Runtime Warning" and .name != "Multiple Runtime Warnings")
-| (.sourceLocation // ([.. | objects | .sourceLocation? // empty][0])) as $at
+LINE='
+(.sourceLocation // ([.. | objects | .sourceLocation? // empty][0])) as $at
 | "\($test): \(.name | gsub("\\s+"; " "))"
   + (if $at.filePath? then " (\($at.filePath | ltrimstr($root) | ltrimstr($shell)):\($at.lineNumber))" else "" end)
 '
+DETAILS='.. | objects | select(.nodeType? == "Runtime Warning" and .name != "Multiple Runtime Warnings") |'
+OUTSIDE='del(.. | objects | select(.nodeType? == "Test Case")) | .. | objects | select(.nodeType? == "Runtime Warning") |'
+# list <test> <filter>: a line for each warning node the filter picks.
+list() { jq -r --arg root "$ROOT/" --arg shell "$SHELL_ROOT/" --arg test "$1" "$2 $LINE"; }
 while IFS= read -r bundle; do
   [ -d "$bundle" ] || { unread "$bundle"; continue; }
-  xcrun xcresulttool get test-results tests --path "$bundle" </dev/null | jq -r '
-      if has("testNodes") then .testNodes else error("no testNodes") end
+  # "input" fails on empty output, which jq would otherwise pass over.
+  if ! { xcrun xcresulttool get test-results tests --path "$bundle" </dev/null >"$WORK/tree" && jq -rn '
+      input | if has("testNodes") then .testNodes else error("no testNodes") end
       | .. | objects | select(.nodeType? == "Test Case")
       | select(any(.. | objects; .nodeType? == "Runtime Warning"))
-      | .nodeIdentifier // error("a test with no nodeIdentifier")' >"$WORK/tests" \
-    || { unread "the tests in $bundle"; continue; }
+      | .nodeIdentifier // error("a test with no nodeIdentifier")' "$WORK/tree" >"$WORK/tests" \
+    && list "outside a test" "$OUTSIDE" <"$WORK/tree" >>"$WORK/runtime"; }
+  then unread "the tests in $bundle"; continue; fi
   while IFS= read -r test; do
     xcrun xcresulttool get test-results test-details --path "$bundle" --test-id "$test" </dev/null \
-      | jq -r --arg root "$ROOT/" --arg shell "$SHELL_ROOT/" --arg test "$test" "$DETAILS" >"$WORK/found" \
+      | list "$test" "$DETAILS" >"$WORK/found" \
       || { unread "the details of $test in $bundle"; continue; }
     [ -s "$WORK/found" ] || echo "$test: a runtime warning its details don't show" >"$WORK/found"
     cat "$WORK/found" >>"$WORK/runtime"
