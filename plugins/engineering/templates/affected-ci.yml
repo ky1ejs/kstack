@@ -4,13 +4,11 @@
 # rules (CI) and github.md (GitHub Actions).
 #
 # Copy to .github/workflows/ci.yml, then:
-#   - Replace the targets (server, ios, web) and their paths with the repo's own,
+#   - Replace the targets (backend, ios, web) and their paths with the repo's own,
 #     in the `changes` job, its outputs and the target jobs.
 #   - Replace each target job's steps with the repo's setup, build and test
 #     scripts. Add each target's dead code job the same way, run when the
 #     target or anything that uses it is affected.
-#   - Replace each <commit sha> with the full commit SHA of the action's release
-#     named in the comment after it.
 #   - Require the `ci` job in the default branch's ruleset in place of the
 #     target jobs. A target job that didn't run counts as passing; `ci` fails
 #     when one failed. Also require any check that runs outside this workflow,
@@ -36,11 +34,11 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     outputs:
-      server: ${{ steps.affected.outputs.server }}
+      backend: ${{ steps.affected.outputs.backend }}
       ios: ${{ steps.affected.outputs.ios }}
       web: ${{ steps.affected.outputs.web }}
     steps:
-      - uses: actions/checkout@<commit sha> # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # On a pull request GitHub checks out a merge commit whose first
           # parent is the base branch; depth 2 brings that parent.
@@ -49,8 +47,8 @@ jobs:
       - name: Find affected targets
         id: affected
         run: |
-          server=false; ios=false; web=false
-          all() { server=true; ios=true; web=true; }
+          backend=false; ios=false; web=false
+          all() { backend=true; ios=true; web=true; }
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             # --no-renames lists a moved file's old path as well as its new one,
             # so moving a file out of a target still runs that target.
@@ -65,11 +63,11 @@ jobs:
             [ -n "$f" ] || continue
             case "$f" in
               # The API schema: every side is generated from it, so a change
-              # tests the server and every client.
+              # tests the backend and every client.
               api/*) all ;;
               # Shared by every target: CI, build scripts, toolchain pins.
               .github/*|scripts/*|.tool-versions|.node-version) all ;;
-              server/*) server=true ;;
+              backend/*) backend=true ;;
               ios/*) ios=true ;;
               web/*) web=true ;;
               # Documentation alone runs nothing.
@@ -81,24 +79,28 @@ jobs:
           done <<EOF
           $files
           EOF
+          # A new repo can add targets one at a time. Once present, each needs its test script.
+          [ -d backend ] || backend=false
+          [ -d ios ] || ios=false
+          [ -d web ] || web=false
           {
-            echo "server=$server"
+            echo "backend=$backend"
             echo "ios=$ios"
             echo "web=$web"
           } >>"$GITHUB_OUTPUT"
-          echo "server=$server ios=$ios web=$web"
+          echo "backend=$backend ios=$ios web=$web"
 
-  server:
+  backend:
     needs: changes
-    if: needs.changes.outputs.server == 'true'
+    if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@<commit sha> # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The server's code is generated from the schema in the build, or
+      # The backend's code is generated from the schema in the build, or
       # committed and checked here by regenerating and failing on a diff.
-      - run: scripts/test-server.sh
+      - run: scripts/test-backend.sh
 
   ios:
     needs: changes
@@ -106,7 +108,7 @@ jobs:
     # Replace with the macOS runner the repo's build uses.
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@<commit sha> # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: scripts/test-ios.sh
@@ -116,7 +118,7 @@ jobs:
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@<commit sha> # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: scripts/test-web.sh
@@ -125,7 +127,7 @@ jobs:
   # needs passed or was skipped.
   ci:
     if: always()
-    needs: [changes, server, ios, web]
+    needs: [changes, backend, ios, web]
     runs-on: ubuntu-latest
     steps:
       - name: Every affected target passed

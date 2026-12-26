@@ -30,6 +30,19 @@ expect_out() { # expect_out <name> <text the last run printed>
   if grep -Fq -- "$2" "$WORK/out"; then PASS=$((PASS + 1)); else FAILS=$((FAILS + 1)); echo "FAIL: $1 (no \"$2\")"; sed 's/^/    /' "$WORK/out"; fi
 }
 
+starter="$WORK/new repo"
+mkdir "$starter"
+expect "install starter" 0 "$HERE/../start-repo.sh" "$starter"
+expect "refuse existing .github" 1 "$HERE/../start-repo.sh" "$starter"
+ci="$starter/.github/workflows/ci.yml"
+expect "pinned workflows" 1 grep -r '<commit sha>' "$starter/.github/workflows"
+expect "only Actions updates" 1 grep "package-ecosystem: npm" "$starter/.github/dependabot.yml"
+expect "aggregate covers all targets" 0 grep -F 'needs: [changes, backend, ios, web]' "$ci"
+sed -n '/^          echo "results:/,$p' "$ci" > "$WORK/aggregate"
+expect "unaffected targets can skip" 0 env RESULTS='success skipped' bash -e "$WORK/aggregate"
+expect "failed target blocks" 1 env RESULTS='success failure' bash -e "$WORK/aggregate"
+expect "cancelled target blocks" 1 env RESULTS='cancelled skipped' bash -e "$WORK/aggregate"
+
 # Stub tools. STUB_OS sets uname -s; FAIL_<TOOL>=1 makes a tool fail.
 BIN="$WORK/bin"
 mkdir -p "$BIN"

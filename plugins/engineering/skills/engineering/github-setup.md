@@ -1,5 +1,18 @@
 # Setting up a GitHub repository
 
+## Start a new repository
+
+On GitHub, choose **Use this template** on [kstack-repo-template](https://github.com/ky1ejs/kstack-repo-template). If the checkout contains `.github/workflows/ci.yml`, skip the local installer and continue with the checklist below. GitHub copies files but leaves labels and rulesets behind.
+
+From `plugins/engineering`, run `./start-repo.sh /path/to/repo` in a checkout of kstack. The destination must exist and have no `.github` directory. This writes local files only. For an existing setup, use the individual templates below.
+
+- The starter assumes `main`. Adjust both CI and PR events if the default branch differs. Keep the paths in `.github/labeler.yml` and `.github/workflows/ci.yml` in sync when renaming or adding targets. Add each new job to the aggregate's `needs`.
+- CI skips absent folders. As each of `backend/`, `ios/` and `web/` appears, provide its executable `scripts/test-<target>.sh` in the same change, including setup, tests and dead code checks. Until a target exists, green CI only verifies change selection. Changes under `api/` or shared tooling test every present target.
+- Create `backend`, `ios`, `web` and `ci` labels using the commands below before the first PR after installation. PR events and PR labels must be on the default branch. Verify with a PR touching two folders, then remove one change and check that its label disappears.
+- The PR template, release notes and weekly Actions updates are included. Add package managers as needed. Keep the installed files when following the remaining steps. Set up the review gate separately and require `ci` alongside `review-gate` and checks outside CI once they report.
+
+## Configure GitHub
+
 The steps that apply `github.md` to a repo, in order. Each needs an admin of the repo, signed in to `gh`. Run the commands from `plugins/engineering` in a checkout of this plugin, with `OWNER/REPO` replaced, and `DEFAULT_BRANCH` replaced with the repo's default branch. They change the repo's settings, so a person runs them, or says yes to each first.
 
 Start with the audit. It changes nothing, and `--plan` prints the commands for what is missing, which are the ones below:
