@@ -247,6 +247,13 @@ GH_HOME_CD=0
 # GH_CD: the folder the last cd or pushd named, where later relative paths
 # are read; empty for the start folder and for one with .. in it.
 GH_CD=""
+# GH_CD_PREV: where cd - goes, the home folder until a cd here says otherwise,
+# since the shell's last folder isn't known. GH_DIRS: where each popd goes,
+# one a line, the next one first.
+GH_CD_PREV="~"
+GH_DIRS=""
+# The state above as it was when each open subshell began (gh_subshell).
+GH_SUB_N=0 GH_SUB_CD=() GH_SUB_PREV=() GH_SUB_DIRS=() GH_SUB_FLAG=()
 # GH_CONFIG_VARS: NAME=value, one a line, for each name an earlier segment
 # set to a path under the home folder, XDG_CONFIG_HOME, XDG_DATA_HOME or
 # GH_CONFIG_DIR, or one with a gh folder in it (f=~/.config/gh/config.yml).
@@ -276,10 +283,10 @@ gh_config_seg() {
 }
 # gh_config_note <words> <read words>: after a segment's checks, the names it
 # sets for GH_CONFIG_VARS (a name set to any other value is dropped) and, from
-# its words as gh_config_seg reads them, where a cd or pushd in it goes (GH_CD
-# and GH_HOME_CD).
+# its words as gh_config_seg reads them, where a cd, pushd or popd in it goes
+# (GH_CD and GH_HOME_CD).
 gh_config_note() {
-  local w nm d="" seen=0
+  local w nm d="" seen=0 cmd=""
   case "$1" in *=*)
     for w in $1; do
       case "$w" in [A-Za-z_]*=*) ;; *) continue ;; esac
@@ -291,23 +298,105 @@ gh_config_note() {
       esac
     done ;;
   esac
-  case "$NL$1$NL" in *"${NL}cd$NL"*|*"${NL}pushd$NL"*) ;; *"${NL}popd$NL"*) GH_CD=""; return 0 ;; *) return 0 ;; esac
+  case "$NL$1$NL" in *"${NL}cd$NL"*|*"${NL}pushd$NL"*|*"${NL}popd$NL"*) ;; *) return 0 ;; esac
   for w in $2; do
-    if [ "$seen" = 1 ]; then case "$w" in -*) ;; *) d=$w; break ;; esac; fi
-    case "$w" in cd|pushd) seen=1 ;; esac
+    if [ "$seen" = 1 ]; then case "$cmd $w" in "cd -"?*) ;; *) d=$w; break ;; esac; fi
+    case "$w" in cd|pushd|popd) seen=1 cmd=$w ;; esac
   done
+  nm=${2%%"$NL"*}
+  case "$cmd $d" in
+    "popd "[+-]*|"pushd "|"pushd "[+-]*)
+      # These move entries of the folder stack: this pushd and the next popd
+      # are read as going to the home folder.
+      GH_DIRS="~$NL$GH_DIRS" d=""
+      [ "$cmd" = popd ] && return 0 ;;
+    "cd -"|popd*)
+      w=$GH_CD_PREV
+      if [ "$cmd" = popd ]; then
+        [ -n "$GH_DIRS" ] || return 0
+        w=${GH_DIRS%%"$NL"*}
+      fi
+      if [ "$nm" = "$cmd" ] && ! gh_cd_unsure; then
+        [ "$cmd" = popd ] && GH_DIRS=${GH_DIRS#*"$NL"}
+      else
+        gh_is_home "$w" || return 0
+      fi
+      GH_CD_PREV=$GH_CD GH_CD=$w
+      gh_home_set
+      return 0 ;;
+    pushd*) GH_DIRS="$GH_CD$NL$GH_DIRS" ;;
+  esac
+  GH_CD_PREV=$GH_CD
   case "$d" in
     *..*) GH_CD="" ;;
     ''|/*|"~"*|'$'*) GH_CD=${d:-\~} ;;
     *) GH_CD="${GH_CD:+$GH_CD/$d}" ;;
   esac
-  GH_HOME_CD=0
-  printf '%s\n' "$GH_CD" | grep -Eq -- '^(~|[$]HOME|[$][{]HOME[}]'"${HOME_RE:+|$HOME_RE}"')/?$' && GH_HOME_CD=1
-  # A cd in a ( ) or $( ) that closes before another clone or download isn't
-  # carried to it: (cd ~/.config/gh && cat config.yml); git clone <url>.
-  w=${TEXT#*"$d"}
-  case "${w%%[(]*}" in *[\)]*) case "${w#*[\)]}" in *clone*|*curl*|*wget*) GH_CD="" ;; esac ;; esac
-  return 0
+  gh_home_set
+}
+gh_is_home() { printf '%s\n' "$1" | grep -Eq -- '^(~|[$]HOME|[$][{]HOME[}]'"${HOME_RE:+|$HOME_RE}"')/?$'; }
+gh_home_set() { GH_HOME_CD=0; if gh_is_home "$GH_CD"; then GH_HOME_CD=1; fi; }
+# gh_cd_unsure: a cd - or popd in the command may not run, or may run in
+# another shell: the command has an || (other than || exit, return or true), a
+# compound command, a function, eval or trap, or pipes one or runs it in the
+# background. It is then read as leaving nowhere (issue 246). A step after &&
+# counts as run, as a cd to a named folder does.
+gh_cd_unsure() {
+  printf '%s\n' "$TEXT" | sed -E 's/>&[0-9-]*|&>/>/g; s/\|\|[[:space:]]*(exit|return|true)([^[:alnum:]_]|$)/;\2/g' \
+    | grep -Eq '\|\||(^|[^[:alnum:]_-])(if|while|until|for|case|select|function|eval|trap)([[:space:]]|$)|(^|[^$])[{]([[:space:]]|$)|[(][[:space:]]*[)]|[|]&?[[:space:]]*(cd[[:space:]]+-|popd)|(cd[[:space:]]+-|popd)[^;&|]*([|]|&([^&]|$))'
+}
+# gh_mark_subshells <text>: the text with a segment of its own, SUB_OPEN or
+# SUB_CLOSE, where each ( ) or $( ) subshell begins and ends, so a cd in one
+# isn't carried out of it (issue 246). Text it can't pair every ( and ) of
+# (a case, a heredoc, backticks, a ${...} with one, an open quote) comes back
+# as it was, and a cd is then carried on.
+SUB_OPEN=$(printf '\035') SUB_CLOSE=$(printf '\036')
+gh_mark_subshells() {
+  case "$1" in *'<<'*|*'`'*|*"$SUB_OPEN"*|*"$SUB_CLOSE"*) printf '%s\n' "$1"; return ;; esac
+  printf '%s\n' "$1" | LC_ALL=C awk -v open="$SUB_OPEN" -v close_="$SUB_CLOSE" '
+    function mark(t) { at[++m] = i; what[m] = t }
+    { s = s $0 "\n" }
+    END {
+      n = length(s); st[0] = "p"; pc = "\n"
+      bad = (s ~ /(^|[^A-Za-z0-9_-])case[ \t\n]/ || s ~ /[$][{][^}]*[()]/)
+      for (i = 1; i <= n && !bad; i++) {
+        c = substr(s, i, 1)
+        if (c == "\\") { i++; pc = "x"; continue }
+        if (st[top + 0] == "d") {
+          if (c == "\"") top--
+          else if (c == "(" && pc == "$") { st[++top] = "p"; mark(open) }
+        }
+        else if (c == "\"") st[++top] = "d"
+        else if (c == "\047") {
+          for (i++; i <= n && substr(s, i, 1) != "\047"; i++) if (pc == "$" && substr(s, i, 1) == "\\") i++
+          if (i > n) bad = 1
+        }
+        else if (c == "#" && pc ~ /[ \t\n;&|()]/) { while (substr(s, i + 1, 1) != "\n") i++ }
+        else if (c == "(") { st[++top] = "p"; mark(open) }
+        else if (c == ")") { if (top == 0) bad = 1; else { top--; mark(close_) } }
+        pc = c
+      }
+      if (bad || top) m = 0
+      from = 1
+      for (k = 1; k <= m; k++) {
+        # After its ( or before its ), cut off by a ; as a segment of its own.
+        if (what[k] == open) { printf "%s%s;", substr(s, from, at[k] - from + 1), open; from = at[k] + 1 }
+        else { printf "%s;%s", substr(s, from, at[k] - from), close_; from = at[k] }
+      }
+      printf "%s", substr(s, from)
+    }'
+}
+# gh_subshell <SUB_OPEN or SUB_CLOSE>: keep the folder state as a subshell
+# begins, and go back to it as it ends.
+gh_subshell() {
+  if [ "$1" = "$SUB_OPEN" ]; then
+    GH_SUB_N=$((GH_SUB_N + 1))
+    GH_SUB_CD[GH_SUB_N]=$GH_CD GH_SUB_PREV[GH_SUB_N]=$GH_CD_PREV GH_SUB_DIRS[GH_SUB_N]=$GH_DIRS GH_SUB_FLAG[GH_SUB_N]=$GH_CONFIG_CD
+  elif [ "$GH_SUB_N" -gt 0 ]; then
+    GH_CD=${GH_SUB_CD[GH_SUB_N]} GH_CD_PREV=${GH_SUB_PREV[GH_SUB_N]} GH_DIRS=${GH_SUB_DIRS[GH_SUB_N]} GH_CONFIG_CD=${GH_SUB_FLAG[GH_SUB_N]}
+    GH_SUB_N=$((GH_SUB_N - 1))
+    gh_home_set
+  fi
 }
 # gh_config_writes <segment> <words>: the segment can write a file it names:
 # a write word other than sed or find (WRITE_WORDS_RE), sed -i or a sed
@@ -5809,10 +5898,16 @@ if [ -n "$CMD" ]; then
   # A git variable set in one segment and read by git in a later one.
   GIT_ENV=0
   printf '%s\n' "$CMD" | grep -Eq '(^|[^[:alnum:]_])GIT_(DIR|WORK_TREE|COMMON_DIR)([^[:alnum:]_]|$)' && GIT_ENV=1
+  SEG_TEXT=$TEXT
+  if [ "$MOVES" = 1 ]; then case "$TEXT" in *'('*) SEG_TEXT=$(gh_mark_subshells "$TEXT") ;; esac; fi
   while IFS= read -r seg; do
-    [ -n "$seg" ] && check_segment "$seg"
+    case "$seg" in
+      '') ;;
+      "$SUB_OPEN"|"$SUB_CLOSE") gh_subshell "$seg" ;;
+      *) check_segment "$seg" ;;
+    esac
   done <<SEG_EOF
-$(segments "$TEXT")
+$(segments "$SEG_TEXT")
 SEG_EOF
   # A second read of each gh command, with quotes (check_scanned_gh), and of
   # each gh api call (check_scanned_api).

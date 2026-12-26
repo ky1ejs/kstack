@@ -3571,6 +3571,32 @@ hook 0 "a copy into .config after cd /tmp" "$(bash_in "cd /tmp && cp -r cfg/gh .
 hook 0 "tests after a bare cd" "$(bash_in "cd && npm test" "$REPO" author)"
 hook 0 "sed -n with a print command on gh's config.yml" "$(bash_in "sed -n '/x/p' ~/.config/gh/config.yml" "$REPO" author)"
 hook 0 "sed of gh's config.yml to another file" "$(bash_in "sed 's/a/b/' ~/.config/gh/config.yml > /tmp/out.yml" "$REPO" author)"
+# Issue 246: cd - and popd leave the home folder, and a cd in a subshell
+# isn't carried out of it, so a repo's own .config can go after them. Where
+# the hook can't tell that one ran, the shell still counts as in the home
+# folder.
+hook 0 "a repo's .config removed after cd ~ and cd -" "$(bash_in "cd ~; cd -; rm -rf .config" "$REPO" author)"
+hook 0 "a repo's .config removed after cd ~ || exit and cd - to /dev/null" "$(bash_in "cd ~ || exit 1; ls; cd - >/dev/null 2>&1; rm -rf .config" "$REPO" author)"
+hook 0 "a repo's .config removed after pushd ~ and popd" "$(bash_in "pushd ~ && popd; rm -rf .config" "$REPO" author)"
+hook 0 "a repo's .config removed after quiet pushd and popd" "$(bash_in "pushd ~ >/dev/null; ls; popd >/dev/null && rm -rf .config" "$REPO" author)"
+hook 0 "a repo's .config removed after a subshell in ~" "$(bash_in "(cd ~ && ls); rm -rf .config" "$REPO" author)"
+hook 0 "a repo's .config removed after a \$( ) in ~ in quotes" "$(bash_in "h=\"\$(cd ~ && echo \"it's \$(pwd)\")\"; rm -rf .config # (" "$REPO" author)"
+hook 0 "a file removed after a subshell that reads gh's config" "$(bash_in "(cd ~/.config/gh && cat config.yml); rm -f tmp.txt" "$REPO" author)"
+home_config="gh's config.yml"
+hook_says "the home .config removed after cd ~" "$home_config" "$(bash_in "cd ~; rm -rf .config" "$REPO" author)"
+hook_says "the home .config removed after cd ~ and a subshell" "$home_config" "$(bash_in "cd ~ && (ls); rm -rf .config" "$REPO" author)"
+hook_says "the home .config removed in a subshell" "$home_config" "$(bash_in "(cd ~ && rm -rf .config)" "$REPO" author)"
+hook_says "the home .config removed after a subshell that leaves ~" "$home_config" "$(bash_in "cd ~; (cd - && ls); rm -rf .config" "$REPO" author)"
+hook_says "the home .config removed in a subshell after a quoted )" "$home_config" "$(bash_in "(cd ~; echo \"\$(echo ')')\" ':)' \\); rm -rf .config)" "$REPO" author)"
+hook_says "the home .config removed in a subshell after a case" "$home_config" "$(bash_in "(cd ~; case a in a) rm -rf .config;; esac)" "$REPO" author)"
+hook_says "the home .config removed after cd - back to ~" "$home_config" "$(bash_in "cd ~; cd /tmp; cd -; rm -rf .config" "$REPO" author)"
+hook_says "the home .config removed after popd back to ~" "$home_config" "$(bash_in "cd ~; pushd /tmp; popd; rm -rf .config" "$REPO" author)"
+hook_says "the home .config removed after a popd with an empty stack" "$home_config" "$(bash_in "cd ~; popd; rm -rf .config" "$REPO" author)"
+hook_says "the home .config removed after popd of a swapped stack" "$home_config" "$(bash_in "pushd ~; pushd; popd; rm -rf .config" "$REPO" author)"
+hook_says "the home .config removed after a cd - that may not run" "$home_config" "$(bash_in "cd ~; ls x || cd -; rm -rf .config" "$REPO" author)"
+hook_says "the home .config removed after a cd - in an if" "$home_config" "$(bash_in "cd ~; if ls x; then ls; cd -; fi; rm -rf .config" "$REPO" author)"
+hook_says "the home .config removed after a cd - in a pipe" "$home_config" "$(bash_in "cd ~; cd - | cat; rm -rf .config" "$REPO" author)"
+hook_says "the home .config removed after a cd - in the background" "$home_config" "$(bash_in "cd ~; cd - & rm -rf .config" "$REPO" author)"
 # Issue 241: git clone, gh repo clone, curl and wget whose target is in gh's
 # config or extensions folder, or that run after a cd there, are refused. Only
 # the target counts, so a clone or download elsewhere, a read of gh's folder
