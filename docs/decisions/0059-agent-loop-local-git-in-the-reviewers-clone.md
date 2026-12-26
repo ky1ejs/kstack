@@ -1,4 +1,4 @@
-# 0057: cold reviewers may use local git in their own clone, and a worktree inside a loop worktree can be removed
+# 0059: cold reviewers may use local git in their own clone, and a worktree inside a loop worktree can be removed
 
 Date: 2026-12-26
 
