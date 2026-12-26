@@ -1355,19 +1355,21 @@ written_text_cut() {
 # stores_only <text>: no command in the text, TEXT with data cut, could run
 # that data: each is on a short list that only reads, prints or stores files,
 # so a shell, an interpreter, a file run by its path or anything else fails
-# it (cat > x.sh <<'EOF' ... EOF, then bash x.sh). So does what makes git run
-# a file: a write to a hooks folder or git's config, or a GIT_* variable
-# (GIT_EXTERNAL_DIFF), and gh config, which sets gh's pager and editor. So
-# does a cat that may not be the cat binary (cat_may_run), and an unquoted
-# heredoc line that ends in a backslash, since the shell joins the next line
-# to it, the delimiter too, and the scan doesn't.
+# it (cat > x.sh <<'EOF' ... EOF, then bash x.sh). So does what makes git or
+# gh run a file: a write to a hooks folder or git's config (the user's, the
+# repo's or a submodule's), or a GIT_*, editor or browser variable
+# (GIT_EXTERNAL_DIFF, GH_EDITOR). So do gh config and gh alias, which set what
+# gh runs, and gh codespace, which runs its words in the codespace. So does a
+# cat that may not be the cat binary (cat_may_run), and an unquoted heredoc
+# line that ends in a backslash, since the shell joins the next line to it,
+# the delimiter too, and the scan doesn't.
 # shellcheck disable=SC2016 # awk programs, not shell
 stores_only() {
   [ -z "$(scan_lines '$1 == "X" { x[$2] = 1 } $1 == "Y" && ($2 in x) && $3 ~ /\\\\\\n/')" ] || return 1
   # The delimiter each heredoc ends with is left as a segment of its own, and
   # so are the options or the redirect after a $( ).
   segments "$1" | awk -v ok="$READ_ONLY_CMDS mkdir mktemp touch cd tee set gh " '
-    /^gh config / || /(^|[^A-Za-z0-9_])GIT_[A-Z_]*=/ || /(^(tee|cd) (.*[ \/])?|[=>] ?([^ ]*\/)?)(\.?(git)?hooks(\/| |$)|\.husky|\.git(\/config| |$)|\.gitconfig)/ { bad = 1; exit }
+    /(^| )gh (config|alias|codespace|cs) / || /(^|[^A-Za-z0-9_])(GIT_[A-Z_]*|([A-Z]+_)?(EDITOR|BROWSER)|VISUAL)=/ || /(^(tee|cd) (.*[ \/])?|[=>] ?([^ ]*\/)?)(\.?(git)?hooks(\/| |$)|\.husky|\.git(\/config|\/modules| |$)|\.gitconfig|\.config\/git( |$)|git\/config( |$))/ { bad = 1; exit }
     { sub(/^([A-Za-z_][A-Za-z0-9_]*=[^ ]*( |$))+/, "") }
     $0 == "" { next }
     $0 in delim { delete delim[$0]; next }
