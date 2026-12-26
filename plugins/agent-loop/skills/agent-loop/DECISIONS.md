@@ -78,12 +78,12 @@ Before raising, list the goal's open decisions. If one already asks the same thi
 
 Every comment the parent posts on a decision starts with `[loop]`, so the human's answer can be told from the loop's notes even when both write as the same account.
 
-**In an interactive session,** check the tracker guide before you ask the human anything:
+**In an interactive session,** check the tracker guide before you ask the human anything. Where the guide has more than one form of decision, go by what it says for the form this goal uses:
 
 - **Where it says only the decider answers in the tracker,** raise the decision there first. Then point the human to it in the session by its display ID, such as "`<ID>` is waiting for you in the tracker", and carry on with what it doesn't block. Don't ask the question in the session, and never record their answer yourself. If they answer one of the loop's questions in the session anyway, ask them to give that answer in the tracker, and act on it once it is there. If no decision holds the question yet, raise one first.
-- **With any other tracker,** you can ask the human directly. Still raise the decision, so a later agent can see what was asked and answered. When the human answers in the session, post their words on the decision as `[loop] Answered by the human in this session (<date>): "<their words>"`, close the decision yourself, and then record it as below.
+- **Otherwise,** you can ask the human directly. Still raise the decision, so a later agent can see what was asked and answered. When the human answers in the session, post their words on the decision as `[loop] Answered by the human in this session (<date>): "<their words>"`, close the decision yourself, and then record it as below.
 
-With either kind of tracker, a change to the goal or its scope that the human volunteers in the session, or a request to replan, isn't an answer to a decision. Don't raise a decision for it or ask them to repeat it: create a replan item, as "Replans" in `LOOP.md` says.
+Either way, a change to the goal or its scope that the human volunteers in the session, or a request to replan, isn't an answer to a decision. Don't raise a decision for it or ask them to repeat it: create a replan item, as "Replans" in `LOOP.md` says.
 
 ## Reading the answer
 
