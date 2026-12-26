@@ -343,25 +343,34 @@ gh_config_note() {
   if [ "$cmd" = pushd-n ]; then GH_DIRS="$GH_CD$NL$GH_DIRS" GH_CD=$w; return 0; fi
   GH_CD_PREV=$w
   gh_home_set
+  # In text gh_mark_subshells can't pair, a (cd <folder> ...) that closes with
+  # no clone or download in it isn't carried to one after it, unless another
+  # cd follows: (cd ~/.config/gh && ls); git clone <url>; echo `date`.
+  w=${TEXT#*"(cd $d"} nm='^([^()]*)[)](.*)$'
+  if [ "$SEG_TEXT" = "$TEXT" ] && [ "$w" != "$TEXT" ] && [[ $w =~ $nm ]]; then
+    case "${BASH_REMATCH[1]}" in *clone*|*curl*|*wget*) return 0 ;; esac
+    case "${BASH_REMATCH[2]}" in *"cd "*|*pushd*) ;; *) GH_CD="" ;; esac
+  fi
 }
 # gh_is_home <folders>: one of them, one a line, is the home folder.
 gh_is_home() { printf '%s\n' "$1" | grep -Eq -- '^(~|[$]HOME|[$][{]HOME[}]'"${HOME_RE:+|$HOME_RE}"')/?$'; }
 gh_home_set() { GH_HOME_CD=0; if gh_is_home "$GH_CD"; then GH_HOME_CD=1; fi; }
 # gh_cd_unsure: a cd - or popd in the command may not run, or may run in
 # another shell: the command has an || (other than || exit, return or true), a
-# compound command, a function, eval or trap, or pipes one or runs it, or the
-# && list it is in, in the background. It is then read as leaving nowhere
-# (issue 246). A step after && counts as run, as a cd to a named folder does.
+# compound command, a function, eval or trap, or pipes one, or has a & after
+# one on its line, which may put its && list in the background. It is then
+# read as leaving nowhere (issue 246). A step after && counts as run, as a cd
+# to a named folder does.
 # A line that ends in | && or a backslash is read with the next one.
 gh_cd_unsure() {
   printf '%s\n' "$TEXT" | awk '{ c = /[|&\\][ \t]*$/; sub(/\\$/, ""); printf "%s%s", $0, c ? " " : "\n" }' | sed -E 's/>&[0-9-]*|&>/>/g; s/\|\|[[:space:]]*(exit|return|true)([^[:alnum:]_]|$)/;\2/g' \
-    | grep -Eq '\|\||(^|[^[:alnum:]_-])(if|while|until|for|case|select|function|eval|trap)([[:space:]]|$)|(^|[^$])[{]([[:space:]]|$)|[(][[:space:]]*[)]|[|]&?[[:space:]]*(cd[[:space:]]+-|popd)|(cd[[:space:]]+-|popd)([^;&|]*[|]|([^;&|]|&&|[|])*&([^&]|$))'
+    | grep -Eq '\|\||(^|[^[:alnum:]_-])(if|while|until|for|case|select|function|eval|trap)([[:space:]]|$)|(^|[^$])[{]([[:space:]]|$)|[(][[:space:]]*[)]|[|]&?[[:space:]]*(cd[[:space:]]+-|popd)|(cd[[:space:]]+-|popd)([^;&|]*[|]|(.*[^&])?&([^&]|$))'
 }
 # gh_mark_subshells <text>: the text with a segment of its own, SUB_OPEN or
 # SUB_CLOSE, where each ( ) or $( ) subshell begins and ends, so a cd in one
 # isn't carried out of it (issue 246). Text it can't pair every ( and ) of
 # (a case, a heredoc, backticks, a ${...} with one, an open quote) comes back
-# as it was, and a cd is then carried on.
+# as it was, and a cd is then carried on (but see gh_config_note's end).
 SUB_OPEN=$(printf '\035') SUB_CLOSE=$(printf '\036')
 gh_mark_subshells() {
   case "$1" in *'<<'*|*'`'*|*"$SUB_OPEN"*|*"$SUB_CLOSE"*) printf '%s\n' "$1"; return ;; esac
