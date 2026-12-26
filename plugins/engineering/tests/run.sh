@@ -37,53 +37,195 @@ expect "refuse existing .github" 1 "$HERE/../start-repo.sh" "$starter"
 ci="$starter/.github/workflows/ci.yml"
 expect "pinned workflows" 1 grep -r '<commit sha>' "$starter/.github/workflows"
 expect "only Actions updates" 1 grep "package-ecosystem: npm" "$starter/.github/dependabot.yml"
+expect "the Dependabot config ends at its last entry" 0 sh -c "[ -n \"\$(tail -n 1 '$starter/.github/dependabot.yml')\" ]"
 expect "one Dependabot entry" 0 test "$(grep -c 'package-ecosystem:' "$starter/.github/dependabot.yml")" = 1
 # start-repo.sh rewrites the template's sentence about the npm example with sed.
 # If the template's wording changes, the sed no longer matches and leaves a
 # broken sentence about an example that isn't there.
 expect "Dependabot comment rewritten" 0 grep -Fx '# per package manager the repo uses.' "$starter/.github/dependabot.yml"
 expect "no example left in Dependabot config" 1 grep -i 'example' "$starter/.github/dependabot.yml"
-expect "aggregate covers all targets" 0 grep -F 'needs: [changes, backend, ios, web]' "$ci"
+expect "aggregate needs the changes job and the target jobs" 0 grep -F 'needs: [changes, target]' "$ci"
+expect "starter names no platform" 1 grep -Ew 'backend|server|ios|web' "$ci" "$starter/.github/labeler.yml" "$starter/.github/targets.json"
+expect "starter's script is executable" 0 test -x "$starter/.github/scripts/affected.sh"
 sed -n '/^          echo "results:/,$p' "$ci" > "$WORK/aggregate"
 expect "unaffected targets can skip" 0 env RESULTS='success skipped' bash -e "$WORK/aggregate"
 expect "failed target blocks" 1 env RESULTS='success failure' bash -e "$WORK/aggregate"
 expect "cancelled target blocks" 1 env RESULTS='cancelled skipped' bash -e "$WORK/aggregate"
 
-# The `changes` job's step, dedented out of the installed ci.yml (the heredoc's
-# EOF must start its line), run with a stub git that lists $STUB_DIFF as the
-# pull request's changed files, in a folder holding only the targets given.
-# shellcheck disable=SC2016 # sed matches these as text
-sed -n '/^      - name: Find affected targets$/,/^          echo "backend=\$backend ios=\$ios web=\$web"$/p' "$ci" \
-  | sed -e '/^          /!d' -e 's/^          //' >"$WORK/affected"
-SELBIN="$WORK/selbin"
-mkdir -p "$SELBIN"
-# shellcheck disable=SC2016 # the stub expands it, not this script
-printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$STUB_DIFF"\n' >"$SELBIN/git"
-chmod +x "$SELBIN/git"
-affected() { # affected <name> <event> "<present folders>" "<want>" [changed path...]
-  local name=$1 event=$2 folders=$3 want=$4 d="$WORK/sel" f diff
-  shift 4
-  rm -rf "$d"; mkdir "$d"
-  for f in $folders; do mkdir "$d/$f"; done
-  diff=$(printf '%s\n' "$@")
-  (cd "$d" && PATH="$SELBIN:$PATH" GITHUB_EVENT_NAME=$event GITHUB_OUTPUT="$d/.out" STUB_DIFF=$diff bash -e "$WORK/affected") >"$WORK/out" 2>&1
-  if [ "$(tail -n 1 "$WORK/out")" = "$want" ] && [ "$(tr '\n' ' ' <"$d/.out")" = "$want " ]; then
+# The target map (templates/github/scripts/affected.sh). A map whose targets
+# aren't the old template's three, with a runner list, a whole path, a path two
+# targets share, and ignored entries inside a target.
+AFF="$HERE/../templates/github/scripts/affected.sh"
+mkdir "$WORK/map"
+map="$WORK/map/targets.json"
+cat >"$map" <<'MAP_EOF'
+{ "targets": [
+    { "name": "api", "paths": ["services/api/", "schema/"], "runs-on": "ubuntu-latest",
+      "test": "make -C services/api test", "dead-code": "make -C services/api dead-code" },
+    { "name": "mac", "paths": ["App/", "project.yml", "schema/"], "runs-on": ["self-hosted", "macOS"],
+      "test": "scripts/test-mac.sh", "dead-code": "scripts/dead-code-mac.sh" },
+    { "name": "site", "paths": ["site/", "it's/"], "runs-on": "ubuntu-latest",
+      "test": "npm --prefix site test", "dead-code": "npm --prefix site run dead-code" } ],
+  "shared": ["toolchain/"],
+  "ignored": ["design/", "*.png", "site/drafts/"] }
+MAP_EOF
+ALL_TARGETS="api mac site"
+affected() { # affected <name> <changed paths, one per line> <targets that should run>
+  local got
+  got=$(printf '%b\n' "$2" | "$AFF" --map "$map" 2>/dev/null | jq -r 'map(.name) | join(" ")')
+  if [ "$got" = "$3" ]; then
     PASS=$((PASS + 1))
   else
-    FAILS=$((FAILS + 1)); echo "FAIL: affected targets: $name (want \"$want\")"; sed 's/^/    /' "$WORK/out" "$d/.out"
+    FAILS=$((FAILS + 1))
+    echo "FAIL: affected: $1 (want \"$3\", got \"$got\")"
   fi
 }
-expect "selection step extracted" 0 grep -q 'all() {' "$WORK/affected"
-affected "api change, only web present" pull_request "web" "backend=false ios=false web=true" api/x.yaml
-affected "api change, every target present" pull_request "backend ios web" "backend=true ios=true web=true" api/x.yaml
-affected "unmapped path, no target present" pull_request "" "backend=false ios=false web=false" Makefile
-affected "shared tooling, backend and web present" pull_request "backend web" "backend=true ios=false web=true" .github/workflows/ci.yml
-affected "backend appears" pull_request "backend" "backend=true ios=false web=false" backend/main.go
-affected "ios change before ios/ exists" pull_request "backend" "backend=false ios=false web=false" ios/App.swift
-affected "ios appears" pull_request "backend ios" "backend=false ios=true web=false" ios/App.swift
-affected "web appears" pull_request "web" "backend=false ios=false web=true" web/index.ts docs/web.md
-affected "docs only" pull_request "backend ios web" "backend=false ios=false web=false" README.md docs/setup.md
-affected "push, only backend present" push "backend" "backend=true ios=false web=false"
+affected "nothing changed" "" ""
+affected "a target's folder" "services/api/main.go" "api"
+affected "a whole path in the top folder" "project.yml" "mac"
+affected "a path two targets name" "schema/api.yaml" "api mac"
+affected "two targets" "services/api/x.go\nsite/y.ts" "api site"
+affected "a shared path" "toolchain/versions" "$ALL_TARGETS"
+affected "an ignored folder" "design/logo.sketch" ""
+affected "an ignored suffix inside a target" "site/public/hero.png" ""
+affected "an ignored folder inside a target" "site/drafts/post.ts" ""
+affected "a folder that only starts like an ignored one" "designs/x.ts" "$ALL_TARGETS"
+affected "a folder that only starts like a target's" "sitemap/x.ts" "$ALL_TARGETS"
+affected "docs" "README.md\ndocs/decisions/0001-x.md" ""
+affected "a file under docs that isn't markdown" "docs/diagram.svg" ""
+affected "markdown inside a target runs it" "site/README.md" "site"
+affected "a workflow" ".github/workflows/ci.yml" "$ALL_TARGETS"
+affected "the map itself" ".github/targets.json" "$ALL_TARGETS"
+affected "a shared script" "scripts/setup.sh" "$ALL_TARGETS"
+affected "a top-folder file" "Makefile" "$ALL_TARGETS"
+affected "a dot folder" ".claude/settings.json" "$ALL_TARGETS"
+affected "an unmapped folder runs everything" "tools/gen/main.go" "$ALL_TARGETS"
+affected "an ignored path beside a target's" "design/a.fig\nApp/Main.swift" "mac"
+affected "a path git quoted" '"site/caf\\303\\251.ts"' "$ALL_TARGETS"
+
+expect "an unmapped changed path is named" 0 sh -c "echo tools/gen/main.go | '$AFF' --map '$map'"
+expect_out "unmapped path named" "an unmapped path runs every target: tools/gen/main.go"
+expect "--all" 0 "$AFF" --map "$map" --all
+expect_out "--all prints every target without its paths" '[{"name":"api","runs-on":"ubuntu-latest","test":"make -C services/api test","dead-code":"make -C services/api dead-code"},{"name":"mac","runs-on":["self-hosted","macOS"],"test":"scripts/test-mac.sh","dead-code":"scripts/dead-code-mac.sh"},{"name":"site","runs-on":"ubuntu-latest","test":"npm --prefix site test","dead-code":"npm --prefix site run dead-code"}]'
+
+expect "--check passes when every tracked path is covered" 0 sh -c "printf '%s\n' README.md .github/targets.json scripts/setup.sh services/api/main.go App/Main.swift project.yml site/a.ts design/a.fig go.work | '$AFF' --map '$map' --check"
+expect_out "--check says so" "every path is covered (targets: 3)"
+expect "--check fails on a tracked path no target covers" 1 sh -c "printf '%s\n' site/a.ts android/app/build.gradle android/app/src/Main.kt apps/admin/package.json | '$AFF' --map '$map' --check"
+expect_out "--check groups the uncovered paths by folder" "  android/app/ (2 files)"
+expect_out "--check names a second uncovered folder" "  apps/admin/ (1 file)"
+expect_out "--check says what to do" "add each folder to the target that builds from it"
+
+"$AFF" --map "$map" --labeler >"$WORK/map/labeler.yml"
+expect "--labeler" 0 "$AFF" --map "$map" --labeler
+expect_out "--labeler marks the file as generated" "# Generated from .github/targets.json"
+expect_out "--labeler keeps the ci label" "      - any-glob-to-any-file: ['.github/**']"
+expect_out "--labeler turns folders and whole paths into globs" "      - any-glob-to-any-file: ['App/**', 'project.yml', 'schema/**']"
+expect_out "--labeler quotes a quote" "      - any-glob-to-any-file: ['site/**', 'it''s/**']"
+expect "--check passes with current labels" 0 sh -c "echo site/a.ts | '$AFF' --map '$map' --check"
+sed 's/schema/schemas/' "$WORK/map/labeler.yml" >"$WORK/map/labeler.new" && mv "$WORK/map/labeler.new" "$WORK/map/labeler.yml"
+expect "--check fails when the labels are behind the map" 1 sh -c "echo site/a.ts | '$AFF' --map '$map' --check"
+expect_out "--check names the command that regenerates them" "affected.sh --labeler > .github/labeler.yml"
+sed '1d' "$WORK/map/labeler.yml" >"$WORK/map/labeler.new" && mv "$WORK/map/labeler.new" "$WORK/map/labeler.yml"
+expect "--check leaves labels kept by hand alone" 0 sh -c "echo site/a.ts | '$AFF' --map '$map' --check"
+rm "$WORK/map/labeler.yml"
+
+bad_map() { # bad_map <name> <map JSON> <text the refusal holds>
+  printf '%s\n' "$2" >"$WORK/map/bad.json"
+  expect "bad map: $1" 1 "$AFF" --map "$WORK/map/bad.json" --all
+  expect_out "bad map: $1, named" "$3"
+}
+T='"runs-on": "ubuntu-latest", "test": "t", "dead-code": "d"'
+bad_map "not JSON" '{ "targets": [' "isn't valid JSON"
+bad_map "not an object" '[]' 'the map must be an object'
+bad_map "no targets list" '{}' '"targets" must be a list'
+bad_map "an unknown key" '{ "targets": [], "share": [] }' 'unknown key "share"'
+bad_map "a target that isn't an object" '{ "targets": ["web"] }' 'target 1 must be an object'
+bad_map "no name" "{ \"targets\": [{ \"paths\": [\"a/\"], $T }] }" 'target 1: "name" must be'
+bad_map "a name with a space" "{ \"targets\": [{ \"name\": \"web app\", \"paths\": [\"a/\"], $T }] }" 'target 1: "name" must be'
+bad_map "the aggregate job's name" "{ \"targets\": [{ \"name\": \"ci\", \"paths\": [\"a/\"], $T }] }" 'which a job of the workflow already uses'
+bad_map "the changes job's name" "{ \"targets\": [{ \"name\": \"changes\", \"paths\": [\"a/\"], $T }] }" 'which a job of the workflow already uses'
+bad_map "two targets with one name" "{ \"targets\": [{ \"name\": \"a\", \"paths\": [\"a/\"], $T }, { \"name\": \"a\", \"paths\": [\"b/\"], $T }] }" 'two targets are named a'
+bad_map "two targets whose names differ only in case" "{ \"targets\": [{ \"name\": \"Web\", \"paths\": [\"a/\"], $T }, { \"name\": \"web\", \"paths\": [\"b/\"], $T }] }" 'two targets are named Web'
+bad_map "no paths" "{ \"targets\": [{ \"name\": \"a\", $T }] }" 'target 1: "paths" must be'
+bad_map "empty paths" "{ \"targets\": [{ \"name\": \"a\", \"paths\": [], $T }] }" 'target 1: "paths" must be'
+bad_map "a glob in a path" "{ \"targets\": [{ \"name\": \"a\", \"paths\": [\"a/**\"], $T }] }" 'target 1: "paths" must be'
+bad_map "a path that takes everything" "{ \"targets\": [{ \"name\": \"a\", \"paths\": [\"*\"], $T }] }" 'target 1: "paths" must be'
+bad_map "a path outside the repo" "{ \"targets\": [{ \"name\": \"a\", \"paths\": [\"../a/\"], $T }] }" 'target 1: "paths" must be'
+bad_map "an absolute path" "{ \"targets\": [{ \"name\": \"a\", \"paths\": [\"/a/\"], $T }] }" 'target 1: "paths" must be'
+bad_map "no runner" '{ "targets": [{ "name": "a", "paths": ["a/"], "test": "t", "dead-code": "d" }] }' 'target 1: "runs-on" must be'
+bad_map "no test command" '{ "targets": [{ "name": "a", "paths": ["a/"], "runs-on": "x", "dead-code": "d" }] }' 'target 1: "test" must be a command'
+bad_map "no dead code command" '{ "targets": [{ "name": "a", "paths": ["a/"], "runs-on": "x", "test": "t" }] }' 'target 1: "dead-code" must be a command'
+bad_map "a blank dead code command" '{ "targets": [{ "name": "a", "paths": ["a/"], "runs-on": "x", "test": "t", "dead-code": " " }] }' 'target 1: "dead-code" must be a command'
+bad_map "an unknown key in a target" "{ \"targets\": [{ \"name\": \"a\", \"paths\": [\"a/\"], \"path\": [], $T }] }" 'target 1: unknown key "path"'
+bad_map "shared that isn't a list of paths" '{ "targets": [], "shared": "api/" }' '"shared" must be a list of paths'
+bad_map "ignored with a glob" '{ "targets": [], "ignored": ["docs/*.png"] }' '"ignored" must be a list of paths'
+expect "a bad map fails --check too" 1 sh -c "echo a | '$AFF' --map '$WORK/map/bad.json' --check"
+expect "a bad map fails a pull request's run too" 1 sh -c "echo a | '$AFF' --map '$WORK/map/bad.json'"
+expect "no map" 2 "$AFF" --map "$WORK/map/none.json" --all
+expect "an unknown option" 2 "$AFF" --bogus
+expect "--map with no file" 2 "$AFF" --map
+
+# The starter as installed: no target yet, so documentation and CI changes
+# pass, and code no target covers fails until the map names it.
+git -C "$starter" init -q -b main
+git -C "$starter" config user.email t@example.com
+git -C "$starter" config user.name t
+echo "# new" >"$starter/README.md"
+git -C "$starter" add -A
+git -C "$starter" commit -qm base
+expect "starter: every tracked path is covered" 0 sh -c "cd '$starter' && git ls-files | .github/scripts/affected.sh --check"
+expect "starter: its labels match its map" 0 sh -c "cd '$starter' && .github/scripts/affected.sh --labeler | cmp -s - .github/labeler.yml"
+# The workflow's own step, run as GitHub would on a pull request's merge commit.
+sed -n '/^      - name: Find affected targets/,/^$/p' "$ci" | sed -n '/^        run: |/,$p' | sed '1d; s/^          //' >"$WORK/find-step"
+find_step() { # find_step <event>: runs the step in the starter, leaves its output in $WORK/out
+  : >"$WORK/gh-output"
+  (cd "$starter" && GITHUB_EVENT_NAME=$1 GITHUB_OUTPUT="$WORK/gh-output" bash -e "$WORK/find-step") >"$WORK/out" 2>&1
+}
+merge_pr() { # merge_pr <branch>: leaves HEAD on a merge commit of <branch> into main, as actions/checkout does
+  git -C "$starter" checkout -q --detach main
+  git -C "$starter" merge -q --no-ff -m merge "$1"
+}
+git -C "$starter" checkout -q -b code
+mkdir -p "$starter/src" "$starter/cli"
+echo x >"$starter/src/main.go"
+echo x >"$starter/cli/main.go"
+git -C "$starter" add -A
+git -C "$starter" commit -qm code
+merge_pr code
+expect "starter: code that no target covers fails the check" 1 sh -c "cd '$starter' && git ls-files | .github/scripts/affected.sh --check"
+expect_out "starter: the uncovered folder is named" "  src/ (1 file)"
+git -C "$starter" checkout -q code
+cat >"$starter/.github/targets.json" <<'MAP_EOF'
+{ "targets": [
+    { "name": "lib", "paths": ["src/"], "runs-on": "ubuntu-latest", "test": "go test ./src/...", "dead-code": "go tool deadcode ./src/..." },
+    { "name": "cli", "paths": ["cli/", "src/"], "runs-on": "macos-15", "test": "go test ./cli/...", "dead-code": "go tool deadcode ./cli/..." } ] }
+MAP_EOF
+(cd "$starter" && .github/scripts/affected.sh --labeler >.github/labeler.yml)
+git -C "$starter" add -A
+git -C "$starter" commit -qm targets
+merge_pr code
+expect "starter: once the map names the code, the check passes" 0 sh -c "cd '$starter' && git ls-files | .github/scripts/affected.sh --check"
+if find_step pull_request && grep -q '^targets=\[{"name":"lib",.*{"name":"cli","runs-on":"macos-15",' "$WORK/gh-output"; then PASS=$((PASS + 1)); else FAILS=$((FAILS + 1)); echo "FAIL: starter: a pull request that changes the map runs every target"; cat "$WORK/out" "$WORK/gh-output"; fi
+git -C "$starter" checkout -q main
+git -C "$starter" merge -q --ff-only code
+git -C "$starter" checkout -q -b cli-only
+echo y >"$starter/cli/main.go"
+git -C "$starter" commit -qam cli
+merge_pr cli-only
+if find_step pull_request && grep -qx 'targets=\[{"name":"cli","runs-on":"macos-15","test":"go test ./cli/...","dead-code":"go tool deadcode ./cli/..."}\]' "$WORK/gh-output"; then PASS=$((PASS + 1)); else FAILS=$((FAILS + 1)); echo "FAIL: starter: a pull request runs only the target it changes"; cat "$WORK/out" "$WORK/gh-output"; fi
+git -C "$starter" checkout -q -b docs-only main
+echo more >>"$starter/README.md"
+git -C "$starter" commit -qam docs
+merge_pr docs-only
+if find_step pull_request && grep -qx 'targets=\[\]' "$WORK/gh-output"; then PASS=$((PASS + 1)); else FAILS=$((FAILS + 1)); echo "FAIL: starter: a documentation pull request runs no target"; cat "$WORK/out" "$WORK/gh-output"; fi
+if find_step push && grep -q '^targets=\[{"name":"lib",.*{"name":"cli",' "$WORK/gh-output"; then PASS=$((PASS + 1)); else FAILS=$((FAILS + 1)); echo "FAIL: starter: a push runs every target"; cat "$WORK/out" "$WORK/gh-output"; fi
+# The dead code check reads the workflow's text: the starter's CI has to count
+# as running a checker for a part the repo adds.
+git -C "$starter" checkout -q main
+printf '{ "name": "x", "scripts": { "dead-code": "knip" } }\n' >"$starter/package.json"
+git -C "$starter" add -A
+expect "starter: its CI counts as running a dead code checker" 0 "$CHECKS/check-dead-code.sh" "$starter"
+expect "starter: its actions are pinned" 0 "$CHECKS/check-actions-pinned.sh" "$starter"
 
 # Template pins are real commits, and kstack's Dependabot reads every folder of
 # templates that pins an action, so the pins move (.github/dependabot.yml).

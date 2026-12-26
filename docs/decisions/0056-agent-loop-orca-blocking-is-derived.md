@@ -8,7 +8,7 @@ Changes how [0028](0028-orca-loop-state-in-metadata-logs-in-comments.md) lays ou
 
 Orca has no blocked status, so the agent loop's Orca guide marked every blocked task with a `blocked` label: the parent or a stuck author added it, and the parent removed it once nothing blocked the task. The label could drift from the links and decisions that were the real reason, and on the project page it was only a red dot.
 
-`ky1ejs/orca` PR 344 (read at `5808226`, not merged yet) adds a derived `isBlocked` to task lists and `get_task`: an unfinished, unarchived task is blocked while an unfinished, unarchived task is linked as blocking it, or an open decision record is. The project page shows Blocked beside such a task. It changes without moving the task's `updatedAt`.
+When available, the read-only `isBlocked` field on `list_tasks` and `get_task` tells the loop whether an unfinished, unarchived task has an incoming `BLOCKS` link from another unfinished, unarchived task or an open decision blocking it. The value can change without changing the task's `updatedAt`.
 
 `LOOP.md` also blocks tasks that no link holds: a stuck author, a limit, a person's yes to merge a named head (step 9), a `main-fix` task held by main, a merge gate that refuses for a reason no author can fix, a PR closed without merging and a reviewer posting from another account. Those need a mark of their own, or they read as ready once released.
 
@@ -28,7 +28,7 @@ Orca has no blocked status, so the agent loop's Orca guide marked every blocked 
 
 ## Trade-offs
 
-- `isBlocked` is unverified on the running Orca until PR 344 merges and deploys; until then the open-blocker check does the work, as on any older Orca.
+- If the MCP server omits `isBlocked`, the loop checks links and decisions before dispatch.
 - On an Orca without `isBlocked`, `get_task` gives no archived flag and Orca keeps an archived task's links, so a blocker a person archived counts as open until someone unlinks it.
 - A change to `isBlocked` doesn't move `updatedAt`, so the loop refreshes the whole list before dispatch rather than relying on `updatedSince`.
 - Old labels stay on tasks and on the project page, where a person may still read them.
@@ -36,5 +36,5 @@ Orca has no blocked status, so the agent loop's Orca guide marked every blocked 
 ## What would reopen it
 
 - Orca gaining a blocked status, or a typed field the loop could use instead of a metadata key.
-- PR 344 merging with a different contract for `isBlocked`, such as counting answered decisions or archived blockers.
+- Orca changing the contract for `isBlocked`, such as counting answered decisions or archived blockers.
 - A block in `LOOP.md` that neither a link nor one of the hold reasons can express.

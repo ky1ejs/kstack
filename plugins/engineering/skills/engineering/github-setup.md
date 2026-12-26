@@ -8,9 +8,10 @@ From `plugins/engineering`, run `./start-repo.sh /path/to/repo` in a checkout of
 
 Nothing keeps kstack-repo-template in step with `templates/` here. After a change to a file `start-repo.sh` installs, run `bash checks/check-copies.sh` on a checkout of kstack-repo-template and copy each file that differs again, in a pull request there; its `dependabot.yml` always differs, since the installer drops the npm example. Its own Dependabot moves its action pins.
 
-- The starter assumes `main`. Adjust both CI and PR events if the default branch differs. Keep the paths in `.github/labeler.yml` and `.github/workflows/ci.yml` in sync when renaming or adding targets. Add each new job to the aggregate's `needs`.
-- CI skips absent folders. As each of `backend/`, `ios/` and `web/` appears, provide its executable `scripts/test-<target>.sh` in the same change, including setup, tests and dead code checks. Until a target exists, green CI only verifies change selection. Changes under `api/` or shared tooling test every present target.
-- Create `backend`, `ios`, `web` and `ci` labels using the commands below before the first PR after installation. PR events and PR labels must be on the default branch. Verify with a PR touching two folders, then remove one change and check that its label disappears.
+- The starter assumes `main`. Adjust both CI and PR events if the default branch differs.
+- The starter names no target. `.github/targets.json` is the one place a repo lists them, whatever they are: an app, a service, a package, a site. Each entry has the target's name, the paths it builds from, its runner, one command that sets up, builds and tests it, and one that fails on dead code in it. The header of `.github/scripts/affected.sh` has the format. Adding a target changes the map and no workflow, and the token that pushes it needs no permission to write workflows.
+- CI fails while a tracked file sits in a folder that no target, `shared` or `ignored` entry covers, so the pull request that adds the first code also adds its target. Until then, a pull request that changes only documentation, CI or files in the top folder passes with no target run. List an API schema's folder under `shared`, so a change to it tests every target.
+- After changing the map, run `.github/scripts/affected.sh --labeler > .github/labeler.yml`; CI fails while the labels are behind it. Create the `ci` label, and a label named after each target, using the commands below before the first PR that follows. PR events and PR labels must be on the default branch. Verify with a PR touching two targets, then remove one change and check that its label disappears.
 - The PR template, release notes and weekly Actions updates are included. Add package managers as needed. Keep the installed files when following the remaining steps. Set up the review gate separately and require `ci` alongside `review-gate` and checks outside CI once they report.
 
 ## Configure GitHub
@@ -135,7 +136,9 @@ In the same pull request, add to the repo's agent guidance, such as `AGENTS.md`,
 
 Keep the `Source:` line at the top of every file you copy here: the plugin's `checks/check-copies.sh` uses it to show when the repo's copy has fallen behind.
 
-In `labeler.yml`, list the repo's own platforms and services in place of the examples. Create each label it names before the next pull request after this one merges, one command per label, with the label's name and the folder it covers:
+For CI that tests only affected targets, copy `templates/affected-ci.yml` to `.github/workflows/ci.yml`, `templates/github/scripts/affected.sh` to `.github/scripts/affected.sh` and `templates/github/targets.json` to `.github/targets.json`, then name the repo's targets in the map; `start-repo.sh` does this for a new repo.
+
+In `labeler.yml`, list the repo's own platforms and services in place of the examples, or, with the target map, write the file from it: `.github/scripts/affected.sh --labeler > .github/labeler.yml`. Create each label it names before the next pull request after this one merges, one command per label, with the label's name and the folder it covers:
 
 ```
 gh api -X POST repos/OWNER/REPO/labels -f name=LABEL -f color=1D76DB -f 'description=Changes FOLDER/'

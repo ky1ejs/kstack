@@ -558,7 +558,7 @@ A task is at a limit when `tries` has reached the failure limit in `GOAL.md`, or
 loop-state: {"owner": "abc-12/author-2", "tier": "fast", "escalated_round": null, "branch": "loop/auth/abc-12", "worktree": "/code/loop-auth-abc-12", "pr": 41, "stage": "actioning review", "review_cycle": 1, "counted_review": 6275328303, "handled_review": null, "limit_lifted_by": null, "narrow_bar": false, "tries": 1}
 ```
 
-A replan item's loop state holds only `owner`, `tries` and `limit_lifted_by`; a missing `tries` is 0.
+A replan item holds `owner`, `tries` and `limit_lifted_by`. A missing `tries` is 0. The only other field it may hold is `hold` where the tracker guide uses it, such as `loop.hold` set to `limit` in Orca.
 
 Who writes which field:
 
