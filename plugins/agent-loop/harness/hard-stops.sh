@@ -300,16 +300,23 @@ gh_config_note() {
   esac
   case "$NL$1$NL" in *"${NL}cd$NL"*|*"${NL}pushd$NL"*|*"${NL}popd$NL"*) ;; *) return 0 ;; esac
   for w in $2; do
-    if [ "$seen" = 1 ]; then case "$cmd $w" in "cd -"?*) ;; *) d=$w; break ;; esac; fi
+    if [ "$seen" = 1 ]; then
+      case "$cmd $w" in "cd -"?*|*" --") continue ;; "pushd -n") cmd="pushd-n"; continue ;; *) d=$w; break ;; esac
+    fi
     case "$w" in cd|pushd|popd) seen=1 cmd=$w ;; esac
   done
   nm=${2%%"$NL"*}
+  [ "$cmd $d" = "pushd -" ] && d=$GH_CD_PREV
   case "$cmd $d" in
-    "popd "[+-]*|"pushd "|"pushd "[+-]*)
-      # These move entries of the folder stack: this pushd and the next popd
-      # are read as going to the home folder.
+    "popd "[+-]*|"pushd "|"pushd "[+-]*|"pushd-n "|"pushd-n "[+-]*)
+      # These move entries of the folder stack: with the home folder among
+      # them, this pushd and the next popd are read as going there.
+      if ! gh_is_home "$GH_CD$NL$GH_DIRS"; then
+        [ "$cmd" = pushd ] && GH_CD_PREV=$GH_CD GH_CD=""
+        return 0
+      fi
       GH_DIRS="~$NL$GH_DIRS" d=""
-      [ "$cmd" = popd ] && return 0 ;;
+      [ "$cmd" = pushd ] || return 0 ;;
     "cd -"|popd*)
       w=$GH_CD_PREV
       if [ "$cmd" = popd ]; then
@@ -324,26 +331,31 @@ gh_config_note() {
       GH_CD_PREV=$GH_CD GH_CD=$w
       gh_home_set
       return 0 ;;
-    pushd*) GH_DIRS="$GH_CD$NL$GH_DIRS" ;;
+    "pushd "*) GH_DIRS="$GH_CD$NL$GH_DIRS" ;;
   esac
-  GH_CD_PREV=$GH_CD
+  w=$GH_CD
   case "$d" in
     *..*) GH_CD="" ;;
     ''|/*|"~"*|'$'*) GH_CD=${d:-\~} ;;
     *) GH_CD="${GH_CD:+$GH_CD/$d}" ;;
   esac
+  # pushd -n only puts the folder on the stack.
+  if [ "$cmd" = pushd-n ]; then GH_DIRS="$GH_CD$NL$GH_DIRS" GH_CD=$w; return 0; fi
+  GH_CD_PREV=$w
   gh_home_set
 }
+# gh_is_home <folders>: one of them, one a line, is the home folder.
 gh_is_home() { printf '%s\n' "$1" | grep -Eq -- '^(~|[$]HOME|[$][{]HOME[}]'"${HOME_RE:+|$HOME_RE}"')/?$'; }
 gh_home_set() { GH_HOME_CD=0; if gh_is_home "$GH_CD"; then GH_HOME_CD=1; fi; }
 # gh_cd_unsure: a cd - or popd in the command may not run, or may run in
 # another shell: the command has an || (other than || exit, return or true), a
-# compound command, a function, eval or trap, or pipes one or runs it in the
-# background. It is then read as leaving nowhere (issue 246). A step after &&
-# counts as run, as a cd to a named folder does.
+# compound command, a function, eval or trap, or pipes one or runs it, or the
+# && list it is in, in the background. It is then read as leaving nowhere
+# (issue 246). A step after && counts as run, as a cd to a named folder does.
+# A line that ends in | && or a backslash is read with the next one.
 gh_cd_unsure() {
-  printf '%s\n' "$TEXT" | sed -E 's/>&[0-9-]*|&>/>/g; s/\|\|[[:space:]]*(exit|return|true)([^[:alnum:]_]|$)/;\2/g' \
-    | grep -Eq '\|\||(^|[^[:alnum:]_-])(if|while|until|for|case|select|function|eval|trap)([[:space:]]|$)|(^|[^$])[{]([[:space:]]|$)|[(][[:space:]]*[)]|[|]&?[[:space:]]*(cd[[:space:]]+-|popd)|(cd[[:space:]]+-|popd)[^;&|]*([|]|&([^&]|$))'
+  printf '%s\n' "$TEXT" | awk '{ c = /[|&\\][ \t]*$/; sub(/\\$/, ""); printf "%s%s", $0, c ? " " : "\n" }' | sed -E 's/>&[0-9-]*|&>/>/g; s/\|\|[[:space:]]*(exit|return|true)([^[:alnum:]_]|$)/;\2/g' \
+    | grep -Eq '\|\||(^|[^[:alnum:]_-])(if|while|until|for|case|select|function|eval|trap)([[:space:]]|$)|(^|[^$])[{]([[:space:]]|$)|[(][[:space:]]*[)]|[|]&?[[:space:]]*(cd[[:space:]]+-|popd)|(cd[[:space:]]+-|popd)([^;&|]*[|]|([^;&|]|&&|[|])*&([^&]|$))'
 }
 # gh_mark_subshells <text>: the text with a segment of its own, SUB_OPEN or
 # SUB_CLOSE, where each ( ) or $( ) subshell begins and ends, so a cd in one
