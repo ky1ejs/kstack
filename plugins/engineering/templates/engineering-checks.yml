@@ -22,6 +22,9 @@
 #
 # List every artifact the release ships. Apple artifacts verify only on a
 # macOS runner.
+#
+# The warnings rule runs in the test script of an app built with Xcode, after
+# every test, with check-apple-warnings.sh. Its header says what to pass it.
 
 name: engineering-checks
 
