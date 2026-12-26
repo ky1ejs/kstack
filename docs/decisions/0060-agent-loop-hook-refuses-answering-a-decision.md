@@ -25,6 +25,7 @@ The issue suggests refusing `answer_decision` and `reopen_decision` in the hook,
 
 - A human who asks a session in the repo to answer a decision for them is refused too while a run is active. They answer in the tracker, or from a session elsewhere.
 - An answer sent another way, such as a script calling the tracker's API, isn't seen. `DECISIONS.md` still forbids it.
+- The hook is off until intake writes the `loop/active` marker, which happens after the setup is confirmed. So in a run with no interactive session it doesn't cover "Confirm goal setup", or any decision raised beside it, until then. Only the written rule does.
 - An answer an earlier run recorded itself is read as the decider's.
 
 ## What would reopen it
