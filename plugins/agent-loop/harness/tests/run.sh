@@ -470,6 +470,19 @@ npm run deploy")"
 
 hook 0 "remove a loop worktree" "$(bash_in "git worktree remove $WORK/loop-goal-task-2")"
 hook 2 "remove a worktree the loop didn't make" "$(bash_in 'git worktree remove ../other')"
+# A worktree inside a loop worktree, such as an author's scratch checkout (issue 226).
+nest="$WORK/loop-goal-task-2/build/before"
+git -C "$REPO" worktree add -q --detach "$nest" 2>/dev/null
+git -C "$REPO" worktree add -q --detach "$WORK/human-wt" 2>/dev/null
+hook 0 "remove a worktree inside a loop worktree" "$(bash_in "git worktree remove --force $nest")"
+hook 0 "remove a worktree inside a loop worktree by a relative path" "$(bash_in 'git worktree remove build/before' "$WORK/loop-goal-task-2")"
+hook 0 "remove a worktree inside a loop worktree by a path relative to -C" "$(bash_in "git -C $WORK/loop-goal-task-2 worktree remove build/before")"
+hook 2 "remove a worktree inside a loop worktree by a relative path after cd" "$(bash_in "cd $WORK/loop-goal-task-2 && git worktree remove build/before")"
+hook 2 "remove a worktree named by its last folder only" "$(bash_in 'git worktree remove before')"
+hook 2 "remove a worktree outside the loop's own" "$(bash_in "git worktree remove $WORK/human-wt")"
+hook 2 "remove a worktree outside, through a path that starts in a loop worktree" "$(bash_in "git worktree remove $WORK/loop-goal-task-2/../human-wt")"
+hook 2 "reviewer removes an author's nested worktree" "$(bash_in "git worktree remove $nest" "$REPO" cold-reviewer)"
+git -C "$REPO" worktree remove --force "$nest"; git -C "$REPO" worktree remove --force "$WORK/human-wt"
 
 # --- merges and the host's settings ---------------------------------------------------------------
 
@@ -1349,7 +1362,7 @@ hook 0 "reviewer clones the PR's branch with gh into its scratch folder" "$(bash
 hook 0 "reviewer clones on GitHub Enterprise Server" "$(bash_in "gh repo clone ghe.example.com/o/r $rv_dir/repo -- --branch loop/goal/task-1" "$REPO" cold-reviewer)"
 hook 0 "reviewer reads its clone's head" "$(bash_in "git -C $rv_dir/repo rev-parse HEAD" "$REPO" cold-reviewer)"
 hook 0 "reviewer removes its scratch folder" "$(bash_in "rm -rf $rv_dir" "$REPO" cold-reviewer)"
-hook 2 "reviewer still can't check out another commit in its clone" "$(bash_in "git -C $rv_dir/repo checkout --detach abc123" "$REPO" cold-reviewer)"
+hook_says "reviewer checks out a commit in a clone that isn't there yet" "made by an earlier command" "$(bash_in "git -C $rv_dir/repo checkout --detach abc123" "$REPO" cold-reviewer)"
 hook 0 "reviewer names its trial merge with a branch in its own clone" "$(bash_in "git -C $rv_dir/repo branch -f review-merge abc123" "$REPO" cold-reviewer)"
 # When the fork is gone: the base repo, the head from refs/pull/<n>/head, a review-head branch and a clone of it.
 hook 0 "reviewer clones the base repo when the fork is gone" "$(bash_in "GIT_TERMINAL_PROMPT=0 git clone https://github.com/o/r.git $rv_dir/repo" "$REPO" cold-reviewer)"
@@ -1361,6 +1374,29 @@ hook 0 "reviewer clones its trial merge beside its clone" "$(bash_in "git clone 
 hook 0 "reviewer runs the tests from its merge clone in one command" "$(bash_in "(cd $rv_dir/merge && bash tests/run.sh)" "$REPO" cold-reviewer)"
 # Its branch writes and clones stay out of the loop's repo (#160 review).
 mkdir -p "$rv_dir" && git clone -q "$REPO" "$rv_dir/real" 2>/dev/null
+# In its own clone it can build the commit a "fails without the fix" check needs (issue 226).
+hook 0 "reviewer checks out an older commit in its own clone" "$(bash_in "git -C $rv_dir/real checkout --detach abc123" "$REPO" cold-reviewer)"
+hook 0 "reviewer puts an old source file back, commits it and resets, in its own clone" "$(bash_in "git -C $rv_dir/real checkout abc123 -- src/a.sh && git -C $rv_dir/real -c user.name=r -c user.email=r@invalid commit -qm 'old source' && git -C $rv_dir/real reset --hard def456" "$REPO" cold-reviewer)"
+hook 0 "reviewer switches, restores and stashes in its own clone" "$(bash_in "git -C $rv_dir/real switch -c trial; git -C $rv_dir/real restore --source abc123 src/a.sh; git -C $rv_dir/real stash" "$REPO" cold-reviewer)"
+hook_says "reviewer checks out a commit in the loop's checkout" "Run it only in a plain clone of your own" "$(bash_in 'git checkout abc123' "$REPO" cold-reviewer)"
+hook 2 "reviewer resets the loop's checkout named with -C" "$(bash_in "git -C $REPO reset --hard abc123" "$REPO" cold-reviewer)"
+hook 2 "reviewer checks out in a loop worktree" "$(bash_in "git -C $WORK/loop-goal-task-2 checkout -- a.txt" "$REPO" cold-reviewer)"
+hook 2 "reviewer names its clone, then the loop's checkout" "$(bash_in "git -C $rv_dir/real -C $REPO checkout -- a.txt" "$REPO" cold-reviewer)"
+hook 2 "reviewer goes up out of its clone to the loop's checkout" "$(bash_in "git -C $rv_dir/real/../../../../../../../.. checkout -- a.txt" "$REPO" cold-reviewer)"
+hook 2 "reviewer pushes from its own clone" "$(bash_in "git -C $rv_dir/real push origin HEAD:loop/goal/task-1" "$REPO" cold-reviewer)"
+hook 2 "reviewer moves a ref in its own clone with update-ref" "$(bash_in "git -C $rv_dir/real update-ref refs/heads/x abc123" "$REPO" cold-reviewer)"
+hook 2 "reviewer checks out with --git-dir and -C its clone" "$(bash_in "git -C $rv_dir/real --git-dir $REPO/.git checkout abc123" "$REPO" cold-reviewer)"
+hook 2 "reviewer checks out with an exported GIT_WORK_TREE and -C its clone" "$(bash_in "export GIT_WORK_TREE=$REPO; git -C $rv_dir/real checkout -- a.txt" "$REPO" cold-reviewer)"
+hook 2 "reviewer points its clone at the loop's checkout, then checks out" "$(bash_in "git -C $rv_dir/real config core.worktree $REPO; git -C $rv_dir/real checkout -- a.txt" "$REPO" cold-reviewer)"
+hook 2 "reviewer checks out in a clone the shell names" "$(bash_in "D=$rv_dir/real; git -C \$D checkout abc123" "$REPO" cold-reviewer)"
+hook 2 "reviewer checks out after cd to its clone, with no -C" "$(bash_in "cd $rv_dir/real && git checkout abc123" "$REPO" cold-reviewer)"
+git clone -q "$REPO" "$rv_dir/moved" 2>/dev/null; git -C "$rv_dir/moved" config core.worktree "$REPO"
+hook 2 "reviewer checks out in a clone whose work tree is the loop's checkout" "$(bash_in "git -C $rv_dir/moved checkout -- a.txt" "$REPO" cold-reviewer)"
+ln -s "$REPO" "$rv_dir/link"
+hook 2 "reviewer checks out through a link to the loop's checkout" "$(bash_in "git -C $rv_dir/link checkout -- a.txt" "$REPO" cold-reviewer)"
+git clone -q "$REPO" "$WORK/other-clone" 2>/dev/null
+hook 2 "reviewer checks out in a clone outside the run's work folder" "$(bash_in "git -C $WORK/other-clone checkout abc123" "$REPO" cold-reviewer)"
+rm -rf "$rv_dir/moved" "$rv_dir/link" "$WORK/other-clone"
 hook 0 "reviewer names its trial merge in a real clone of its own" "$(bash_in "git -C $rv_dir/real branch -f review-merge HEAD" "$REPO" cold-reviewer)"
 hook 0 "reviewer lists the loop repo's branches" "$(bash_in 'git branch -a --contains abc123' "$REPO" cold-reviewer)"
 hook 0 "reviewer reads the loop repo's current branch" "$(bash_in 'git branch --show-current' "$REPO" cold-reviewer)"
