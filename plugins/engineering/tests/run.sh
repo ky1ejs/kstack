@@ -38,6 +38,12 @@ ci="$starter/.github/workflows/ci.yml"
 expect "pinned workflows" 1 grep -r '<commit sha>' "$starter/.github/workflows"
 expect "only Actions updates" 1 grep "package-ecosystem: npm" "$starter/.github/dependabot.yml"
 expect "the Dependabot config ends at its last entry" 0 sh -c "[ -n \"\$(tail -n 1 '$starter/.github/dependabot.yml')\" ]"
+expect "one Dependabot entry" 0 test "$(grep -c 'package-ecosystem:' "$starter/.github/dependabot.yml")" = 1
+# start-repo.sh rewrites the template's sentence about the npm example with sed.
+# If the template's wording changes, the sed no longer matches and leaves a
+# broken sentence about an example that isn't there.
+expect "Dependabot comment rewritten" 0 grep -Fx '# per package manager the repo uses.' "$starter/.github/dependabot.yml"
+expect "no example left in Dependabot config" 1 grep -i 'example' "$starter/.github/dependabot.yml"
 expect "aggregate needs the changes job and the target jobs" 0 grep -F 'needs: [changes, target]' "$ci"
 expect "starter names no platform" 1 grep -Ew 'backend|server|ios|web' "$ci" "$starter/.github/labeler.yml" "$starter/.github/targets.json"
 expect "starter's script is executable" 0 test -x "$starter/.github/scripts/affected.sh"
@@ -220,6 +226,21 @@ printf '{ "name": "x", "scripts": { "dead-code": "knip" } }\n' >"$starter/packag
 git -C "$starter" add -A
 expect "starter: its CI counts as running a dead code checker" 0 "$CHECKS/check-dead-code.sh" "$starter"
 expect "starter: its actions are pinned" 0 "$CHECKS/check-actions-pinned.sh" "$starter"
+
+# Template pins are real commits, and kstack's Dependabot reads every folder of
+# templates that pins an action, so the pins move (.github/dependabot.yml).
+TEMPLATES=$(cd "$HERE/../templates" && pwd)
+expect "no placeholder pins in templates" 1 grep -rF '<commit sha>' "$TEMPLATES"
+unpinned=$(grep -rhE '^[[:space:]]*-?[[:space:]]*uses:' "$TEMPLATES" | grep -vE 'uses:[[:space:]]*[^[:space:]@]+@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$')
+expect "every template pin is a commit with its release" 0 test -z "$unpinned"
+[ -z "$unpinned" ] || printf '%s\n' "$unpinned"
+repo_root=$(cd "$HERE/../../.." && pwd)
+while IFS= read -r file; do
+  rel=$(dirname "${file#"$repo_root"}")
+  expect "Dependabot reads $rel" 0 grep -Fx "      - $rel" "$repo_root/.github/dependabot.yml"
+done <<EOF_TEMPLATES
+$(grep -rlE '^[[:space:]]*-?[[:space:]]*uses:' "$TEMPLATES" | sort)
+EOF_TEMPLATES
 
 # Stub tools. STUB_OS sets uname -s; FAIL_<TOOL>=1 makes a tool fail.
 BIN="$WORK/bin"
@@ -1067,7 +1088,7 @@ cp "$HERE/../templates/github/scripts/review-gate.cjs" "$R/.github/scripts/"
 # Pinning each action, as the setup docs say, and Dependabot's later moves of
 # the pin and its version comment, aren't differences.
 mkdir -p "$R/.github/workflows"
-sed -E 's/@<commit sha> # v([0-9]+)/@0123456789abcdef0123456789abcdef01234567 # v\1.2.3/' "$HERE/../templates/engineering-checks.yml" >"$R/.github/workflows/engineering-checks.yml"
+sed -E 's/@[0-9a-f]{40} # v([0-9]+)[.0-9]*/@0123456789abcdef0123456789abcdef01234567 # v\1.98.99/' "$HERE/../templates/engineering-checks.yml" >"$R/.github/workflows/engineering-checks.yml"
 if grep -q '@0123456789abcdef0123456789abcdef01234567 # v' "$R/.github/workflows/engineering-checks.yml"; then
   PASS=$((PASS + 1))
 else

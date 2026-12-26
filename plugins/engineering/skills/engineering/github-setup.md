@@ -2,9 +2,11 @@
 
 ## Start a new repository
 
-On GitHub, choose **Use this template** on [kstack-repo-template](https://github.com/ky1ejs/kstack-repo-template). If the checkout contains `.github/workflows/ci.yml`, skip the local installer and continue with the checklist below. GitHub copies files but leaves labels and rulesets behind.
-
 From `plugins/engineering`, run `./start-repo.sh /path/to/repo` in a checkout of kstack. The destination must exist and have no `.github` directory. This writes local files only. For an existing setup, use the individual templates below.
+
+[kstack-repo-template](https://github.com/ky1ejs/kstack-repo-template) is meant to give the same files through **Use this template** on GitHub. Use it only once its `main` has `.github/workflows/ci.yml`; until then, use the installer. A repo made from it with that file skips the installer and continues with the checklist below. GitHub copies files but leaves labels and rulesets behind.
+
+Nothing keeps kstack-repo-template in step with `templates/` here. After a change to a file `start-repo.sh` installs, run `bash checks/check-copies.sh` on a checkout of kstack-repo-template and copy each file that differs again, in a pull request there; its `dependabot.yml` always differs, since the installer drops the npm example. Its own Dependabot moves its action pins.
 
 - The starter assumes `main`. Adjust both CI and PR events if the default branch differs.
 - The starter names no target. `.github/targets.json` is the one place a repo lists them, whatever they are: an app, a service, a package, a site. Each entry has the target's name, the paths it builds from, its runner, one command that sets up, builds and tests it, and one that fails on dead code in it. The header of `.github/scripts/affected.sh` has the format. Adding a target changes the map and no workflow, and the token that pushes it needs no permission to write workflows.
@@ -128,7 +130,7 @@ Copy into the repo:
 | `pull_request_template.md` | `.github/pull_request_template.md` |
 | `labeler.yml`, `workflows/pr-labels.yml` | `.github/labeler.yml`, `.github/workflows/pr-labels.yml`, in a repo with more than one platform or service |
 
-In `pr-events.yml`, replace `main` with `DEFAULT_BRANCH`. Replace each `<commit sha>` with the full SHA of the release named in the comment beside it, run the gate's tests in CI (`node --test .github/scripts/review-gate.test.cjs`), and give every workflow top-level `permissions:`. Merge this as a pull request before step 6, since the ruleset requires the `review-gate` status these workflows set.
+In `pr-events.yml`, replace `main` with `DEFAULT_BRANCH`. The templates pin each action to the commit of the release named in the comment beside it, and the repo's Dependabot moves the pins. Run the gate's tests in CI (`node --test .github/scripts/review-gate.test.cjs`), and give every workflow top-level `permissions:`. Merge this as a pull request before step 6, since the ruleset requires the `review-gate` status these workflows set.
 
 In the same pull request, add to the repo's agent guidance, such as `AGENTS.md`, that an agent never edits the gate's files and the owner changes them (`github.md`, GitHub Actions, has the wording). From then on the owner makes every change to them.
 
