@@ -5,7 +5,8 @@
 # `uses:` line is listed (plugins/engineering/tests/run.sh checks the list). A
 # bump in a template changes the plugin, so its PR also needs the plugin's
 # version bumped before check-versions passes; Actions updates wait for a
-# person anyway.
+# person anyway. This holds when the actions group puts template and workflow
+# bumps in one PR too.
 version: 2
 updates:
   - package-ecosystem: github-actions

@@ -83,6 +83,7 @@ affected "ios change before ios/ exists" pull_request "backend" "backend=false i
 affected "ios appears" pull_request "backend ios" "backend=false ios=true web=false" ios/App.swift
 affected "web appears" pull_request "web" "backend=false ios=false web=true" web/index.ts docs/web.md
 affected "docs only" pull_request "backend ios web" "backend=false ios=false web=false" README.md docs/setup.md
+affected "docs folder, not markdown" pull_request "backend ios web" "backend=false ios=false web=false" docs/diagram.png
 affected "push, only backend present" push "backend" "backend=true ios=false web=false"
 
 # Template pins are real commits, and kstack's Dependabot reads every folder of
@@ -90,7 +91,7 @@ affected "push, only backend present" push "backend" "backend=true ios=false web
 TEMPLATES=$(cd "$HERE/../templates" && pwd)
 expect "no placeholder pins in templates" 1 grep -rF '<commit sha>' "$TEMPLATES"
 unpinned=$(grep -rhE '^[[:space:]]*-?[[:space:]]*uses:' "$TEMPLATES" | grep -vE 'uses:[[:space:]]*[^[:space:]@]+@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$')
-expect "every template pin is a commit with its release" 0 test -z "$unpinned"
+expect "every template pin is a 40-character SHA with a full release comment (matching the tag is checked by hand, in the PR)" 0 test -z "$unpinned"
 [ -z "$unpinned" ] || printf '%s\n' "$unpinned"
 repo_root=$(cd "$HERE/../../.." && pwd)
 while IFS= read -r file; do
