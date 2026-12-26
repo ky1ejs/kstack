@@ -1398,7 +1398,9 @@ expect_writes "one yes" 1
 expect "the yes was for the second" 0 grep -qx -- 'api -X PATCH repos/o/r -F allow_auto_merge=true' "$FIX/calls"
 
 two_missing
-expect "a failed command stops the run" 1 env FAIL_WRITE=repos/o/r bash -c 'yes y | "$1" --repo o/r --check build' _ "$S"
+export FAIL_WRITE=repos/o/r
+expect "a failed command stops the run" 1 settings yy
+unset FAIL_WRITE
 expect_out "says it stopped" "Nothing after it was run"
 expect_writes "a failed command" 1
 
