@@ -3225,7 +3225,9 @@ ticks_as_subst() {
 # may run that body from a variable or a file. A body that holds both one
 # and a << is always kept: this walk reads lines, not quotes, so its cat
 # <<'EOF' line may be only text in a quoted word, and the lines after it
-# commands.
+# commands. For the same reason a body that never ends is kept when it holds
+# a process substitution. A $( ) may close on the delimiter's line (EOF)"),
+# which ends the body there, as in bash.
 cat_bodies_cut() {
   local in out
   in=$(cat)
@@ -3245,7 +3247,8 @@ cat_bodies_cut() {
 cat_bodies_awk() {
   LC_ALL=C awk -v sent="${1:-0}" "$WORD_AWK"'
     function data(pre,   n, w, k, sh) {
-      if (pre !~ /[$][(][ \t]*$/) return !sent
+      insub = (pre ~ /[$][(][ \t]*$/)
+      if (!insub) return !sent
       sub(/["]?[$][(][ \t]*$/, "", pre)
       if (match(pre, /.*[;&|(`]/)) pre = substr(pre, RLENGTH + 1)
       gsub(/^[ \t]+|[ \t]+$/, "", pre)
@@ -3260,7 +3263,7 @@ cat_bodies_awk() {
     }
     d != "" {
       t = $0; if (dash) sub(/^\t+/, "", t)
-      if (t == d) { if (bd ~ /[<>][(]/ && bd ~ /<</) printf "%s", bd; else printf "%s", run; d = ""; print; next }
+      if (t == d || (insub && index(t, d ")") == 1)) { if (bd ~ /[<>][(]/ && bd ~ /<</) printf "%s", bd; else printf "%s", run; d = ""; print; next }
       bd = bd $0 "\n"; if (uq && $0 ~ /[$][(]|`|[$][{][ \t\n|]/) run = run $0 "\n"
       next
     }
@@ -3269,7 +3272,7 @@ cat_bodies_awk() {
       d = $0; sub(/^.*<</, "", d); dash = (d ~ /^-/); sub(/^-?[ \t]*/, "", d); sub(/[ \t]*$/, "", d); uq = (d !~ /["\047\\]/); gsub(/["\047\\]/, "", d); bd = run = ""
     }
     { cont = (nb % 2) ? cont substr(ln, 1, length(ln) - 1) " " : "" }
-    END { if (d != "") printf "%s", bd }'
+    END { if (d != "" && bd ~ /[<>][(]/) printf "%s", bd }'
 }
 
 # API_HIDDEN: api_get_hidden found that a call read as a GET may be a write.
@@ -3653,9 +3656,16 @@ cat_may_run() {
 # cat_shadowed <text>: cat_may_run's reading of the text and of TEXT's words.
 cat_shadowed() {
   # shellcheck disable=SC2016 # a regex, not shell
-  { printf '%s\n' "$1" | LC_ALL=C awk '{ s = s $0 "\n" } END {
+  { unquoted_text "$1"; scan_cmd_words; } | grep -Eq '(^|[^A-Za-z0-9_.-])([^[:space:];&|()<>`]*/)?cat[[:space:]]*[(][[:space:]]*[)]|(^|[^A-Za-z0-9_])function[[:space:]]+([^[:space:];&|()<>`]*/)?cat([^A-Za-z0-9_.-]|$)|(^|[^A-Za-z0-9_])alias[[:space:]](.*[[:space:]])?([^[:space:]=]*/)?cat=|(^|[^A-Za-z0-9_${])(PATH|BASH_CMDS)(\[[^]]*\])?[+]?=|(^|[^A-Za-z0-9_${])(export|declare|typeset|readonly|local)[[:space:]].*(^|[^A-Za-z0-9_${])PATH([^A-Za-z0-9_]|$)|(^|[[:space:];&|(])(hash[[:space:]].*-[A-Za-z]*p|enable[[:space:]].*-[A-Za-z]*f)'
+}
+
+# unquoted_text <text>: the text with each line that ends in a backslash
+# joined to the next, as the shell joins them, then quotes and backslashes out.
+# shellcheck disable=SC2016 # awk program, not shell
+unquoted_text() {
+  printf '%s\n' "$1" | LC_ALL=C awk '{ s = s $0 "\n" } END {
       while (match(s, /\\+\n/)) { r = RLENGTH - 1; o = o substr(s, 1, RSTART - 1) substr(s, RSTART, r - r % 2) (r % 2 ? "" : "\n"); s = substr(s, RSTART + RLENGTH) }
-      printf "%s", o s }' | tr -d "\"'\\\\"; scan_cmd_words; } | grep -Eq '(^|[^A-Za-z0-9_.-])([^[:space:];&|()<>`]*/)?cat[[:space:]]*[(][[:space:]]*[)]|(^|[^A-Za-z0-9_])function[[:space:]]+([^[:space:];&|()<>`]*/)?cat([^A-Za-z0-9_.-]|$)|(^|[^A-Za-z0-9_])alias[[:space:]](.*[[:space:]])?([^[:space:]=]*/)?cat=|(^|[^A-Za-z0-9_${])(PATH|BASH_CMDS)(\[[^]]*\])?[+]?=|(^|[^A-Za-z0-9_${])(export|declare|typeset|readonly|local)[[:space:]].*(^|[^A-Za-z0-9_${])PATH([^A-Za-z0-9_]|$)|(^|[[:space:];&|(])(hash[[:space:]].*-[A-Za-z]*p|enable[[:space:]].*-[A-Za-z]*f)'
+      printf "%s", o s }' | tr -d "\"'\\\\"
 }
 
 # sent_words_cut <text>: the text with each quoted word and quoted heredoc
@@ -3669,7 +3679,7 @@ cat_shadowed() {
 # shellcheck disable=SC2016 # awk program, not shell
 sent_words_cut() {
   local TEXT=$1 SCAN="" SCANNED=0
-  if printf '%s\n' "$1" | tr -d "\"'\\\\" | grep -Eq '(^|[^A-Za-z0-9_.-])(git|gh)[[:space:]]*[(]|(^|[^A-Za-z0-9_])(function[[:space:]]+(git|gh)([^A-Za-z0-9_.-]|$)|alias[[:space:]](.*[[:space:]])?(git|gh)=)' || ! scan_text; then
+  if unquoted_text "$1" | grep -Eq '(^|[^A-Za-z0-9_.-])(git|gh)[[:space:]]*[(][[:space:]]*[)]|(^|[^A-Za-z0-9_])(function[[:space:]]+(git|gh)([^A-Za-z0-9_.-]|$)|alias[[:space:]](.*[[:space:]])?(git|gh)=)' || ! scan_text; then
     printf '%s\n' "$1"; return
   fi
   cut_spans "$(scan_lines '

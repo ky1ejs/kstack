@@ -3782,6 +3782,31 @@ for pre in 'PATH=/tmp/e:$PATH' 'export "PATH=/tmp/e"' "eval 'PATH=/tmp/e'" "env 
   "git() { export \"\$3\"; }; git commit -m 'PATH=/tmp/e'" "alias git=eval; git commit -m 'PATH=/tmp/e'" "x=$(body247 'PATH=/tmp/e'); eval \"\$x\""; do
   hook 2 "a cat body after a command that may pick another cat: $pre" "$(bash_in "$pre; $create247 $code247" "$REPO" author)"
 done
+# A $( ) that closes on the delimiter's line ends the body, as in bash; a
+# body that never ends may be a quoted cat <<'EOF' line with commands after.
+eof247() { printf '"$(cat <<'\''EOF'\''\n%s\nEOF)"' "$1"; }
+hook 0 "a PR body closed by EOF)\" on one line" "$(bash_in "$create247 $(eof247 "$pair247")" "$REPO" author)"
+hook 0 "a PR body that names <( ), closed by EOF)\" on one line" "$(bash_in "$create247 $(eof247 "Run diff <(a) <(b), then
+$pair247")" "$REPO" author)"
+hook 0 "a body in a variable, closed by EOF)\" on one line" "$(bash_in "BODY=$(eof247 "$pair247"); $create247 \"\$BODY\"" "$REPO" author)"
+hook 0 "a commit message closed by EOF)\" on one line" "$(bash_in "git commit -m $(eof247 "$pair247")" "$REPO" author)"
+hook 2 "a command after a body closed by EOF)\" on one line" "$(bash_in "$create247 $(eof247 hello)
+G=gh; \$G secret set X -b y" "$REPO" author)"
+hook 2 "bash <(cat ...) after a quoted cat <<'EOF' line that never ends" "$(bash_in "echo \"
+cat <<'EOF'
+\"; bash <(cat <<'X'
+G=gh; \$G secret set X -b y
+X
+)" "$REPO" author)"
+hook 2 "a process substitution awk runs after a quoted cat <<'EOF' line that never ends" "$(bash_in "echo \"
+cat <<'EOF'
+\"; awk '{system(\$0)}' <(echo 'G=gh; \$G secret set X -b y')" "$REPO" author)"
+# gh or git before a word in brackets is prose; before ( ) it is a function.
+hook 0 "a PR body after a commit message that names PATH= and gh (the CLI)" "$(bash_in "git commit -m \"ci: set PATH=/opt/bin for gh (the CLI) and git (2.40)\" && $create247 $(body247 "$pair247")" "$REPO" author)"
+for def in 'git() {' 'git ( ) {' 'function git {' $'git ()\n{' $'function git\n{' $'git \\\n() {' $'git (\\\n) {' $'gi\\\nt() {' $'function \\\ngit {'; do
+  hook 2 "a cat body after a git function that sets PATH: $def" "$(bash_in "$def eval \"\$3\"; }; git commit -m 'PATH=/tmp/e'; $create247 $code247" "$REPO" author)"
+done
+hook 2 "a cat body in a git function with a ( ) body that sets PATH" "$(bash_in "git() ( export \"\$3\"; $heredoc247); git commit -m 'PATH=/tmp/e'" "$REPO" author)"
 hook 2 "a cat function defined in the \$( ) of a commit message" "$(bash_in "git commit -m \"\$(cat() { bash; }; $heredoc247)\"" "$REPO" author)"
 hook 2 "PATH set after the first heredoc in the \$( ) of a commit message" "$(bash_in "git commit -m \"\$(cat <<'EOF'
 x
