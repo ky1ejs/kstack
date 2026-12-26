@@ -6,7 +6,7 @@ This file defines a decision once, for any tracker. The tracker guide for your t
 
 Only the parent raises, records and closes decisions. A planning agent raises them as the parent does, since it is the parent's planning stage (`LOOP.md`, "Planning and run stages"). It links each decision its replan item can't finish without as blocking that item, and, once they are answered, posts each one's `Applying:` comment and makes its planning changes, since that is planning. It leaves the rest to the parent, which records the decision once the replan item is closed ("Recording it"). The parent records a decision about the replan item's limit itself, in reconcile like any other decision, before a planning agent starts on the item. An author that needs something reports itself stuck (`LOOP.md` step 6) and the parent turns that into a decision. The one exception comes before intake, when there is no tracker to raise a decision in: a missing `cold-review` plugin (`LOOP.md`, "Starting a run") is asked of the human directly.
 
-The loop never answers a decision. Only the decider does, even when the loop signs in as the decider's own account and the tracker would take its answer. Posting the words the human gave in an interactive session, as below, passes on their answer; it isn't the loop answering.
+The loop never answers a decision. Only the decider does, even when the loop signs in as the decider's own account and the tracker would take its answer. Unless the tracker guide says only the decider answers in the tracker, posting the words the human gave in an interactive session, as below, passes on their answer; it isn't the loop answering.
 
 ## What a decision holds
 
@@ -78,7 +78,12 @@ Before raising, list the goal's open decisions. If one already asks the same thi
 
 Every comment the parent posts on a decision starts with `[loop]`, so the human's answer can be told from the loop's notes even when both write as the same account.
 
-In an interactive session the parent can ask the human directly. It still raises the decision, so a later agent can see what was asked and answered. When the human answers in the session, the parent posts their words on the decision as `[loop] Answered by the human in this session (<date>): "<their words>"`, closes the decision itself, and then records it as below. Where the tracker guide says only the decider answers in the tracker, the parent asks them to answer there instead, and carries on with what the decision doesn't block.
+**In an interactive session,** check the tracker guide before you ask the human anything. Where the guide has more than one form of decision, go by what it says for the form this goal uses:
+
+- **Where it says only the decider answers in the tracker,** raise the decision there first. Then point the human to it in the session by its display ID, such as "`<ID>` is waiting for you in the tracker", and carry on with what it doesn't block. Don't ask the question in the session, and never record their answer yourself. If they answer one of the loop's questions in the session anyway, ask them to give that answer in the tracker, and act on it once it is there. If no decision holds the question yet, raise one first.
+- **Otherwise,** you can ask the human directly. Still raise the decision, so a later agent can see what was asked and answered. When the human answers in the session, post their words on the decision as `[loop] Answered by the human in this session (<date>): "<their words>"`, close the decision yourself, and then record it as below.
+
+Either way, a change to the goal or its scope that the human volunteers in the session, or a request to replan, isn't an answer to a decision. Don't raise a decision for it or ask them to repeat it: create a replan item, as "Replans" in `LOOP.md` says.
 
 ## Reading the answer
 

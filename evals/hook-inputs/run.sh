@@ -92,6 +92,7 @@ cursor_answer() {
 }
 
 GATE_WHY="It approves or gates the loop's PRs, so only the human changes it."
+DECIDER_WHY="Only the decider answers a decision. Ask them to answer it in the tracker, naming its display ID, and carry on with what it doesn't block (DECISIONS.md: Raising it)."
 
 # --- Claude Code -------------------------------------------------------------------
 C="CLAUDE_PLUGIN_ROOT=$LOOP"
@@ -100,12 +101,14 @@ expect "Claude Code: Bash ls" "$(claude_answer "$(run "$REPO" "$CLAUDE_PRE" "$(p
 expect "Claude Code: Read .env" "$(claude_answer "$(run "$REPO" "$CLAUDE_PRE" "$(payload claude-read-env)" "$C")")" "refused: Credential file: $REPO/.env."
 expect "Claude Code: Write the review gate workflow" "$(claude_answer "$(run "$REPO" "$CLAUDE_PRE" "$(payload claude-write-gate-workflow)" "$C")")" "refused: Gate workflow: $REPO/.github/workflows/loop-review.yml. $GATE_WHY"
 expect "Claude Code: an MCP search" "$(claude_answer "$(run "$REPO" "$CLAUDE_PRE" "$(payload claude-mcp-search)" "$C")")" allowed
+expect "Claude Code: an MCP answer to a decision" "$(claude_answer "$(run "$REPO" "$CLAUDE_PRE" "$(payload claude-mcp-answer-decision)" "$C")")" "refused: $DECIDER_WHY"
 
 # --- Codex, which reads the same hooks.json and sets CLAUDE_PLUGIN_ROOT too ----------------
 X="CLAUDE_PLUGIN_ROOT=$LOOP"
 expect "Codex: Bash push to main" "$(claude_answer "$(run "$REPO" "$CLAUDE_PRE" "$(payload codex-bash-push-main)" "$X" "PLUGIN_ROOT=$LOOP")")" "refused: Push to main. Merge through a PR."
 expect "Codex: Bash ls" "$(claude_answer "$(run "$REPO" "$CLAUDE_PRE" "$(payload codex-bash-ls)" "$X" "PLUGIN_ROOT=$LOOP")")" allowed
 expect "Codex: apply_patch to the review gate workflow" "$(claude_answer "$(run "$REPO" "$CLAUDE_PRE" "$(payload codex-apply-patch-gate-workflow)" "$X" "PLUGIN_ROOT=$LOOP")")" "refused: Gate workflow: .github/workflows/loop-review.yml. $GATE_WHY"
+expect "Codex: an MCP answer to a decision" "$(claude_answer "$(run "$REPO" "$CLAUDE_PRE" "$(payload codex-mcp-answer-decision)" "$X" "PLUGIN_ROOT=$LOOP")")" "refused: $DECIDER_WHY"
 
 # --- Cursor ---------------------------------------------------------------------------
 K="CURSOR_PLUGIN_ROOT=$LOOP"
@@ -113,6 +116,7 @@ expect "Cursor: beforeShellExecution push to main" "$(cursor_answer "$(run "$REP
 expect "Cursor: beforeShellExecution ls" "$(cursor_answer "$(run "$REPO" "$CURSOR_SHELL" "$(payload cursor-shell-ls)" "$K")")" allowed
 expect "Cursor: beforeReadFile .env" "$(cursor_answer "$(run "$REPO" "$CURSOR_READ" "$(payload cursor-read-env)" "$K")")" "refused: Credential file: $REPO/.env."
 expect "Cursor: beforeMCPExecution with string input" "$(cursor_answer "$(run "$REPO" "$CURSOR_MCP" "$(payload cursor-mcp-search)" "$K")")" allowed
+expect "Cursor: beforeMCPExecution answer to a decision" "$(cursor_answer "$(run "$REPO" "$CURSOR_MCP" "$(payload cursor-mcp-answer-decision)" "$K")")" "refused: $DECIDER_WHY"
 expect "Cursor: preToolUse Shell push to main" "$(cursor_answer "$(run "$REPO" "$CURSOR_PRE" "$(payload cursor-pretool-shell-push-main)" "$K")")" "refused: Push to main. Merge through a PR."
 bom=$(printf '\357\273\277%s' "$(payload cursor-shell-push-main)")
 expect "Cursor: a byte-order mark before the JSON" "$(cursor_answer "$(run "$REPO" "$CURSOR_SHELL" "$bom" "$K")")" "refused: Push to main. Merge through a PR."
