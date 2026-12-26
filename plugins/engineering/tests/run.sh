@@ -968,6 +968,12 @@ cat >"$BIN/gh" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >>"$FIX/calls"
 [ "$1" = api ] || { echo "stub gh: only api" >&2; exit 1; }
+# A write: record the body it was sent, and fail where FAIL_WRITE matches.
+if [ "$2" = -X ]; then
+  case "$*" in *"--input -") cat >"$FIX/sent" ;; esac
+  if [ -n "${FAIL_WRITE:-}" ]; then case "$4" in *"$FAIL_WRITE"*) echo "gh: Forbidden (HTTP 403)" >&2; exit 1 ;; esac; fi
+  exit 0
+fi
 key=$(printf '%s' "$2" | sed 's#[/?&=]#_#g')
 if [ -f "$FIX/$key.403" ]; then echo "gh: Forbidden (HTTP 403)" >&2; exit 1; fi
 if [ -f "$FIX/$key" ]; then cat "$FIX/$key"; exit 0; fi
@@ -1353,6 +1359,69 @@ if command -v node >/dev/null 2>&1; then
 else
   echo "skip: review gate tests (no node)"
 fi
+
+# apply-github-settings.sh, on the same fixtures. The stub logs every write.
+S="$HERE/../apply-github-settings.sh"
+writes() { grep -c -- '^api -X' "$FIX/calls"; }
+expect_writes() { # expect_writes <name> <count>
+  if [ "$(writes)" = "$2" ]; then PASS=$((PASS + 1)); else FAILS=$((FAILS + 1)); echo "FAIL: $1 (want $2 writes)"; cat "$FIX/calls"; fi
+}
+settings() { # settings <answers, one letter each> [<argument>]...
+  local answers=$1
+  shift
+  printf '%s' "$answers" | sed 's/./&\
+/g' | "$S" --repo o/r --check build "$@"
+}
+two_missing() { # auto-merge and branch deletion are off
+  good_repo
+  fix repos/o/r '{"default_branch": "main", "private": false, "permissions": {"admin": true}, "owner": {"type": "User"}, "security_and_analysis": {"secret_scanning": {"status": "enabled"}, "secret_scanning_push_protection": {"status": "enabled"}}}'
+}
+
+good_repo
+expect "settings need a --check" 2 "$S" --repo o/r
+expect "settings need a repo" 2 "$S" --check build
+# shellcheck disable=SC2016 # the script must refuse it unexpanded
+expect "a --check the shell would expand" 2 "$S" --repo o/r --check 'a$(id)'
+expect "nothing to set" 0 settings ""
+expect_writes "a repo set up as the rules say gets no write" 0
+fix repos/o/r '{"default_branch": "main", "permissions": {"admin": false}}'
+expect "someone who isn't an admin" 2 settings yyyy
+expect_out "says so" "you aren't an admin of o/r"
+fix repos/o/r '{"default_branch": "a;id", "permissions": {"admin": true}}'
+expect "a branch name the shell would split" 2 settings yyyy
+
+two_missing
+expect "no answer runs nothing" 1 settings ""
+expect_writes "no answer" 0
+expect "each command is asked about on its own" 1 settings ny
+expect_writes "one yes" 1
+expect "the yes was for the second" 0 grep -qx -- 'api -X PATCH repos/o/r -F allow_auto_merge=true' "$FIX/calls"
+
+two_missing
+expect "a failed command stops the run" 1 env FAIL_WRITE=repos/o/r bash -c 'yes y | "$1" --repo o/r --check build' _ "$S"
+expect_out "says it stopped" "Nothing after it was run"
+expect_writes "a failed command" 1
+
+good_repo
+fix repos/o/r/rules/branches/main '[]'
+fix repos/o/r/branches/main/protection '{}'
+expect "ruleset applied" 1 settings yn
+expect_writes "the ruleset alone" 1
+expect "the ruleset requires the gate and the check" 0 jq -e '[.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] == ["review-gate", "build"]' "$FIX/sent"
+: >"$FIX/calls"
+expect "ruleset declined" 1 settings ny
+expect_out "classic protection stays without the ruleset" "Kept classic branch protection"
+expect_writes "a declined ruleset" 0
+rm "$FIX/repos_o_r_contents_.github_workflows_review-gate.yml_ref_main"
+expect "no gate on the default branch" 1 settings yy
+expect_out "the ruleset waits for the gate" "Skipped the ruleset"
+expect_writes "no gate" 0
+
+good_repo
+fix repos/o/r/rulesets/1 '{"id": 1, "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]}'
+expect "a fix with no command" 1 settings y
+expect_out "is listed to do by hand" "- Set ruleset 1's bypass list"
+expect_writes "a fix with no command" 0
 
 # Session-start pointer: hooks/session-context.sh and the files that run it.
 PLUGIN="$HERE/.."
