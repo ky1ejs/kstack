@@ -1519,18 +1519,26 @@ hook_says "reviewer writes a file with a cat from another PATH" "$t229_git" "$(b
 cat > /tmp/f <<'EOF'
 git checkout main
 EOF" "$REPO" cold-reviewer)"
-# A git hook, git's config or an external diff command is run by a git command
-# beside it (PR 254 review).
-for t229 in "cat > .git/hooks/pre-commit" "H=.git/hooks; tee \"\$H/pre-commit\"" "cd .git/hooks && cat > pre-commit" "cat > .husky/pre-commit" "cat >> .git/config"; do
+# A git hook, git's config or a command a variable names is run by a git or gh
+# command beside it (PR 254 review).
+for t229 in "cat > .git/hooks/pre-commit" "H=.git/hooks; tee \"\$H/pre-commit\"" "cd .git/hooks && cat > pre-commit" "cat > .husky/pre-commit" "cat >> .git/config" \
+  "cat > ~/.config/git/config" "tee \"\$HOME/.config/git/config\"" "cat > \"\$XDG_CONFIG_HOME/git/config\"" "cat > .git/modules/x/config" "cd .git/modules/x && cat > config"; do
   hook_says "a file git runs, then a commit: $t229" "Push to main" "$(bash_in "$t229 <<'EOF'
 git push origin main
 EOF
 git commit -m x" "$REPO" author)"
 done
-hook_says "a file that GIT_EXTERNAL_DIFF then runs" "Push to main" "$(bash_in "cat > /tmp/f.sh <<'EOF'
+for t229 in "GIT_EXTERNAL_DIFF=/tmp/f.sh git diff" "EDITOR=/tmp/f.sh git commit" "VISUAL=/tmp/f.sh git commit" "GH_EDITOR=/tmp/f.sh gh pr create --editor"; do
+  hook_says "a file that a variable then has git or gh run: $t229" "Push to main" "$(bash_in "cat > /tmp/f.sh <<'EOF'
 git push origin main
 EOF
-GIT_EXTERNAL_DIFF=/tmp/f.sh git diff" "$REPO" author)"
+$t229" "$REPO" author)"
+done
+hook_says "a push that gh codespace runs" "Push to main" "$(bash_in "gh codespace ssh -c x 'git push origin main'" "$REPO" author)"
+hook 0 "a file about a push in a folder named like git's config, then a commit" "$(bash_in "mkdir -p docs/git && cat > docs/git/config.md <<'EOF'
+git push origin main
+EOF
+git add docs && git commit -m x" "$REPO" author)"
 hook 0 "a file about a push, then a commit" "$(bash_in "mkdir -p docs && cat > docs/hooks.md <<'EOF'
 git push origin main
 EOF
