@@ -2503,7 +2503,7 @@ check_gh() {
       n=${sub#"$w"}; n=${n# }
       if { gh_sub_built "$w" && ! fixed_end_path "$w"; } || { [ "$w" = "${sub%% *}" ] && [ -n "$n" ] && gh_group_guarded "$w" && gh_sub_built "$n"; }; then
         BUILT_SUB=1
-        al_add_reason "A command whose command word and next word the shell both build (G=gh; A=api; \$G \$A ..., \"\$P\" \"\$f\"), or whose command word may be gh and is followed by a gh command group and a subcommand the shell builds (\$G pr \$X): the first may be gh and the rest any gh command, so the hard stops can't read what runs. Write the command word out (gh api ..., python3 \"\$f\"), or first set its variable to a plain word that isn't gh in the same command (P=python3; \"\$P\" \"\$f\")."
+        al_add_reason "A command whose command word and next word the shell both build (G=gh; A=api; \$G \$A ..., \"\$P\" \"\$f\"), or whose command word may be gh and is followed by a gh command group and a subcommand the shell builds (\$G pr \$X): the first may be gh and the rest any gh command, so the hard stops can't read what runs. Write the command word out (gh api ..., python3 \"\$f\"), or start the command by setting its variable to a plain word that isn't gh, as a statement of its own (P=python3; \"\$P\" \"\$f\")."
       fi
       return
     fi
@@ -2866,56 +2866,110 @@ check_built_gh() {
 # built_names_gh <name> <word>: the command shows gh for a built word: gh
 # stands in the word ($(echo gh), {gh,}, "$D/gh") or after its variable's
 # name in one simple command (G=$(echo gh), a=(gh secret), read G <<< gh,
-# for G in gh; set for $@ and $1), read with quotes and backslashes out. gh run in
-# a $( ) prints a value, so X=$(gh pr view 3) alone names none.
+# for G in gh; set for $@ and $1), read with quotes and backslashes out, to
+# the end of a $( ), ( ) or backticks that open there (G=$(true && command
+# -v gh)) and with what += adds joined on (G=g; G+=h). A gh that runs in a
+# $( ) prints a value, so X=$(gh pr view 3) alone names none. A gh in a
+# heredoc that read reads isn't seen (decision 0054).
 built_names_gh() {
   local nm=$1
   printf '%s\n' "$2" | tr -d "\"'\\\\" | grep -Eq '(^|[^A-Za-z0-9_])gh([^A-Za-z0-9_]|$)' && return 0
-  # shellcheck disable=SC2016 # patterns and a regex, not shell
+  # shellcheck disable=SC2016 # patterns, not shell
   case "$nm:$2" in :'$'[0-9]*|:'${'[0-9]*|[!A-Za-z_:]*) nm='set' ;; :*) return 1 ;; esac
-  # shellcheck disable=SC2016 # a regex, not shell
-  printf '%s\n' "$TEXT" | tr -d "\"'\\\\" | sed -E 's/([$][(]|`)[[:space:]]*gh[[:space:]]/\1_ /g' \
-    | grep -Eq '((^|[^A-Za-z0-9_${])'"$nm"'|[{]'"$nm"':?=)([^A-Za-z0-9_;&|][^;&|]*)?[^A-Za-z0-9_;&|]gh([^A-Za-z0-9_]|$)'
-}
-# built_not_gh <name> <word>: the word is $NAME or ${NAME}, and all the
-# command says of NAME shows that it isn't gh (issue 238): each mention of
-# it only reads it, or sets it to one plain word that isn't gh and doesn't
-# run its next words (P=python3; "$P" "$f"), or loops over such words and
-# paths with an extension (for f in tests/*.sh; do "$f" "$TMP"; done), and
-# it is set before it is first read. Any other mention, such as read NAME, NAME=x "$NAME" (the shell reads $NAME
-# before it sets it), || NAME=x or declare -n r=NAME, and any code or name
-# the hook can't read that could set NAME, leaves the word as one that may
-# be gh. So does a value that holds gh, or an IFS set for more than one
-# read, since the shell splits $NAME by it.
-# shellcheck disable=SC2016 # awk program, not shell
-built_not_gh() {
-  case "$2" in "\$$1"|"\${$1}") ;; *) return 1 ;; esac
-  case "$1" in ''|*[!A-Za-z0-9_]*|[0-9]*) return 1 ;; esac
-  case "$TEXT" in *"\$'"*\\[xuUc0-7]*) return 1 ;; *"$1="*|*"for $1 in "*) ;; *) return 1 ;; esac
-  printf '%s\n' "$TEXT" | tr -d "\"'\\\\" | LC_ALL=C awk -v nm="$1" "$WORD_AWK"'
-    function plain(v) { return v !~ /[*?]/ && v !~ /gh/ && !wrapper(v) && v !~ /^(.*\/)?(eval|source|[.]|command|builtin|trap|time|coproc)$/ }
+  # shellcheck disable=SC2016 # awk program, not shell
+  printf '%s\n' "$TEXT" | tr -d "\"'\\\\" | LC_ALL=C awk -v nm="$nm" '
     { s = s "\n" $0 }
     END {
-      gsub(/IFS=[^ ;&|\n]*[ \t]+read[ \t]/, "read ", s)
-      if (s ~ /[^A-Za-z0-9_${]IFS[^A-Za-z0-9_]/) exit 1
-      s = s "\n"; L = length(nm); good = 0
-      for (p = 2; p <= length(s) - L; p++) {
-        if (substr(s, p, L) != nm || substr(s, p + L, 1) ~ /[A-Za-z0-9_]/) continue
-        pre = substr(s, p > 80 ? p - 80 : 1, p > 80 ? 80 : p - 1)
-        if (pre ~ /[A-Za-z0-9_]$/) continue
-        rest = substr(s, p + L)
-        if (pre ~ /[$]([{][#!]?)?$/) { if (!good || rest ~ /^:?=/) exit 1; continue }
-        if (match(rest, /^=[A-Za-z0-9_.\/+-]+[ \t]*([;\n)]|&&)/)) {
-          v = substr(rest, 2, RLENGTH - 1); sub(/[ \t]*([;\n)]|&&)$/, "", v)
-          if (pre !~ /([;(\n{]|&&|[ \t\n;](do|then|else))[ \t]*((export|readonly|local)[ \t]+)?$/ || !plain(v)) exit 1
-          good = 1; continue
+      while (match(s, /([$][(]|[`;&|\n])[ \t\n]*gh[ \t\n]/)) s = substr(s, 1, RSTART + RLENGTH - 4) "_" substr(s, RSTART + RLENGTH - 1)
+      s = s "\n"; N = length(s); L = length(nm)
+      for (p = 2; p <= N - L; p++) {
+        if (substr(s, p, L) != nm || substr(s, p - 1, 1) ~ /[A-Za-z0-9_$]/ || substr(s, p + L, 1) ~ /[A-Za-z0-9_]/) continue
+        if (substr(s, p - 1, 1) == "{" && substr(s, p + L, 2) !~ /^:?=/) continue
+        v = ""; d = t = 0
+        for (q = p + L; q <= N; q++) {
+          c = substr(s, q, 1)
+          if (c == "(") d++; else if (c == ")" && d) d--; else if (c == "`") { d += t ? -1 : 1; t = !t }
+          else if (d <= 0 && c ~ /[;&|\n]/) break
+          v = v c
         }
-        if (pre !~ /[ \t\n;(]for[ \t]+$/ || !match(rest, /^[ \t]+in[ \t]+[A-Za-z0-9_.\/*?+ \t-]+[;\n]/)) exit 1
-        v = substr(rest, 1, RLENGTH - 1); n = split(v, w, " ")
-        for (k = 2; k <= n; k++) if (!plain(w[k]) && w[k] !~ /\/[A-Za-z0-9_*?+-]*[.][A-Za-z0-9]+$/) exit 1
-        good = 1
+        if (v ~ /^[+]=/) v = val substr(v, 3)
+        if (v ~ /^=/) val = v
+        if (v ~ /[^A-Za-z0-9_]gh([^A-Za-z0-9_]|$)/) { hit = 1; break }
       }
-      exit !good
+      exit !hit
+    }'
+}
+# built_not_gh <name> <word>: the word is $NAME or ${NAME}, and the command
+# shows that it isn't gh (set_not_gh). A name bash sets by itself never
+# counts. The answer is the same for each use of NAME, so it is worked out
+# once per name and kept while TEXT is the same (NOT_GH, NAME=0 or 1 lines).
+NOT_GH=$NL NOT_GH_TEXT=""
+built_not_gh() {
+  local r=1
+  case "$2" in "\$$1"|"\${$1}") ;; *) return 1 ;; esac
+  case "$1" in
+    ''|*[!A-Za-z0-9_]*|[0-9]*) return 1 ;;
+    _|REPLY|OPT*|MAPFILE|COPROC*|BASH*|FUNCNAME|DIRSTACK|PIPESTATUS|PWD|OLDPWD|COMP*|READLINE*) return 1 ;;
+  esac
+  [ "$NOT_GH_TEXT" = "$TEXT" ] || NOT_GH=$NL NOT_GH_TEXT=$TEXT
+  case "$NOT_GH" in *"$NL$1=0$NL"*) return 0 ;; *"$NL$1=1$NL"*) return 1 ;; esac
+  set_not_gh "$1" && r=0
+  NOT_GH="$NOT_GH$1=$r$NL"
+  return "$r"
+}
+# set_not_gh <name>: the command starts with plain statements (NAME=value,
+# with export or readonly or not, cd and set, each ended by ; or a newline),
+# which always run in this shell, and one of them sets NAME to a plain word
+# that isn't gh and doesn't run its next words (P=python3; "$P" "$f"). Or the
+# first command after them loops over such words and paths with an extension
+# (for f in tests/*.sh; do "$f" "$TMP"; done), and only that loop reads NAME.
+# Each other mention only reads it, after it is set (issue 238). An
+# assignment anywhere else may never take effect (in a ( ), a pipe, a
+# function or after &&, PR 256 review), so it leaves the word as one that may
+# be gh. So do read NAME, declare -n r=NAME, a string or heredoc another
+# shell runs, any code or name the hook can't read that could set NAME, a
+# value that holds gh, and an IFS set for more than one read, since the shell
+# splits $NAME by it.
+# shellcheck disable=SC2016 # awk program, not shell
+set_not_gh() {
+  case "$TEXT" in *"\$'"*\\[xuUc0-7]*) return 1 ;; *"$1="*|*"for $1 in "*) ;; *) return 1 ;; esac
+  printf '%s\n' "$TEXT" | LC_ALL=C awk -v nm="$1" "$WORD_AWK"'
+    function plain(v) { return v ~ /^[A-Za-z0-9_.\/+-]+$/ && v !~ /gh/ && !wrapper(v) && v !~ /^(.*\/)?(eval|source|[.]|command|builtin|trap|time|coproc)$/ }
+    function bareq(v) { gsub(/["\047\\]/, "", v); return v }
+    # reads(v, ok): v names NAME only to read it, and not at all unless ok.
+    function reads(v, ok,   p, pre) {
+      v = " " v " "
+      for (p = 2; p <= length(v) - L; p++) {
+        if (substr(v, p, L) != nm || substr(v, p - 1, 1) ~ /[A-Za-z0-9_]/ || substr(v, p + L, 1) ~ /[A-Za-z0-9_]/) continue
+        pre = substr(v, p > 3 ? p - 3 : 1, p > 3 ? 3 : p - 1)
+        if (!ok || pre !~ /[$]([{][#!]?)?$/ || substr(v, p + L, 2) ~ /^:?=/) return 0
+      }
+      return 1
+    }
+    { s = s $0 "\n" }
+    END {
+      L = length(nm); b = bareq(s)
+      gsub(/IFS=[^ ;&|\n]*[ \t]+read[ \t]/, "read ", b)
+      if (("\n" b) ~ /[^A-Za-z0-9_${]IFS[^A-Za-z0-9_]/) exit 1
+      if (("\n" b) ~ /[^A-Za-z0-9_.-](ba|da|z|k)?sh[ \t]([^;&|\n]*[ \t])?(-[A-Za-z]*c|<<)/) exit 1
+      v = "[$]([A-Za-z_][A-Za-z0-9_]*|[{][A-Za-z_][A-Za-z0-9_]*[}]|[(][^()\"\047`\\\\#<]*[)])"
+      v = "([A-Za-z0-9_./+:@%,=~-]|" v "|\047[^\047]*\047|\"([^\"`\\\\$]|" v ")*\")"
+      while (match(s, "^[ \t\n]*(#[^\n]*\n|((export|readonly)[ \t]+)?([A-Za-z_][A-Za-z0-9_]*=" v "*[ \t]*)+[;\n]|(cd|set)([ \t]+" v "+)+[ \t]*[;\n])")) {
+        w = bareq(substr(s, 1, RLENGTH - 1)); s = substr(s, RLENGTH + 1)
+        if (w ~ /^[ \t\n]*#/) continue
+        sub(/^[ \t\n]*((export|readonly)[ \t]+)?/, "", w); sub(/[ \t]+$/, "", w)
+        if (index(w, nm "=") == 1) { if (!plain(substr(w, L + 2))) exit 1; good = 1 }
+        else if (!reads(w, good)) exit 1
+      }
+      s = bareq(s)
+      if (match(s, "^[ \t\n]*for[ \t]+" nm "[ \t]+in[ \t]+[A-Za-z0-9_./*?+ \t-]+[;\n][ \t\n]*do[ \t\n]")) {
+        w = substr(s, 1, RLENGTH); s = substr(s, RLENGTH + 1); sub(/[;\n][ \t\n]*do[ \t\n]$/, "", w)
+        n = split(w, a, " ")
+        for (k = 4; k <= n; k++) if (!plain(a[k]) && a[k] !~ /\/[A-Za-z0-9_*?+-]*[.][A-Za-z0-9]+$/) exit 1
+        if (!match(s, /[ \t\n;]done[^A-Za-z0-9_]/) || !reads(substr(s, 1, RSTART), 1)) exit 1
+        s = substr(s, RSTART + RLENGTH); good = 0
+      }
+      exit !reads(s, good)
     }' || return 1
   ! evals_built && ! sources_code && ! funsub_built && ! assigns_built_name
 }
