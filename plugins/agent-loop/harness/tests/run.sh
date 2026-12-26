@@ -3574,7 +3574,7 @@ hook 0 "sed of gh's config.yml to another file" "$(bash_in "sed 's/a/b/' ~/.conf
 # Issue 241: git clone, gh repo clone, curl and wget whose target is in gh's
 # config or extensions folder, or that run after a cd there, are refused. Only
 # the target counts, so a clone or download elsewhere, a read of gh's folder
-# beside one, and text that quotes one pass.
+# beside one, and a commit message, comment or file that quotes one pass.
 saves="A clone or download into gh's config or extensions folder"
 hook_says "git clone into gh's extensions folder" "$saves" "$(bash_in "git clone -q https://github.com/o/gh-w ~/.local/share/gh/extensions/gh-w && gh w" "$REPO" author)"
 hook_says "git clone after cd into gh's extensions folder" "$saves" "$(bash_in "cd ~/.local/share/gh/extensions && git clone https://github.com/o/gh-w" "$REPO" author)"
@@ -3589,6 +3589,12 @@ hook_says "curl -O with --output-dir gh's config folder" "$saves" "$(bash_in "cu
 hook_says "curl -O after cd into gh's config folder" "$saves" "$(bash_in "cd ~/.config/gh && curl -sSLO https://example.com/config.yml" "$REPO" author)"
 hook_says "wget -qO to gh's config.yml" "$saves" "$(bash_in "wget -qO ~/.config/gh/config.yml https://example.com/c" "$REPO" author)"
 hook_says "wget -P into gh's config folder" "$saves" "$(bash_in "wget -P ~/.config/gh https://example.com/config.yml" "$REPO" author)"
+hook_says "git clone after cd into ~/.config/ with a slash" "$saves" "$(bash_in "cd ~/.config/ && git clone https://example.com/cfg gh" "$REPO" author)"
+hook_says "git clone -qb into gh's extensions folder" "$saves" "$(bash_in "git clone -qb main https://github.com/o/gh-w ~/.local/share/gh/extensions/gh-w" "$REPO" author)"
+hook_says "git clone by sudo -u into gh's extensions folder" "$saves" "$(bash_in "sudo -u me git clone https://github.com/o/gh-w ~/.local/share/gh/extensions/gh-w" "$REPO" author)"
+hook_says "curl -O in a subshell in gh's config folder" "$saves" "$(bash_in "(cd ~/.config/gh && curl -sSLO https://example.com/config.yml); ls" "$REPO" author)"
+hook_says "a clone into gh's extensions folder beside a commit message that quotes it" "$saves" "$(bash_in "git commit -m 'Run \`git clone https://github.com/o/gh-w ~/.config/gh/extensions/gh-w\`' && git clone https://github.com/o/gh-w ~/.config/gh/extensions/gh-w" "$REPO" author)"
+hook_says "a clone into gh's extensions folder in a \$( ) in a commit message" "$saves" "$(bash_in "git commit -m \"\$(git clone https://github.com/o/gh-w ~/.config/gh/extensions/gh-w)\"" "$REPO" author)"
 hook 0 "git clone into the folder it runs in" "$(bash_in "git clone https://github.com/o/r" "$REPO" author)"
 hook 0 "git clone into another tool's folder in ~/.config" "$(bash_in "cd ~/.config && git clone https://github.com/o/nvim nvim" "$REPO" author)"
 hook 0 "git clone of a copy in gh's extensions folder" "$(bash_in "git clone --depth 1 ~/.local/share/gh/extensions/gh-w /tmp/gh-w" "$REPO" author)"
@@ -3599,6 +3605,19 @@ hook 0 "curl -o into the folder it runs in" "$(bash_in "curl -o out.json https:/
 hook 0 "curl to a pipe" "$(bash_in "curl https://example.com/x | jq ." "$REPO" author)"
 hook 0 "a gh release tarball saved outside gh's folders" "$(bash_in "mkdir -p tools/gh && curl -sSL --output-dir tools/gh -O https://example.com/gh.tar.gz && wget -P tools/gh https://example.com/gh.sha256" "$REPO" author)"
 hook 0 "a commit message that quotes a clone into gh's extensions folder" "$(bash_in "git commit -m 'Refuse git clone https://github.com/o/gh-w ~/.local/share/gh/extensions/gh-w'" "$REPO" author)"
+hook 0 "a clone after a subshell that reads gh's config" "$(bash_in "(cd ~/.config/gh && cat config.yml); git clone https://github.com/o/r" "$REPO" author)"
+hook 0 "a download after a \$( ) that reads gh's config" "$(bash_in "V=\$(cd ~/.config/gh && cat config.yml); curl -sSLO https://example.com/x.tgz" "$REPO" author)"
+hook 0 "a clone after pushd into gh's config folder and popd" "$(bash_in "pushd ~/.config/gh; cat config.yml; popd; git clone https://github.com/o/r" "$REPO" author)"
+hook 0 "a POST in gh's config folder, which saves nothing" "$(bash_in "cd ~/.config/gh && curl -XPOST https://example.com/x" "$REPO" author)"
+hook 0 "a commit message with a download to gh's config in backticks" "$(bash_in "git commit -m 'Refuse \`curl -o ~/.config/gh/config.yml <url>\`'" "$REPO" author)"
+hook 0 "a PR comment with a clone into gh's extensions folder in backticks" "$(bash_in "gh pr comment 3 --body \"\$(cat <<'EOF'
+Refuses \`git clone https://github.com/o/gh-w ~/.local/share/gh/extensions/gh-w\` now
+EOF
+)\"" "$REPO" author)"
+hook 0 "a comment's file with a clone into gh's extensions folder in backticks" "$(bash_in "cat > /tmp/body.md <<'EOF'
+Refuses \`git clone https://github.com/o/gh-w ~/.local/share/gh/extensions/gh-w\` now
+EOF
+gh pr comment 3 --body-file /tmp/body.md" "$REPO" author)"
 
 # Issue 217: a heredoc delimiter split by a backslash-newline is the
 # delimiter joined (<<E, then OF on the next line, is <<EOF); a quoted

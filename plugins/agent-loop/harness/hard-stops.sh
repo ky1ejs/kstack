@@ -291,7 +291,7 @@ gh_config_note() {
       esac
     done ;;
   esac
-  case "$NL$1$NL" in *"${NL}cd$NL"*|*"${NL}pushd$NL"*) ;; *) return 0 ;; esac
+  case "$NL$1$NL" in *"${NL}cd$NL"*|*"${NL}pushd$NL"*) ;; *"${NL}popd$NL"*) GH_CD=""; return 0 ;; *) return 0 ;; esac
   for w in $2; do
     if [ "$seen" = 1 ]; then case "$w" in -*) ;; *) d=$w; break ;; esac; fi
     case "$w" in cd|pushd) seen=1 ;; esac
@@ -303,6 +303,10 @@ gh_config_note() {
   esac
   GH_HOME_CD=0
   printf '%s\n' "$GH_CD" | grep -Eq -- '^(~|[$]HOME|[$][{]HOME[}]'"${HOME_RE:+|$HOME_RE}"')/?$' && GH_HOME_CD=1
+  # A cd in a ( ) or $( ) that closes before another clone or download isn't
+  # carried to it: (cd ~/.config/gh && cat config.yml); git clone <url>.
+  w=${TEXT#*"$d"}
+  case "${w%%[(]*}" in *[\)]*) case "${w#*[\)]}" in *clone*|*curl*|*wget*) GH_CD="" ;; esac ;; esac
   return 0
 }
 # gh_config_writes <segment> <words>: the segment can write a file it names:
@@ -318,11 +322,13 @@ gh_config_writes() {
 # gh_config_saves <segment without redirects>: it runs git clone, gh repo
 # clone, curl with -o, --output or -O, or wget, and saves into a folder
 # GH_SAVE_RE matches (issue 241). Only the target counts, read from GH_CD when
-# it is relative, and only where the tool is the command, or follows a wrapper,
-# so a clone or download elsewhere, and text that quotes one, pass.
+# it is relative, and only where the tool is the command, or follows a wrapper
+# with its options (WORD_AWK), so a clone or download elsewhere passes.
 gh_config_saves() {
-  local w prev="" tool="" dir="" outs="" n=0
-  for w in $1; do
+  local w f prev="" tool="" dir="" outs="" n=0
+  for w in $(printf '%s\n' "$1" | awk "$WORD_AWK"'
+      { i = 1; if (wrapper($1)) { wrapon(1, $1); for (i = 2; i <= NF; i++) if (wrapword(1, $i) && !WM[1]) break }
+        for (; i <= NF; i++) print $i }'); do
     case "$tool" in
       '')
         case "$w" in
@@ -339,6 +345,8 @@ gh_config_saves() {
       gh)
         case "$prev $w" in "repo clone") tool=clone ;; *" repo"|*" -"*) ;; *) return 1 ;; esac ;;
       clone)
+        # A cluster that ends in an option with a value (-qb main) is that option.
+        [[ $prev =~ ^-[lnqsv]+[bcjou]$ ]] && prev=-b
         case "$prev" in
           -b|--branch|-o|--origin|-c|--config|--depth|--reference|--reference-if-able|-u|--upload-pack|--upstream-remote-name|--template|--separate-git-dir|--shallow-since|--shallow-exclude|-j|--jobs|--filter) ;;
           *) case "$w" in -*) ;; *) n=$((n + 1)); [ "$n" = 2 ] && outs=$w ;; esac ;;
@@ -346,15 +354,20 @@ gh_config_saves() {
       curl)
         case "$prev" in
           --output-dir) dir=$w ;;
-          --output|-o|-[A-Za-z]*o) outs="$outs $w" ;;
+          --output|-o) outs="$outs $w" ;;
           *)
             case "$w" in
               --output-dir=*) dir=${w#*=} ;;
               --output=*) outs="$outs ${w#*=}" ;;
               --remote-name|--remote-name-all) outs="$outs ." ;;
               --*) ;;
-              -*o?*) outs="$outs ${w#*o}" ;;
-              -*O*) outs="$outs ." ;;
+              -*)
+                # A cluster is read up to its first letter that takes a value,
+                # so the O in -XPOST isn't -O.
+                f=${w%%[!0-9aBfgGiIjJklLMnNOpqRsSvVZ#:-]*}
+                w=${w#"$f"}
+                case "$f" in *O*) outs="$outs ." ;; esac
+                case "$w" in o) w=-o ;; o*) outs="$outs ${w#o}" ;; esac ;;
             esac ;;
         esac ;;
       wget)
@@ -384,9 +397,23 @@ gh_config_saves() {
     [ "$w" = - ] && continue
     case "$w" in /*|"~"*|'$'*) ;; *) w="${dir:+$dir/}$w" ;; esac
     case "$w" in /*|"~"*|'$'*) ;; *) w="${GH_CD:+$GH_CD/}$w" ;; esac
-    printf '%s\n' "$w" | grep -Eq -- "$GH_SAVE_RE" && return 0
+    printf '%s\n' "$w" | tr -s / | grep -Eq -- "$GH_SAVE_RE" && return 0
   done
   return 1
+}
+# gh_save_is_text <segment>: the shell doesn't run the segment: it is only in
+# a file's text (written_text_cut), or in what git commit, git tag or gh
+# sends (sent_words_cut, cat_bodies_cut), such as a commit message with a
+# clone in backticks. Text another command quotes (rg "curl|wget -O ...")
+# still counts as run. The segments left are read once (SAVE_SEGS).
+SAVE_SEGS=""
+gh_save_is_text() {
+  if [ -z "$SAVE_SEGS" ]; then
+    written_text_cut
+    SAVE_SEGS="$NL$(segments "$(sent_words_cut "$FILE_TEXT" | cat_bodies_cut)")$NL"
+  fi
+  case "$SAVE_SEGS" in *"$NL$1$NL"*) return 1 ;; esac
+  return 0
 }
 
 # holds_run_state <path>: the path is the run's state or a folder above it.
@@ -5693,7 +5720,7 @@ CRED_EOF
   fi
   case "$gws" in
     *clone*|*curl*|*wget*)
-      if gh_config_saves "$(printf '%s\n' "$gseg" | sed -E 's/[<>]+[|]?[[:space:]]*[^[:space:]<>]+/ /g')"; then
+      if gh_config_saves "$(printf '%s\n' "$gseg" | sed -E 's/[<>]+[|]?[[:space:]]*[^[:space:]<>]+/ /g')" && ! gh_save_is_text "$seg"; then
         al_add_reason "A clone or download into gh's config or extensions folder, which are the human's. Save it in another folder."
       fi ;;
   esac
