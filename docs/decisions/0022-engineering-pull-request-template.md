@@ -8,7 +8,7 @@ Three parts of kstack ask for things in a pull request's description, each in it
 
 ## Choice
 
-- The engineering plugin ships `templates/github/pull_request_template.md`, with a `Source:` line as 0016 sets out. Its sections: before and after, how, screenshots and recordings, evidence, not verified, rules, decisions and follow-ups, and merge order. Every section is filled in, with "None" where one doesn't apply.
+- The engineering plugin ships `templates/github/pull_request_template.md`, with a `Source:` line as 0016 sets out. Its sections: before, after, how, screenshots and recordings, evidence, not verified, rules, decisions and follow-ups, and merge order. Every section is filled in, with "None" where one doesn't apply.
 - It is a default rule in `any-tech.md` (Repository), not a required one: a repo can name a reason its own template suits it better.
 - `github.md` puts it at `.github/pull_request_template.md`, one template, and says that an agent reads the file and writes in its sections, since GitHub fills the description in only in its web UI and in `gh pr create` without a body.
 - `check-github-repo.sh` reports a repo with no template in `.github/`, the root or `docs/`, or in its owner's public `.github` repository.
