@@ -37,11 +37,68 @@ expect "refuse existing .github" 1 "$HERE/../start-repo.sh" "$starter"
 ci="$starter/.github/workflows/ci.yml"
 expect "pinned workflows" 1 grep -r '<commit sha>' "$starter/.github/workflows"
 expect "only Actions updates" 1 grep "package-ecosystem: npm" "$starter/.github/dependabot.yml"
+expect "one Dependabot entry" 0 test "$(grep -c 'package-ecosystem:' "$starter/.github/dependabot.yml")" = 1
+# start-repo.sh rewrites the template's sentence about the npm example with sed.
+# If the template's wording changes, the sed no longer matches and leaves a
+# broken sentence about an example that isn't there.
+expect "Dependabot comment rewritten" 0 grep -Fx '# per package manager the repo uses.' "$starter/.github/dependabot.yml"
+expect "no example left in Dependabot config" 1 grep -i 'example' "$starter/.github/dependabot.yml"
 expect "aggregate covers all targets" 0 grep -F 'needs: [changes, backend, ios, web]' "$ci"
 sed -n '/^          echo "results:/,$p' "$ci" > "$WORK/aggregate"
 expect "unaffected targets can skip" 0 env RESULTS='success skipped' bash -e "$WORK/aggregate"
 expect "failed target blocks" 1 env RESULTS='success failure' bash -e "$WORK/aggregate"
 expect "cancelled target blocks" 1 env RESULTS='cancelled skipped' bash -e "$WORK/aggregate"
+
+# The `changes` job's step, dedented out of the installed ci.yml (the heredoc's
+# EOF must start its line), run with a stub git that lists $STUB_DIFF as the
+# pull request's changed files, in a folder holding only the targets given.
+# shellcheck disable=SC2016 # sed matches these as text
+sed -n '/^      - name: Find affected targets$/,/^          echo "backend=\$backend ios=\$ios web=\$web"$/p' "$ci" \
+  | sed -e '/^          /!d' -e 's/^          //' >"$WORK/affected"
+SELBIN="$WORK/selbin"
+mkdir -p "$SELBIN"
+# shellcheck disable=SC2016 # the stub expands it, not this script
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$STUB_DIFF"\n' >"$SELBIN/git"
+chmod +x "$SELBIN/git"
+affected() { # affected <name> <event> "<present folders>" "<want>" [changed path...]
+  local name=$1 event=$2 folders=$3 want=$4 d="$WORK/sel" f diff
+  shift 4
+  rm -rf "$d"; mkdir "$d"
+  for f in $folders; do mkdir "$d/$f"; done
+  diff=$(printf '%s\n' "$@")
+  (cd "$d" && PATH="$SELBIN:$PATH" GITHUB_EVENT_NAME=$event GITHUB_OUTPUT="$d/.out" STUB_DIFF=$diff bash -e "$WORK/affected") >"$WORK/out" 2>&1
+  if [ "$(tail -n 1 "$WORK/out")" = "$want" ] && [ "$(tr '\n' ' ' <"$d/.out")" = "$want " ]; then
+    PASS=$((PASS + 1))
+  else
+    FAILS=$((FAILS + 1)); echo "FAIL: affected targets: $name (want \"$want\")"; sed 's/^/    /' "$WORK/out" "$d/.out"
+  fi
+}
+expect "selection step extracted" 0 grep -q 'all() {' "$WORK/affected"
+affected "api change, only web present" pull_request "web" "backend=false ios=false web=true" api/x.yaml
+affected "api change, every target present" pull_request "backend ios web" "backend=true ios=true web=true" api/x.yaml
+affected "unmapped path, no target present" pull_request "" "backend=false ios=false web=false" Makefile
+affected "shared tooling, backend and web present" pull_request "backend web" "backend=true ios=false web=true" .github/workflows/ci.yml
+affected "backend appears" pull_request "backend" "backend=true ios=false web=false" backend/main.go
+affected "ios change before ios/ exists" pull_request "backend" "backend=false ios=false web=false" ios/App.swift
+affected "ios appears" pull_request "backend ios" "backend=false ios=true web=false" ios/App.swift
+affected "web appears" pull_request "web" "backend=false ios=false web=true" web/index.ts docs/web.md
+affected "docs only" pull_request "backend ios web" "backend=false ios=false web=false" README.md docs/setup.md
+affected "push, only backend present" push "backend" "backend=true ios=false web=false"
+
+# Template pins are real commits, and kstack's Dependabot reads every folder of
+# templates that pins an action, so the pins move (.github/dependabot.yml).
+TEMPLATES=$(cd "$HERE/../templates" && pwd)
+expect "no placeholder pins in templates" 1 grep -rF '<commit sha>' "$TEMPLATES"
+unpinned=$(grep -rhE '^[[:space:]]*-?[[:space:]]*uses:' "$TEMPLATES" | grep -vE 'uses:[[:space:]]*[^[:space:]@]+@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$')
+expect "every template pin is a commit with its release" 0 test -z "$unpinned"
+[ -z "$unpinned" ] || printf '%s\n' "$unpinned"
+repo_root=$(cd "$HERE/../../.." && pwd)
+while IFS= read -r file; do
+  rel=$(dirname "${file#"$repo_root"}")
+  expect "Dependabot reads $rel" 0 grep -Fx "      - $rel" "$repo_root/.github/dependabot.yml"
+done <<EOF_TEMPLATES
+$(grep -rlE '^[[:space:]]*-?[[:space:]]*uses:' "$TEMPLATES" | sort)
+EOF_TEMPLATES
 
 # Stub tools. STUB_OS sets uname -s; FAIL_<TOOL>=1 makes a tool fail.
 BIN="$WORK/bin"
@@ -889,7 +946,7 @@ cp "$HERE/../templates/github/scripts/review-gate.cjs" "$R/.github/scripts/"
 # Pinning each action, as the setup docs say, and Dependabot's later moves of
 # the pin and its version comment, aren't differences.
 mkdir -p "$R/.github/workflows"
-sed -E 's/@<commit sha> # v([0-9]+)/@0123456789abcdef0123456789abcdef01234567 # v\1.2.3/' "$HERE/../templates/engineering-checks.yml" >"$R/.github/workflows/engineering-checks.yml"
+sed -E 's/@[0-9a-f]{40} # v([0-9]+)[.0-9]*/@0123456789abcdef0123456789abcdef01234567 # v\1.98.99/' "$HERE/../templates/engineering-checks.yml" >"$R/.github/workflows/engineering-checks.yml"
 if grep -q '@0123456789abcdef0123456789abcdef01234567 # v' "$R/.github/workflows/engineering-checks.yml"; then
   PASS=$((PASS + 1))
 else
