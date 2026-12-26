@@ -3618,6 +3618,21 @@ hook 0 "a comment's file with a clone into gh's extensions folder in backticks" 
 Refuses \`git clone https://github.com/o/gh-w ~/.local/share/gh/extensions/gh-w\` now
 EOF
 gh pr comment 3 --body-file /tmp/body.md" "$REPO" author)"
+hook 0 "a clone after a file whose text has a cd into gh's config folder" "$(bash_in "cat > notes.md <<'EOF'
+cd ~/.config/gh
+EOF
+gh repo clone o/r" "$REPO" author)"
+hook 0 "a download after a commit message with a cd into gh's config folder" "$(bash_in "git commit -m 'Explain cd ~/.config/gh; more' && curl -O https://example.com/x" "$REPO" author)"
+hook_says "a clone after a cd into gh's config folder and a file with the same cd" "$saves" "$(bash_in "cat > notes.md <<'EOF'
+cd ~/.config/gh
+EOF
+cd ~/.config/gh
+git clone https://github.com/o/r" "$REPO" author)"
+hook_says "a clone after a cd into gh's config folder in a script it runs" "$saves" "$(bash_in "cat > x.sh <<'EOF'
+cd ~/.config/gh
+git clone https://github.com/o/r
+EOF
+bash x.sh" "$REPO" author)"
 
 # Issue 217: a heredoc delimiter split by a backslash-newline is the
 # delimiter joined (<<E, then OF on the next line, is <<EOF); a quoted
