@@ -5724,7 +5724,10 @@ CRED_EOF
         al_add_reason "A clone or download into gh's config or extensions folder, which are the human's. Save it in another folder."
       fi ;;
   esac
-  gh_config_note "$ws" "$gws"
+  # Beside a clone or download, a cd that is only text moves nothing.
+  w=0
+  case "$TEXT" in *clone*|*curl*|*wget*) if has_word 'cd|pushd|popd' "$ws" && gh_save_is_text "$seg"; then w=1; fi ;; esac
+  [ "$w" = 1 ] || gh_config_note "$ws" "$gws"
   # Words such as open(".github/workflows/x.yml","w") hold a path among
   # quotes and brackets: take the path-shaped part.
   for w in $(printf '%s\n' "$ws" | grep -oE -- "[^\"'(),;=\`]*\\.github[^\"'(),;=\`]*"); do
