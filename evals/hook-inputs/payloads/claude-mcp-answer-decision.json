@@ -1,0 +1,1 @@
+{"session_id":"7f3c2a1e-4b5d-4c6e-9f80-1a2b3c4d5e6f","transcript_path":"/home/dev/.claude/projects/-work-repo/7f3c2a1e-4b5d-4c6e-9f80-1a2b3c4d5e6f.jsonl","cwd":"__REPO__","permission_mode":"default","hook_event_name":"PreToolUse","tool_name":"mcp__tracker__answer_decision","tool_input":{"id":"WORK-D3","chosenOption":"A"},"tool_use_id":"toolu_01AbCdEfGhIjKlMnOpQrStUz"}

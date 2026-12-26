@@ -6037,6 +6037,11 @@ if [ -n "$MCP_TOOL" ]; then
     *enable_auto_merge*|*auto_merge*)
       al_add_reason "Auto-merge skips the merge gate. Merge with gh pr merge <number> once the gate passes."
       ;;
+    # Matched on the ending, since each client names the server its own way.
+    # reopen_decision passes: it is how the loop asks back (issue 227).
+    *answer_decision)
+      al_add_reason "Only the decider answers a decision. Ask them to answer it in the tracker, naming its display ID, and carry on with what it doesn't block (DECISIONS.md: Raising it)."
+      ;;
   esac
   if [ "$IS_REVIEWER" = 1 ]; then
     case "$MCP_TOOL" in

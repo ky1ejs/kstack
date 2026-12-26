@@ -1659,6 +1659,23 @@ hook 2 "cursor shell push to main" "$(jq -cn --arg d "$REPO" '{hook_event_name:"
 hook 2 "cursor read .env" "$(jq -cn --arg d "$REPO" --arg p "$REPO/.env" '{hook_event_name:"beforeReadFile", file_path:$p, cwd:$d}')" --cursor
 hook 0 "cursor MCP call with string input" "$(jq -cn --arg d "$REPO" '{hook_event_name:"beforeMCPExecution", tool_name:"search", tool_input:"{\"q\":\"x\"}", cwd:$d}')" --cursor
 
+# Issue 227: only the decider answers a decision, whatever the MCP server is
+# called. The rest of the decision tools are the loop's.
+mcp_in() { # <event> <tool> [agent type]
+  jq -cn --arg d "$REPO" --arg e "$1" --arg t "$2" --arg a "${3:-}" \
+    '{hook_event_name:$e, tool_name:$t, cwd:$d, tool_input:{id:"X-D1", chosenOption:"A"}} + (if $a != "" then {agent_type:$a} else {} end)'
+}
+decider="Only the decider answers a decision. Ask them to answer it in the tracker"
+hook_says "MCP answer to a decision" "$decider" "$(mcp_in PreToolUse mcp__Orca__answer_decision)"
+hook_says "MCP answer to a decision, server named by the client" "$decider" "$(mcp_in PreToolUse mcp__claude_ai_Orca__answer_decision)"
+hook_says "author's MCP answer to a decision" "$decider" "$(mcp_in PreToolUse mcp__Orca__answer_decision author)"
+hook 2 "cursor preToolUse answer to a decision" "$(mcp_in preToolUse MCP:answer_decision)" --cursor
+hook 2 "cursor beforeMCPExecution answer to a decision" "$(mcp_in beforeMCPExecution answer_decision)" --cursor
+hook 0 "no loop run: MCP answer to a decision" "$(mcp_in PreToolUse mcp__Orca__answer_decision | jq -c --arg d "$WORK/plain" '.cwd=$d')"
+for t in create_decision get_decision get_decisions list_decisions update_decision cancel_decision reopen_decision acknowledge_decision; do
+  hook 0 "MCP $t" "$(mcp_in PreToolUse "mcp__Orca__$t")"
+done
+
 out=$(jq -cn --arg d "$REPO" '{hook_event_name:"beforeShellExecution", command:"git push origin main", cwd:$d}' | "$HARNESS/hard-stops.sh" --cursor 2>/dev/null)
 if [ "$(printf '%s' "$out" | jq -r .permission)" = deny ]; then ok; else bad "cursor deny JSON" "$out"; fi
 out=$(jq -cn --arg d "$REPO" '{hook_event_name:"beforeShellExecution", command:"ls", cwd:$d}' | "$HARNESS/hard-stops.sh" --cursor 2>/dev/null)
