@@ -5299,6 +5299,8 @@ own_clone() {
   [ "$GIT_ENV" = 0 ] || return 1
   # A work tree set in the same command isn't in the clone's config yet.
   printf '%s\n' "$CMD" | grep -Eqi 'core\.worktree|GIT_INDEX_FILE' && return 1
+  # Without its .git, git finds the loop's repo above the clone.
+  printf '%s\n' "$CMD" | grep -Eq "(^|[^[:alnum:]_-])(rm|mv)[[:space:]][^;&|]*[[:space:]/\"']\.git/?([[:space:]\"';&|)]|\$)" && return 1
   dir=$(git_c_folder "$1") || return 1
   case "$dir" in *'$'*|*'*'*|*'?'*|*'['*|*'{'*) return 1 ;; /*) ;; *) return 1 ;; esac
   top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || return 1

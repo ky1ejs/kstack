@@ -13,7 +13,7 @@ Two hook rules left agents with work they couldn't finish (issue 226, from an ag
 
 - The hard stops let the cold reviewer run `checkout`, `switch`, `restore`, `reset`, `commit` and `stash` in its own clone: `git -C <full path>`, where git itself says the work tree is under `<run-dir>/work/` and holds its own `.git` folder. Everything else stays refused: a push from anywhere, a relative or built path, a `cd` instead of `-C`, a linked worktree, `--git-dir`, `--work-tree` and the variables like them, a clone whose `core.worktree` points elsewhere, a clone that isn't there yet, and one outside the run's `work/` folder.
 - `git worktree remove` passes for a worktree of the loop's repo that sits inside one of the loop's own (prefixed) worktrees. The cold reviewer, which makes no worktrees, stays refused.
-- `LOOP.md` says a refused command ends there: the agent runs the command the refusal names, if any, or else stops and reports it.
+- `LOOP.md` says a refused command ends there: the agent runs the command the refusal names, if any, or else stops and reports it. `REVIEW.md` gives the cold reviewer the same rule, since it doesn't read `LOOP.md`: it may also leave the check out and say so in its summary.
 
 ## Reason
 
@@ -25,7 +25,7 @@ Two hook rules left agents with work they couldn't finish (issue 226, from an ag
 ## Trade-offs
 
 - The hook can't tell one reviewer's clone from another's, or from any other clone under `work/`, which is the run's scratch space.
-- The check reads the clone as it is before the command runs, so a command that swaps the folder for a link and then checks out in it gets past. The hook is best-effort (0054), and the loop's branches on the host are still out of reach.
+- The check reads the clone as it is before the command runs, so a command that swaps the folder for a link, or empties it, and then checks out in it gets past. The one form refused is removing or moving the clone's `.git` in the same command, after which git would find the loop's repo above it. The hook is best-effort (0054), and the loop's branches on the host are still out of reach.
 - A reviewer with a clone in a temp folder, against `LOOP.md`, is still refused.
 
 ## What would reopen it
