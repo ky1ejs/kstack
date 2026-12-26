@@ -3,12 +3,12 @@
 # target on a push to the default branch. See any-tech.md in the engineering
 # rules (CI) and github.md (GitHub Actions).
 #
-# Copy to .github/workflows/ci.yml, then:
-#   - Replace the targets (backend, ios, web) and their paths with the repo's own,
-#     in the `changes` job, its outputs and the target jobs.
-#   - Replace each target job's steps with the repo's setup, build and test
-#     scripts. Add each target's dead code job the same way, run when the
-#     target or anything that uses it is affected.
+# Copy to .github/workflows/ci.yml, with templates/github/scripts/affected.sh
+# as .github/scripts/affected.sh and templates/github/targets.json as
+# .github/targets.json. Then:
+#   - Name the repo's targets in .github/targets.json: each one's paths,
+#     runner, test command and dead code command. affected.sh's header has the
+#     format. This file names no target, so adding one changes no workflow.
 #   - Require the `ci` job in the default branch's ruleset in place of the
 #     target jobs. A target job that didn't run counts as passing; `ci` fails
 #     when one failed. Also require any check that runs outside this workflow,
@@ -16,7 +16,7 @@
 #     before it finishes.
 #
 # If the build tool already knows the dependency graph (Nx, Turborepo, Bazel),
-# use its affected command in place of the path map below.
+# use its affected command in place of the map.
 
 name: CI
 
@@ -34,9 +34,7 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     outputs:
-      backend: ${{ steps.affected.outputs.backend }}
-      ios: ${{ steps.affected.outputs.ios }}
-      web: ${{ steps.affected.outputs.web }}
+      targets: ${{ steps.affected.outputs.targets }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,90 +42,58 @@ jobs:
           # parent is the base branch; depth 2 brings that parent.
           fetch-depth: 2
           persist-credentials: false
+      # Fails while a tracked path is in no target, so new code can't sit
+      # where nothing tests it, and while the labels are behind the map.
+      - name: Every path belongs to a target
+        run: git -c core.quotePath=false ls-files | .github/scripts/affected.sh --check
       - name: Find affected targets
         id: affected
         run: |
-          backend=false; ios=false; web=false
-          all() { backend=true; ios=true; web=true; }
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             # --no-renames lists a moved file's old path as well as its new one,
             # so moving a file out of a target still runs that target.
-            files=$(git diff --name-only --no-renames HEAD^1 HEAD) || { echo "can't diff against the base branch"; exit 1; }
+            files=$(git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD) || { echo "can't diff against the base branch"; exit 1; }
+            targets=$(printf '%s\n' "$files" | .github/scripts/affected.sh)
           else
             # A push to the default branch tests everything, so a dependency
-            # the map below misses shows up on the next merge.
-            files=""
-            all
+            # the map misses shows up on the next merge.
+            targets=$(.github/scripts/affected.sh --all)
           fi
-          while IFS= read -r f; do
-            [ -n "$f" ] || continue
-            case "$f" in
-              # The API schema: every side is generated from it, so a change
-              # tests the backend and every client.
-              api/*) all ;;
-              # Shared by every target: CI, build scripts, toolchain pins.
-              .github/*|scripts/*|.tool-versions|.node-version) all ;;
-              backend/*) backend=true ;;
-              ios/*) ios=true ;;
-              web/*) web=true ;;
-              # Documentation alone runs nothing.
-              *.md|docs/*) ;;
-              # A path the map doesn't name runs everything: a missed
-              # dependency then costs runner time, not a broken merge.
-              *) all ;;
-            esac
-          done <<EOF
-          $files
-          EOF
-          # A new repo can add targets one at a time. Once present, each needs its test script.
-          [ -d backend ] || backend=false
-          [ -d ios ] || ios=false
-          [ -d web ] || web=false
-          {
-            echo "backend=$backend"
-            echo "ios=$ios"
-            echo "web=$web"
-          } >>"$GITHUB_OUTPUT"
-          echo "backend=$backend ios=$ios web=$web"
+          [ -n "$targets" ] || { echo "affected.sh printed no targets list"; exit 1; }
+          echo "targets=$targets" >>"$GITHUB_OUTPUT"
+          echo "targets: $targets"
 
-  backend:
+  # One job per affected target, named after it. An empty matrix is an error,
+  # so the job is skipped when nothing is affected.
+  target:
     needs: changes
-    if: needs.changes.outputs.backend == 'true'
-    runs-on: ubuntu-latest
+    if: needs.changes.outputs.targets != '[]'
+    name: ${{ matrix.target.name }}
+    runs-on: ${{ matrix.target.runs-on }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.changes.outputs.targets) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The backend's code is generated from the schema in the build, or
-      # committed and checked here by regenerating and failing on a diff.
-      - run: scripts/test-backend.sh
-
-  ios:
-    needs: changes
-    if: needs.changes.outputs.ios == 'true'
-    # Replace with the macOS runner the repo's build uses.
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: scripts/test-ios.sh
-
-  web:
-    needs: changes
-    if: needs.changes.outputs.web == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: scripts/test-web.sh
+      # The commands come from the map through the environment, never pasted
+      # into the script, and are the ones a person or agent runs locally.
+      - name: Set up, build and test
+        env:
+          COMMAND: ${{ matrix.target.test }}
+        run: bash -euo pipefail -c "$COMMAND"
+      - name: Dead code
+        env:
+          COMMAND: ${{ matrix.target.dead-code }}
+        run: bash -euo pipefail -c "$COMMAND"
 
   # The one required check. It always runs, and passes only when every job it
   # needs passed or was skipped.
   ci:
     if: always()
-    needs: [changes, backend, ios, web]
+    needs: [changes, target]
     runs-on: ubuntu-latest
     steps:
       - name: Every affected target passed
