@@ -3213,25 +3213,39 @@ ticks_as_subst() {
 # that ends in a backslash goes on in the next, so gh pr create \ then
 # --body "$(cat <<'EOF' on the next line reads as gh's. Nothing is cut when
 # what is left shows that cat may not be the cat binary (cat_may_run: cat()
-# { bash; }, PATH=...), as gh_args_cut reads it, or when the text holds a
-# process substitution, <( ) or >( ), whose cat output may go to a command
-# that runs it, or a \' after a $', which this walk doesn't read as
-# gh_args_cut does (inside $'...' it doesn't end the quote), so a body line
-# such as G=gh; $G secret set X there is still read as code (PR 223 review,
-# round 4).
+# { bash; }, PATH=...), as gh_args_cut reads it, or when the text holds a \'
+# after a $', which this walk doesn't read as gh_args_cut does (inside
+# $'...' it doesn't end the quote), so a body line such as G=gh; $G secret
+# set X there is still read as code (PR 223 review, round 4). Where the text
+# left still holds a process substitution, <( ) or >( ), cat's output may go
+# to a command that runs it (bash <(cat <<'EOF', exec > >(bash)), so only a
+# $(cat ...) given to git commit, git tag or gh is cut. One that only a cut
+# body or a commit message names (diff <(a) <(b)) doesn't count (issue 247),
+# unless a word of the command names a shell, source, eval or xargs, which
+# may run that body from a variable or a file. A body that holds both one
+# and a << is always kept: this walk reads lines, not quotes, so its cat
+# <<'EOF' line may be only text in a quoted word, and the lines after it
+# commands.
 cat_bodies_cut() {
   local in out
   in=$(cat)
-  case "$in" in *'<('*|*'>('*|*"\$'"*"\\'"*) printf '%s\n' "$in"; return ;; esac
+  case "$in" in *"\$'"*"\\'"*) printf '%s\n' "$in"; return ;; esac
   out=$(printf '%s\n' "$in" | cat_bodies_awk)
+  case "$in" in *'<('*|*'>('*)
+    # shellcheck disable=SC2016 # awk condition, not shell
+    case "$(sent_words_cut "$out")$(scan_text; scan_lines '$1 == "W" && substr($4, 2) ~ /^((.*\/)?(ba|z|da|k)?sh|source|[.]|eval|xargs)$/ { print "<("; exit }')" in
+      *'<('*|*'>('*) out=$(printf '%s\n' "$in" | cat_bodies_awk 1) ;;
+    esac ;;
+  esac
   if cat_may_run "$out"; then printf '%s\n' "$in"; else printf '%s\n' "$out"; fi
 }
-# cat_bodies_awk: stdin with cat_bodies_cut's bodies cut, whatever cat is.
+# cat_bodies_awk [1]: stdin with cat_bodies_cut's bodies cut, whatever cat
+# is. With 1, only those of a $(cat ...) given to git commit, git tag or gh.
 # shellcheck disable=SC2016 # awk program, not shell
 cat_bodies_awk() {
-  LC_ALL=C awk "$WORD_AWK"'
+  LC_ALL=C awk -v sent="${1:-0}" "$WORD_AWK"'
     function data(pre,   n, w, k, sh) {
-      if (pre !~ /[$][(][ \t]*$/) return 1
+      if (pre !~ /[$][(][ \t]*$/) return !sent
       sub(/["]?[$][(][ \t]*$/, "", pre)
       if (match(pre, /.*[;&|(`]/)) pre = substr(pre, RLENGTH + 1)
       gsub(/^[ \t]+|[ \t]+$/, "", pre)
@@ -3241,14 +3255,21 @@ cat_bodies_awk() {
         if (shellw(w[k])) sh = 1
         else if (sh && k == n && w[k] ~ /^-[A-Za-z]*c$/) return 0
       }
+      if (sent) return pre ~ /^(gh|git([ \t]+-[Cc][ \t]+[^ \t]+)*[ \t]+(commit|tag))[ \t]/
       return 1
     }
-    d != "" { t = $0; if (dash) sub(/^\t+/, "", t); if (t == d) { d = ""; print } else if (uq && $0 ~ /[$][(]|`|[$][{][ \t\n|]/) print; next }
+    d != "" {
+      t = $0; if (dash) sub(/^\t+/, "", t)
+      if (t == d) { if (bd ~ /[<>][(]/ && bd ~ /<</) printf "%s", bd; else printf "%s", run; d = ""; print; next }
+      bd = bd $0 "\n"; if (uq && $0 ~ /[$][(]|`|[$][{][ \t\n|]/) run = run $0 "\n"
+      next
+    }
     { print; ln = $0; t = $0; nb = 0; while (sub(/\\$/, "", t)) nb++ }
     match($0, /(^|[^A-Za-z0-9_.\/-])cat([ \t]+-[^ \t<]*)*[ \t]*<<-?[ \t]*(\047[A-Za-z0-9_.-]+\047|"[A-Za-z0-9_.-]+"|\\[A-Za-z0-9_.-]+|[A-Za-z0-9_.-]+)[ \t]*$/) && data(cont substr($0, 1, RSTART - (substr($0, RSTART, 1) == "c" ? 1 : 0))) {
-      d = $0; sub(/^.*<</, "", d); dash = (d ~ /^-/); sub(/^-?[ \t]*/, "", d); sub(/[ \t]*$/, "", d); uq = (d !~ /["\047\\]/); gsub(/["\047\\]/, "", d)
+      d = $0; sub(/^.*<</, "", d); dash = (d ~ /^-/); sub(/^-?[ \t]*/, "", d); sub(/[ \t]*$/, "", d); uq = (d !~ /["\047\\]/); gsub(/["\047\\]/, "", d); bd = run = ""
     }
-    { cont = (nb % 2) ? cont substr(ln, 1, length(ln) - 1) " " : "" }'
+    { cont = (nb % 2) ? cont substr(ln, 1, length(ln) - 1) " " : "" }
+    END { if (d != "") printf "%s", bd }'
 }
 
 # API_HIDDEN: api_get_hidden found that a call read as a GET may be a write.
@@ -3618,12 +3639,59 @@ gh_args_cut() {
 # the lines (ca\, a newline, then t() { ...; } defines cat, PR 223 review,
 # round 3), but only after an odd run of backslashes, since \\ is a
 # backslash the shell keeps (echo ca\\, a newline, then cat() { ...; }
-# defines cat, round 4).
+# defines cat, round 4). Text that shows one of these is read again without
+# what git commit, git tag and gh only send, so a commit message that names
+# PATH= doesn't count (issue 247).
 cat_may_run() {
+  cat_shadowed "$1" || return 1
+  local t
+  t=$(sent_words_cut "$TEXT")
+  local TEXT=$t SCAN="" SCANNED=0
+  scan_text || return 0
+  cat_shadowed "$(sent_words_cut "$1")"
+}
+# cat_shadowed <text>: cat_may_run's reading of the text and of TEXT's words.
+cat_shadowed() {
   # shellcheck disable=SC2016 # a regex, not shell
   { printf '%s\n' "$1" | LC_ALL=C awk '{ s = s $0 "\n" } END {
       while (match(s, /\\+\n/)) { r = RLENGTH - 1; o = o substr(s, 1, RSTART - 1) substr(s, RSTART, r - r % 2) (r % 2 ? "" : "\n"); s = substr(s, RSTART + RLENGTH) }
       printf "%s", o s }' | tr -d "\"'\\\\"; scan_cmd_words; } | grep -Eq '(^|[^A-Za-z0-9_.-])([^[:space:];&|()<>`]*/)?cat[[:space:]]*[(][[:space:]]*[)]|(^|[^A-Za-z0-9_])function[[:space:]]+([^[:space:];&|()<>`]*/)?cat([^A-Za-z0-9_.-]|$)|(^|[^A-Za-z0-9_])alias[[:space:]](.*[[:space:]])?([^[:space:]=]*/)?cat=|(^|[^A-Za-z0-9_${])(PATH|BASH_CMDS)(\[[^]]*\])?[+]?=|(^|[^A-Za-z0-9_${])(export|declare|typeset|readonly|local)[[:space:]].*(^|[^A-Za-z0-9_${])PATH([^A-Za-z0-9_]|$)|(^|[[:space:];&|(])(hash[[:space:]].*-[A-Za-z]*p|enable[[:space:]].*-[A-Za-z]*f)'
+}
+
+# sent_words_cut <text>: the text with each quoted word and quoted heredoc
+# body of a git commit, git tag or gh command, which only sends them, cut to
+# a space, unless the shell runs part of a word ($( ), ${ } or backticks)
+# that is more than one "$(cat <<'EOF' ...)", which only prints its body.
+# Any other command may use its words as code (eval, export, env) or write
+# them to a file the shell then reads (echo), so its words stay. The text
+# whole when the scan fails, or when it defines a git or gh function or
+# alias.
+# shellcheck disable=SC2016 # awk program, not shell
+sent_words_cut() {
+  local TEXT=$1 SCAN="" SCANNED=0
+  if printf '%s\n' "$1" | tr -d "\"'\\\\" | grep -Eq '(^|[^A-Za-z0-9_.-])(git|gh)[[:space:]]*[(]|(^|[^A-Za-z0-9_])(function[[:space:]]+(git|gh)([^A-Za-z0-9_.-]|$)|alias[[:space:]](.*[[:space:]])?(git|gh)=)' || ! scan_text; then
+    printf '%s\n' "$1"; return
+  fi
+  cut_spans "$(scan_lines '
+      # printed: the word (as esc writes it) is a $(cat <<\047EOF\047 ...) alone.
+      function printed(v,   d, k) {
+        if (!match(v, /^[$][(]cat[ ]*<<[ ]*(\047[A-Za-z0-9_.-]+\047|"[A-Za-z0-9_.-]+")\\n/)) return 0
+        d = substr(v, 1, RLENGTH - 2); sub(/^.*<<[ ]*/, "", d); gsub(/["\047]/, "", d); d = "\\n" d "\\n"
+        v = substr(v, RLENGTH - 1); k = index(v, d)
+        return k && substr(v, k + length(d)) == ")"
+      }
+      # st: 0 before the command word, 1 after git, 2 at the value of its -C
+      # or -c, 3 in words it only sends, 4 in any other command.
+      $1 == "W" {
+        v = substr($4, 2); t = st[$2]; run = (substr($3, 1, 1) == "1" && v ~ /[$][({]|`/ && !printed(v))
+        if (t == 0 && !(v == "" || v ~ /^(!|[{]|if|then|else|elif|do|while|until)$/ || v ~ /^[A-Za-z_][A-Za-z0-9_]*[+]?=/)) st[$2] = (v == "git") ? 1 : (v == "gh") ? 3 : 4
+        else if (t == 1) st[$2] = (v ~ /^-[Cc]$/) ? 2 : (v ~ /^(commit|tag)$/) ? 3 : 4
+        else if (t == 2) st[$2] = 1
+      }
+      $1 == "Q" && t == 3 && !run { print $3, $4 }
+      $1 == "X" { x[$2] = 1 }
+      $1 == "B" { b[++nb] = $0 }
+      END { for (k = 1; k <= nb; k++) { split(b[k], f, "\t"); if (st[f[2]] == 3 && !x[f[2]]) print f[3], f[4] - 1 } }' | sort -n -k1,1)"
 }
 
 # nested_bodies <spans>: the spans, sorted, with each "S <start> <end>"
