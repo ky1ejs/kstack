@@ -1519,6 +1519,61 @@ hook_says "reviewer writes a file with a cat from another PATH" "$t229_git" "$(b
 cat > /tmp/f <<'EOF'
 git checkout main
 EOF" "$REPO" cold-reviewer)"
+# A git hook, git's config or an external diff command is run by a git command
+# beside it (PR 254 review).
+for t229 in "cat > .git/hooks/pre-commit" "H=.git/hooks; tee \"\$H/pre-commit\"" "cd .git/hooks && cat > pre-commit" "cat > .husky/pre-commit" "cat >> .git/config"; do
+  hook_says "a file git runs, then a commit: $t229" "Push to main" "$(bash_in "$t229 <<'EOF'
+git push origin main
+EOF
+git commit -m x" "$REPO" author)"
+done
+hook_says "a file that GIT_EXTERNAL_DIFF then runs" "Push to main" "$(bash_in "cat > /tmp/f.sh <<'EOF'
+git push origin main
+EOF
+GIT_EXTERNAL_DIFF=/tmp/f.sh git diff" "$REPO" author)"
+hook 0 "a file about a push, then a commit" "$(bash_in "mkdir -p docs && cat > docs/hooks.md <<'EOF'
+git push origin main
+EOF
+git add docs && git commit -m x" "$REPO" author)"
+# A backslash at the end of an unquoted heredoc's line joins the delimiter to
+# it, so the second heredoc is only text and what follows runs.
+for t229 in "foo" "ls "; do
+  hook_says "reviewer hides git checkout after a joined delimiter: $t229" "$t229_git" "$(bash_in "cat > /tmp/f <<EOF
+$t229\\
+EOF
+cat > /tmp/g <<EOF2
+EOF
+git checkout main
+EOF2" "$REPO" cold-reviewer)"
+done
+# Quoted words of a command that doesn't run them aren't git commands, unless
+# something in the command may run them.
+t229_reply="gh api -X POST repos/o/r/pulls/3/comments/1/replies"
+for c229 in "$t229_reply -f body=\"\$(cat <<'EOF'
+git checkout -- a.txt was refused; so was
+git clone https://github.com/o/r
+EOF
+)\" --jq .id" "$t229_reply -f body='Refused: \`git checkout main\`; git clone x'" \
+  "echo 'The hook refused git checkout -- a.txt' > /tmp/s.md" "printf '%s\\n' 'a; git push' >> /tmp/s.md" \
+  "cd /tmp && grep -n 'git checkout main' README.md | head -5" "git status; echo \"then; git checkout main\"" \
+  "$t229_reply -H \"X-At: \$(date)\" --input - <<'EOF'
+{\"body\": \"refused:
+git checkout main\"}
+EOF"; do
+  hook 0 "reviewer quotes git commands: $c229" "$(bash_in "$c229" "$REPO" cold-reviewer)"
+done
+for c229 in "bash -c 'git checkout main'" "sh -c 'cd x; git checkout main'" "eval 'git checkout main'" "echo main | xargs git checkout" \
+  "env A=1 git checkout main" "sudo git checkout main" "echo \"\$(git checkout main)\"" "$t229_reply -f body=\"\$(git checkout main)\"" \
+  "$t229_reply -f body=\"\`git checkout main\`\"" "echo 'git checkout main' | bash" "echo 'git checkout main' > /tmp/f; bash /tmp/f" \
+  "echo 'git checkout main' > .git/hooks/post-commit; git status" "echo 'x' && git checkout 'main'" "GH_EDITOR='nice git checkout main' gh pr comment 3 --editor" \
+  "printf 'git checkout main' | tee >(sh)" "gh config set pager 'nice git checkout main'" "$t229_reply -f body=\"\$(cat <<EOF
+\$(git checkout main)
+EOF
+)\""; do
+  hook_says "reviewer runs git checkout: $c229" "$t229_git" "$(bash_in "$c229" "$REPO" cold-reviewer)"
+done
+hook 2 "reviewer clones with gh into the loop's repo, in quotes" "$(bash_in "gh repo clone \"o/r\" \"$REPO/x\"" "$REPO" cold-reviewer)"
+hook 0 "reviewer clones with gh into a scratch folder, in quotes" "$(bash_in "gh repo clone \"o/r\" \"/tmp/scratch/r\"" "$REPO" cold-reviewer)"
 hook 2 "reviewer approves with -f event" "$(bash_in 'gh api -X POST repos/o/r/pulls/3/reviews -f event=APPROVE -f body=ok' "$REPO" cold-reviewer)"
 printf '{"event": "APPROVE", "body": "ok"}' > "$WORK/approve.json"
 hook 2 "reviewer approves from a file" "$(bash_in "gh api -X POST repos/o/r/pulls/3/reviews --input $WORK/approve.json" "$REPO" cold-reviewer)"
