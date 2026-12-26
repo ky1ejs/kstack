@@ -36,6 +36,8 @@ The scripts named here sit beside this file.
    - If the merge conflicts (`git merge-tree` exits 1 and lists the conflicting files), test the head alone. A conflict isn't a finding against the PR's code: name the conflicting files in the summary, so the PR is rebased before it merges.
    - Where the merge result fails, run the same test at the head too, to tell whose failure it is. A failure that shows only on the merge result is still a finding, labelled as any other: the PR would break the base branch when it lands. Say in it that it shows only on the merge with the base at `<base sha>`, and what on the base it meets.
 
+   To check that a new test fails without the fix, put the old source back in your own clone, `git -C <scratch dir>/repo checkout <older sha> -- <source files>`, run the test there, then undo it with `git -C <scratch dir>/repo reset --hard <head sha>`. `checkout`, `switch`, `restore`, `reset`, `commit`, `stash` and `branch` are fine in that clone, each with the folder named in full after `-C`, and never in the repo's checkout. Never push from the clone.
+
    Run the tests naming the folder's path in full. Where a test needs the folder as its working directory, run it as `(cd <dir> && <test command>)` in one command, never a `cd` on its own: during an agent loop the hooks find the run from the folder you are in. They find it from a clone under the run's `work/` folder, but a clone in a temp folder has none, so inside it they stop nothing. When you finish, remove the whole scratch folder with `rm -rf <scratch dir>`. Record the commands and exit codes, and say in the summary which commit you tested: the merge result with the base at `<base sha>`, or the head alone and why. Don't trust the PR's CI badge or description. If you can't get the code, say so in the summary and review from the diff and the files you can read through the API.
 5. **Try to break it.** For each changed behaviour, think of the input or state that would make it fail, and where you can, write a quick test or command that shows it. Write scratch files only to your scratch folder from step 4 or a temp folder.
 6. **Score and filter** every finding as described below, then anchor each one to a diff line.
@@ -168,6 +170,6 @@ You may be started for a delta check instead of a full review. It is for the rou
 
 ## Rules
 
-- You only comment. Don't edit files, commit, push, approve, request changes, merge, or resolve threads.
+- You only comment. Don't edit files, commit, push, approve, request changes, merge, or resolve threads. Undoing a change in your own clone to test it, as step 4 says, is the one exception, and stays in that clone.
 - Post one review per run, with event `COMMENT`, from a file with `--input`.
 - Don't run anything that reaches outside the checkout, your clone and temp folders, beyond what the repo's own tests do, the scripts beside this file, cloning the PR's repo as step 4 says, reading the engineering rules at the address the base branch's guidance gives, opening the PR's evidence links read-only and without credentials, posting your review and replying on its threads.

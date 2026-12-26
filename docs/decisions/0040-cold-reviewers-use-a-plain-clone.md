@@ -2,7 +2,7 @@
 
 Date: 2026-12-19
 
-Its clone command is superseded by [0049](0049-cold-reviewers-clone-with-git.md): a reviewer clones with `git clone --branch <head>` and falls back to `gh repo clone` where git has no credentials. The rest of 0040 stands.
+Its clone command is superseded by [0049](0049-cold-reviewers-clone-with-git.md): a reviewer clones with `git clone --branch <head>` and falls back to `gh repo clone` where git has no credentials. The rest of 0040 stands, but for the hook refusing a reviewer every checkout and the worktree rule kept as it was: see [0057](0057-agent-loop-local-git-in-the-reviewers-clone.md).
 
 ## Context
 
