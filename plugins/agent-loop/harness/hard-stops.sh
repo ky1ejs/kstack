@@ -5419,7 +5419,8 @@ CRED_EOF
       if [ "$skip" = 1 ]; then skip=0; continue; fi
       case "$w" in -C|-c|--git-dir|--work-tree) skip=1 ;; -*) ;; *) sub=$w; break ;; esac
     done
-    has_word push "$ws" && check_push "$seg"
+    # git stash push sends nothing.
+    [ "$sub" != stash ] && has_word push "$ws" && check_push "$seg"
     [ "$sub" = commit ] && has_word --allow-empty "$ws" && check_empty_commit "$ws"
     case " $seg " in
       *" worktree remove "*)
