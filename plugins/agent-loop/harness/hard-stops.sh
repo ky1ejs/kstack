@@ -5022,6 +5022,9 @@ check_run_state() {
 WRITE_WORDS_RE='rm|rmdir|mv|cp|tee|truncate|ln|chmod|chown|install|dd|unlink|rsync|tar|unzip|cpio|patch|sed|awk|perl|ruby|node|python[0-9.]*|find|checkout|restore|apply'
 # git subcommands the cold reviewer may not run in the loop's repo.
 REVIEWER_GIT_RE='commit|merge|rebase|reset|revert|cherry-pick|tag|am|apply|stash|push|switch|checkout|restore|rm|mv|clean|update-ref|symbolic-ref'
+# The ones that stay local, which it may run in its own clone (own_clone), to
+# check that a test fails without the fix.
+REVIEWER_CLONE_GIT_RE='commit|reset|stash|switch|checkout|restore'
 
 # redirects_are_safe: every > in the command writes to a plain path that is
 # no protected file, gate file or workflow, or duplicates a descriptor
@@ -5267,6 +5270,74 @@ check_reviewer_places() {
   fi
 }
 
+# git_c_folder <words>: the folder a git command's -C options name, as it
+# writes them (a relative one after a full path is read from it), or nothing.
+# Fails when the command names its repo with --git-dir or --work-tree.
+git_c_folder() {
+  local w after=0 prev="" dir=""
+  for w in $1; do
+    if [ "$after" = 0 ]; then case "$w" in git|*/git) after=1 ;; esac; continue; fi
+    case "$prev" in
+      -C) case "$w" in /*) dir=$w ;; *) dir="${dir:+$dir/}$w" ;; esac; prev=""; continue ;;
+      -c) prev=""; continue ;;
+    esac
+    case "$w" in
+      --git-dir|--git-dir=*|--work-tree|--work-tree=*) return 1 ;;
+      -*) prev=$w ;;
+      *) break ;;
+    esac
+  done
+  printf '%s\n' "$dir"
+}
+
+# own_clone <words>: the git command names, with -C and a full path, a plain
+# clone in the run's work/ folder: its work tree and its own .git folder are
+# both there, so nothing it changes locally is the loop's. git reads the path
+# itself, so a link in it counts as where it leads.
+own_clone() {
+  local dir top work
+  [ "$GIT_ENV" = 0 ] || return 1
+  # A work tree set in the same command isn't in the clone's config yet.
+  printf '%s\n' "$CMD" | grep -Eqi 'core\.worktree|GIT_INDEX_FILE' && return 1
+  # Without its .git, git finds the loop's repo above the clone.
+  printf '%s\n' "$CMD" | grep -Eq "(^|[^[:alnum:]_-])(rm|mv)[[:space:]][^;&|]*[[:space:]/\"']\.git/?([[:space:]\"';&|)]|\$)" && return 1
+  dir=$(git_c_folder "$1") || return 1
+  case "$dir" in *'$'*|*'*'*|*'?'*|*'['*|*'{'*) return 1 ;; /*) ;; *) return 1 ;; esac
+  top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || return 1
+  work=$(cd -P "$AL_RUN_DIR/work" 2>/dev/null && pwd -P) || return 1
+  case "$top" in "$work"/*) ;; *) return 1 ;; esac
+  [ -d "$top/.git" ] && [ ! -L "$top/.git" ]
+}
+
+# in_loop_worktree <path> <words>: the path, as git worktree remove takes it,
+# is a worktree of the loop's repo inside one of the loop's own (a folder with
+# its prefix), such as an author's scratch checkout. The loop owns everything
+# there. The main checkout, git's first in the list, never counts as the
+# loop's own.
+in_loop_worktree() {
+  local p=$1 dir trees t inside=0 listed=0
+  case "$p" in
+    *'$'*|*'*'*|*'?'*|*'['*|*'{'*|\~*) return 1 ;;
+    /*) ;;
+    *)
+      dir=$(git_c_folder "$2") || return 1
+      case "$dir" in
+        *'$'*|*'*'*|*'?'*|*'['*|*'{'*|\~*) return 1 ;;
+        /*) p="$dir/$p" ;;
+        *) [ "$MOVES" = 0 ] || return 1; p="$CWD/${dir:+$dir/}$p" ;;
+      esac ;;
+  esac
+  p=$(cd -P "$p" 2>/dev/null && pwd -P) || return 1
+  trees=$(git -C "$COMMON" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p' | sed 1d)
+  while IFS= read -r t; do
+    [ "$t" = "$p" ] && listed=1
+    case "${t##*/}" in "$WORKTREE_PREFIX"*) case "$p" in "$t"/*) inside=1 ;; esac ;; esac
+  done <<TREES_EOF
+$trees
+TREES_EOF
+  [ "$listed" = 1 ] && [ "$inside" = 1 ]
+}
+
 check_segment() {
   local seg=$1 ws w a sub="" skip=0 after=0 protected=0 holds=0 gseg gws
   check_time
@@ -5348,18 +5419,26 @@ CRED_EOF
       if [ "$skip" = 1 ]; then skip=0; continue; fi
       case "$w" in -C|-c|--git-dir|--work-tree) skip=1 ;; -*) ;; *) sub=$w; break ;; esac
     done
-    has_word push "$ws" && check_push "$seg"
+    # git stash push sends nothing.
+    [ "$sub" != stash ] && has_word push "$ws" && check_push "$seg"
     [ "$sub" = commit ] && has_word --allow-empty "$ws" && check_empty_commit "$ws"
     case " $seg " in
       *" worktree remove "*)
         w=$(printf '%s\n' "$seg" | sed -E 's/.* worktree remove //' | tr ' ' '\n' | grep -v '^-' | head -n 1)
         case "$(basename "${w:-.}")" in
           "$WORKTREE_PREFIX"*) ;;
-          *) al_add_reason "Removing worktree ${w:-?}, which the loop didn't create (its folder lacks the $WORKTREE_PREFIX prefix)." ;;
+          *)
+            if [ "$IS_REVIEWER" = 1 ] || ! in_loop_worktree "$w" "$ws"; then
+              al_add_reason "Removing worktree ${w:-?}, which the loop didn't create (its folder lacks the $WORKTREE_PREFIX prefix, and the hard stops can't see it inside one of the loop's own worktrees)."
+            fi ;;
         esac ;;
     esac
     if [ "$IS_REVIEWER" = 1 ] && [ -n "$sub" ] && has_word "$REVIEWER_GIT_RE" "$sub"; then
-      al_add_reason "The cold reviewer only comments: git $sub can change the repo. Review another commit in a plain clone of your own, as REVIEW.md step 4 says."
+      if ! has_word "$REVIEWER_CLONE_GIT_RE" "$sub"; then
+        al_add_reason "The cold reviewer only comments: git $sub can change the repo. Review another commit in a plain clone of your own, as REVIEW.md step 4 says."
+      elif ! own_clone "$ws"; then
+        al_add_reason "The cold reviewer only comments: git $sub can change the repo. Run it only in a plain clone of your own in the run's work/ folder, made by an earlier command and named in full: git -C <scratch dir>/repo $sub ... (REVIEW.md step 4)."
+      fi
     fi
   fi
   # gh's own quoted words are cut, so a gh repo clone is always read.

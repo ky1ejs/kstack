@@ -139,9 +139,9 @@ On top of that, a pre-tool hook (`harness/hard-stops.sh`, wired in `hooks/` and 
 - write a gate workflow by any route, renaming or deleting it included: `.github/workflows/loop-review.yml` (or `.yaml`), the `engineering` plugin's review gate (`review-gate.yml`, `pr-events.yml` and `.github/scripts/review-gate.cjs`), and each `- gate-workflow:` file in `GOAL.md`. The same goes for another CI system's config (`.gitlab-ci.yml`, `.circleci/`, `.buildkite/`), whose gate jobs share a file or folder with the rest
 - write a workflow that runs on `pull_request_target` or `workflow_run`, grants a write permission or sets no top-level `permissions:`, names the `loop-review` check, posts or reads commit statuses or check runs, reads a secret other than `GITHUB_TOKEN`, or reviews, approves or merges a PR. The hook checks what a file write adds, and before a push it checks every workflow the pushed commits add or change; the merge gate checks the PR's again
 - write the hook and harness settings, `GOAL.md`, the run marker, or the run's id, lock or event log ("Run data"), delete the run folder, or set `AGENT_LOOP_RUN_EXPORT` in a command
-- remove a worktree without the loop's prefix
+- remove a worktree without the loop's prefix, unless it sits inside one of the loop's own worktrees and its full path is given (or a path from the folder you are in or from `-C`, with no `cd` in the command)
 - match a `- deny:` line under **Ask first** in `GOAL.md`: deploys, migrations against a real database, and anything else a command pattern can express
-- post a PR review or a `loop-review` line, from any named agent but the cold reviewer. The cold reviewer itself may only post comment reviews and replies: no approvals, requested changes or resolved threads, and no git commands that commit, merge, rebase, reset, push, stash, check out over the work tree or move a ref. Its trial merge with main (`git merge-tree` and `git commit-tree`, `REVIEW.md` step 4) moves no ref and changes no work tree, so it is allowed.
+- post a PR review or a `loop-review` line, from any named agent but the cold reviewer. The cold reviewer itself may only post comment reviews and replies: no approvals, requested changes or resolved threads, and no git commands that commit, merge, rebase, reset, push, stash, check out over the work tree or move a ref, except `checkout`, `switch`, `restore`, `reset`, `commit`, `stash` and `branch` in its own plain clone under `<run-dir>/work/`, named in full with `git -C`. Its trial merge with main (`git merge-tree` and `git commit-tree`, `REVIEW.md` step 4) moves no ref and changes no work tree, so it is allowed.
 
 Apart from those, CI is the loop's to write: a task may add, change or delete a workflow under `.github/workflows/` like any other file. Two rules rest on you and on the cold review, because the hook can't judge them:
 
@@ -151,6 +151,8 @@ Apart from those, CI is the loop's to write: a task may add, change or delete a 
 Changing `.loop/settings.md` outside intake needs the human too. The hook can't tell intake from later, so that one rests on you and on the review of the PR that lands it.
 
 Where your agent doesn't run the plugin's hooks, follow this list yourself, and run `harness/merge-gate.sh <pr>` before every merge. The branch rules still hold you. A permission classifier, such as auto mode's, is a second look on top of both, not a replacement. Every subagent runs under the same hook.
+
+**A refused command ends there, for you and for every subagent.** The agent runs the command the refusal names instead, if it names one. Otherwise it stops and reports the command and the refusal. It never gets the same result another way, and never asks you or another agent to run the command.
 
 ## The flow
 
@@ -254,6 +256,7 @@ Use the fast author for small tasks and the strong author for large ones. On eve
 - that a red `loop-review` status, or a failed or cancelled `loop-review-verdict` job, is the review's verdict, not CI it can fix: it clears when a cold review passes the PR. A failed `loop-review-handback` job isn't CI either: it concerns other PRs on a commit this PR left
 - its worktree and branch, and the build and test commands
 - to commit and push its branch after each working step, so a removed worktree loses little
+- that a command the hook refuses ends there: it reports the refusal and doesn't get the same result another way or ask you to run it ("Hard stops")
 - the repo's agent guidance
 - the `engineering` skill, or the address the repo's agent guidance gives for its rules when the skill isn't available, with the areas the task touches: the author reads them before it writes code, and says in the PR which rule it departs from and why
 - its task item, its owner ID, and its part of the tracker as "Tracker conventions" sets out, with the tracker guide (`trackers/<tool>.md`, both guides for GitHub Issues with a board) for how those writes look in the tool `GOAL.md` names

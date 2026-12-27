@@ -386,7 +386,7 @@ Any other workflow is the loop's to write. Weakening an existing check needs the
 
 **Rule.** Never remove a worktree the loop didn't create (folder and branch carry the `loop-` prefix).
 
-- **All three agents:** the hard-stop hook denies `git worktree remove` on a path without the prefix. Claude Code also has a `WorktreeRemove` event; whether it can block wasn't checked.
+- **All three agents:** the hard-stop hook denies `git worktree remove` on a path without the prefix, unless it is a worktree inside one of the loop's own, such as an author's scratch checkout, which the loop also owns (decision 0059). Claude Code also has a `WorktreeRemove` event; whether it can block wasn't checked.
 
 ### 13. Hooks cover subagents
 
