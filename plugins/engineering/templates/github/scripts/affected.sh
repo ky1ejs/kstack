@@ -267,7 +267,7 @@ if [ "$MODE" = check ]; then
     # The top two folders of each, so a new app's thousand files are one line.
     printf '%s\n' "$UNMAPPED" | awk -F/ '
       { key = (NF > 2) ? $1 "/" $2 "/" : (NF == 2) ? $1 "/" : $1; if (!(key in count)) order[++m] = key; count[key]++ }
-      END { for (i = 1; i <= m; i++) printf "  %s (%d %s)\n", order[i], count[order[i]], count[order[i]] == 1 ? "file" : "files" }' >&2
+      END { for (i = 1; i <= m; i++) printf "  %s (%d %s)\n", order[i], count[order[i]], (count[order[i]] == 1 ? "file" : "files") }' >&2
     echo "affected: add each one to the target that builds from it, to shared when every target does, or to a new target with its test and dead-code commands." >&2
   fi
   UNUSED=$(printf '%s\n' "$READING" | sed -n 's/^E //p')

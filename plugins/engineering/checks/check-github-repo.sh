@@ -564,6 +564,7 @@ fi
 # The default branch's rules, from every ruleset that applies to it.
 REQUIRED=""
 if ! RULES=$(get "repos/$REPO/rules/branches/$BRANCH"); then
+  RULES="" # gh prints the error's body
   unknown "rules on $BRANCH (couldn't read them)"
 else
   # Each required check carries the ruleset it comes from, so a warning about it
@@ -686,13 +687,14 @@ if [ "$APPROVER" = 1 ]; then
     METHOD_RULE="the approver app's merge method is one the repo allows"
     method=$(printf '%s' "$VARS" | jq -r '[.[]? | select(.name == "MERGE_METHOD") | .value | ascii_downcase] | first // ""')
     method=${method:-merge}
-    allowed=$(jq -cn --argjson r "$REPO_JSON" --argjson b "${RULES:-[]}" '
-      [["merge", $r.allow_merge_commit], ["squash", $r.allow_squash_merge], ["rebase", $r.allow_rebase_merge]]
-      | if any(.[]; .[1] == null) then null
+    allowed=$(jq -cn --argjson r "$REPO_JSON" --argjson b "${RULES:-null}" '
+      [["merge", $r.allow_merge_commit and ($b // [] | any(.[]; .type == "required_linear_history") | not)],
+        ["squash", $r.allow_squash_merge], ["rebase", $r.allow_rebase_merge]]
+      | if $b == null or $r.allow_merge_commit == null then null
         else map(select(.[1]) | .[0]) - (["merge", "squash", "rebase"] as $all
-          | [$b[]? | select(.type == "pull_request") | .parameters.allowed_merge_methods // empty | $all - .] | add // []) end')
+          | [$b[] | select(.type == "pull_request") | .parameters.allowed_merge_methods // empty | $all - .] | add // []) end')
     if [ "$allowed" = null ]; then
-      unknown "$METHOD_RULE ($ADMIN_ONLY)"
+      unknown "$METHOD_RULE (couldn't read the settings or the rules; $ADMIN_ONLY)"
     elif is "$allowed" "index(\"$method\")"; then
       ok "$METHOD_RULE ($method)"
     elif is "$allowed" 'length > 0'; then
@@ -910,6 +912,7 @@ on {
 }
 line ~ /^ *(- +)?["\047]?labels["\047]?[ \t]*:$/ { key = match(line, /["\047]?labels/) - 1; item = -1; on = 1; next }
 line ~ /^ *(- +)?["\047]?labels["\047]?[ \t]*:[ \t]*\[[ \t]*\]$/ { next }
+raw ~ /(^|[ \t:-])[{]/ { odd(raw); next }
 raw ~ /^[ \t]*#/ { next }
 raw ~ /(^|[ \t{,"\047-])labels["\047]?[ \t]*:/ || raw ~ /(^|[{,?])[ \t]*["\047]?labels["\047]?[ \t]*$/ || raw ~ /^ *(- +)?\?([ \t]|$)/ || raw ~ /\\[xuU]/ { odd(raw) }
 '

@@ -167,7 +167,8 @@ misnamed=$(printf '%s\n' "$FILES" | grep -E '^docs/decisions/.*\.md$' \
   | grep -vE '^docs/decisions/(README|[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])-[a-z0-9]+(-[a-z0-9]+)*)\.md$' \
   | awk -v n="$(jq '.["numbered-records"] // 0' "$LOCK")" '
       { f = $0; sub(/^docs\/decisions\//, "", f) }
-      f ~ /^[0-9][0-9][0-9][0-9]-[^0-9\/][^\/]*$/ && substr(f, 1, 4) + 0 <= n { next }
+      f ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][-.]/ { print; next }
+      f ~ /^[0-9][0-9][0-9][0-9]-[^\/]*$/ && substr(f, 1, 4) + 0 <= n { next }
       { print }')
 if [ -z "$misnamed" ]; then
   ok "decision records are named by date and title"

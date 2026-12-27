@@ -144,7 +144,7 @@ expect "a wrong argument" 2 sh -c "cd '$own' && $KC --all"
 mkdir "$WORK/kept"
 echo '# Mine' >"$WORK/kept/README.md"
 ln -s nowhere "$WORK/kept/AGENTS.md"
-mkdir -p "$WORK/kept/docs/decisions" && touch "$WORK/kept/docs/decisions/0008-a.md" "$WORK/kept/docs/decisions/0012-One.md"
+mkdir -p "$WORK/kept/docs/decisions" && touch "$WORK/kept/docs/decisions/0007-2fa-login.md" "$WORK/kept/docs/decisions/0008-a.md" "$WORK/kept/docs/decisions/0012-One.md"
 expect "install beside a README" 0 "$HERE/../start-repo.sh" "$WORK/kept"
 (cd "$WORK/kept" && git init -q && git add -A)
 kept() { (cd "$WORK/kept" && "$KC"); }
@@ -1542,13 +1542,15 @@ if [ "$2" = -X ]; then
   exit 0
 fi
 key=$(printf '%s' "$2" | sed 's#[/?&=]#_#g')
-if [ -f "$FIX/$key.403" ]; then echo "gh: Forbidden (HTTP 403)" >&2; exit 1; fi
+# Like gh, it prints an error's body on standard output.
+if [ -f "$FIX/$key.403" ]; then echo '{"message": "Forbidden", "status": "403"}'; echo "gh: Forbidden (HTTP 403)" >&2; exit 1; fi
 if [ -f "$FIX/$key" ]; then
   cat "$FIX/$key"
   # A test can have a path answer its first read only.
   [ ! -f "$FIX/read-once-${key#repos_o_r_branches_}" ] || mv "$FIX/$key" "$FIX/$key.403"
   exit 0
 fi
+echo '{"message": "Not Found", "status": "404"}'
 echo "gh: Not Found (HTTP 404)" >&2
 exit 1
 STUB
@@ -1744,6 +1746,7 @@ for form in \
   'changelog:\n  exclude:\n    labels:\n      - long\n        name\n' \
   'changelog:\n  categories:\n    - {title: "Fix #1", labels: [bug]}\n' \
   '{"changelog":{"categories":[{"title":"A #1","labels":["skip"]}]}}\n' \
+  'changelog:\n  exclude: {authors: ["a\n    # b"], labels: [skip]}\n' \
   'changelog:\n  exclude:\n    ? labels\n    : - skip\n' \
   'changelog:\n  exclude: {\n    labels\n    : [skip]}\n' \
   'changelog:\n  exclude:\n    "l\\\\x61bels":\n      - skip\n' \
@@ -1787,6 +1790,15 @@ expect "with it set" 0 "$G" --repo o/r --approver-app
 fix repos/o/r "$(jq -c '.allow_squash_merge = false' "$FIX/repos_o_r")"
 expect "set to one the repo has stopped allowing" 1 "$G" --repo o/r --approver-app --plan
 expect_out "changes it" "gh api -X PATCH repos/o/r/actions/variables/MERGE_METHOD -f value=REBASE"
+fix repos/o/r "$(jq -c '.allow_merge_commit = true' "$FIX/repos_o_r")"
+fix 'repos/o/r/actions/variables?&per_page=100&page=1' '{"variables": [{"name": "APPROVER_APP_CLIENT_ID", "value": "Iv1"}]}'
+expect "merge commits, allowed again" 0 "$G" --repo o/r --approver-app
+fix repos/o/r/rules/branches/main "$(jq -c '. + [{"type": "required_linear_history", "ruleset_id": 1, "ruleset_source_type": "Repository"}]' "$FIX/repos_o_r_rules_branches_main")"
+expect "but not by a branch with a linear history" 1 "$G" --repo o/r --approver-app --plan
+expect_out "which needs another method" "gh api -X POST repos/o/r/actions/variables -f name=MERGE_METHOD -f value=REBASE"
+touch "$FIX/repos_o_r_rules_branches_main.403"
+expect "rules it can't read" 3 "$G" --repo o/r --approver-app
+expect_out "leave the method unknown" "unknown: the approver app's merge method is one the repo allows"
 touch "$FIX/repos_o_r_actions_variables__per_page_100_page_1.403"
 expect "variables only an admin can read" 3 "$G" --repo o/r --approver-app
 
