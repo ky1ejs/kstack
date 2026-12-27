@@ -12,11 +12,12 @@
 # update reads .github/kstack.json in the repo you are in. It replaces each file
 # under `managed`, adds a file this version has and that one didn't, removes one
 # this version dropped, and records the new version and hashes. It never writes
-# a file under `owned`. An action keeps the repo's pin when that is newer. It
-# prints a line per file, leaves the result uncommitted, and ends with the
-# repo's own check. It changes nothing when a managed file was edited, the
-# checkout has uncommitted changes, or the repo has a newer version. With
-# --check it writes nothing and exits 1 when the repo is behind.
+# a file under `owned`. An action keeps the repo's pin when that is newer; a pin
+# with no version comment is replaced, and named. It prints a line per file,
+# leaves the result uncommitted, and ends with the repo's own check. It changes
+# nothing when a managed file was edited, a path in the list goes through a
+# symlink, the checkout has uncommitted changes, or the repo has a newer version.
+# With --check it writes nothing and exits 1 when the repo is behind.
 #
 # The files come from the folder this script is in, never the network: the
 # version you run is the version you get. Needs bash 3.2 or later, git, jq and
@@ -48,6 +49,16 @@ at_root() {
   [ -f "$LOCK" ] || die "$top has no $LOCK, so it isn't from kstack's starter"
 }
 
+# linked <path>: whether the path, or a folder above it, is a symlink.
+linked() {
+  local p=$1
+  while [ "$p" != . ]; do
+    [ ! -L "$p" ] || return 0
+    p=$(dirname "$p")
+  done
+  return 1
+}
+
 # older <version> <version>: whether the first is older.
 older() {
   awk -v a="$1" -v b="$2" 'BEGIN {
@@ -61,15 +72,26 @@ update() {
   local only_check=0 have work edited path want
   case "$#:${1:-}" in 0:) ;; 1:--check) only_check=1 ;; *) die "usage: kstack update [--check]" ;; esac
   at_root
+  "$CHECK" --list "$LOCK" || die "$LOCK is wrong. Nothing was changed"
   have=$(jq -er '.versions.engineering' "$LOCK" 2>/dev/null) || die "$LOCK has no engineering version"
   if older "$VERSION" "$have"; then die "this repo has engineering $have, newer than this command's $VERSION"; fi
   if [ "$have" = "$VERSION" ]; then echo "ok: up to date (engineering $VERSION)"; return 0; fi
   if [ "$only_check" = 1 ]; then echo "failed: engineering $have here, and $VERSION is out. Run kstack update."; return 1; fi
   [ -z "$(git status --porcelain)" ] || die "uncommitted changes. Commit them first"
 
-  # A path that leaves the repo is never written or removed.
-  jq -e 'all((.managed | keys[]), .owned[]; type == "string" and length > 0 and (test("[\\t\\n\\r]|^/|(^|/)\\.\\.?(/|$)") | not))' "$LOCK" >/dev/null 2>&1 \
-    || die "$LOCK is wrong. Run .github/scripts/kstack-check.sh"
+  work=$(mktemp -d) || exit 2
+  # shellcheck disable=SC2064 # the folder's name now, not at exit
+  trap "rm -rf '$work'" EXIT
+  mkdir "$work/new"
+  "$HERE/start-repo.sh" "$work/new" >/dev/null || die "start-repo.sh failed"
+
+  # A write through a link could land outside the repo, or in a file it owns.
+  while IFS= read -r path; do
+    if linked "$path"; then die "$path is a symlink or under one. Nothing was changed"; fi
+  done <<EOF
+$LOCK
+$(jq -r --slurpfile have "$LOCK" '.managed | keys[] | . as $p | select(any($have[0].owned[]; . == $p) | not)' "$LOCK" "$work/new/$LOCK")
+EOF
 
   # Any edit stops it before the first write.
   edited=0
@@ -88,11 +110,9 @@ EOF
     return 1
   fi
 
-  work=$(mktemp -d) || exit 2
-  # shellcheck disable=SC2064 # the folder's name now, not at exit
-  trap "rm -rf '$work'" EXIT
-  mkdir "$work/new"
-  "$HERE/start-repo.sh" "$work/new" >/dev/null || die "start-repo.sh failed"
+  # The list is written last, so a run that fails halfway leaves a checkout with
+  # changes, which the next run refuses.
+  stopped() { die "couldn't $1. Undo what was written with: git checkout . && git clean -d .github"; }
   cp "$LOCK" "$work/lock"
   set_lock() { jq "$@" "$work/lock" >"$work/lock.new" && mv "$work/lock.new" "$work/lock"; }
 
@@ -102,19 +122,18 @@ EOF
       continue
     fi
     if jq -e --arg p "$path" '.managed | has($p)' "$LOCK" >/dev/null; then
-      awk -f "$HERE/newer-pins.awk" "$path" "$work/new/$path" >"$work/file" || die "can't read the pins in $path"
+      awk -f "$HERE/newer-pins.awk" "$path" "$work/new/$path" >"$work/file" || stopped "read the pins in $path"
       if ! cmp -s "$work/file" "$path"; then
-        cat "$work/file" >"$path"
+        cat "$work/file" >"$path" || stopped "write $path"
         echo "updated: $path"
       fi
-      if [ -x "$work/new/$path" ]; then chmod +x "$path"; fi
+      if [ -x "$work/new/$path" ]; then chmod +x "$path" || stopped "make $path executable"; fi
     elif [ -e "$path" ] || [ -L "$path" ]; then
       echo "kept: $path (yours: kstack now has one too, so it is listed under \"owned\")"
       set_lock --arg p "$path" '.owned += [$p]'
       continue
     else
-      mkdir -p "$(dirname "$path")"
-      cp "$work/new/$path" "$path"
+      { mkdir -p "$(dirname "$path")" && cp "$work/new/$path" "$path"; } || stopped "add $path"
       echo "added: $path"
     fi
     set_lock --arg p "$path" --slurpfile n "$work/new/$LOCK" '.managed[$p] = $n[0].managed[$p]'
@@ -123,14 +142,15 @@ $(jq -r '.managed | keys[]' "$work/new/$LOCK")
 EOF
   while IFS= read -r path; do
     [ -n "$path" ] || continue
-    rm "$path"
+    rm "$path" || stopped "remove $path"
     set_lock --arg p "$path" 'del(.managed[$p])'
     echo "removed: $path"
   done <<EOF
 $(jq -r --slurpfile n "$work/new/$LOCK" '.managed | keys[] | . as $p | select($n[0].managed | has($p) | not)' "$LOCK")
 EOF
   set_lock --arg v "$VERSION" '.versions.engineering = $v'
-  cat "$work/lock" >"$LOCK"
+  "$CHECK" --list "$work/lock" || stopped "make the new list"
+  cat "$work/lock" >"$LOCK" || stopped "write $LOCK"
   echo "updated: engineering $have to $VERSION. Read the diff, then commit it."
   echo
   .github/scripts/kstack-check.sh
@@ -140,7 +160,10 @@ command=${1:-}
 [ $# = 0 ] || shift
 case "$command" in
   version | --version) echo "engineering $VERSION" ;;
-  check) at_root; exec .github/scripts/kstack-check.sh "$@" ;;
+  check)
+    at_root
+    [ -x .github/scripts/kstack-check.sh ] || die ".github/scripts/kstack-check.sh isn't there to run"
+    exec .github/scripts/kstack-check.sh "$@" ;;
   update) update "$@" ;;
   start) exec "$HERE/start-repo.sh" "$@" ;;
   audit) exec "$HERE/checks/check-github-repo.sh" "$@" ;;

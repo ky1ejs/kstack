@@ -75,7 +75,7 @@ jobs:
           persist-credentials: false
 
       - name: Shellcheck
-        run: git ls-files -z '*.sh' evals/lib/gh | xargs -0 shellcheck -x
+        run: git ls-files -z '*.sh' evals/lib/gh plugins/engineering/kstack | xargs -0 shellcheck -x
 
       - name: Actions pinned to a commit SHA
         run: bash plugins/engineering/checks/check-actions-pinned.sh

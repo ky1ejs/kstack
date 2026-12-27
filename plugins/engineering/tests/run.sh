@@ -220,6 +220,63 @@ expect_out "so is a file of the repo's that kstack now has too" "kept: .github/r
 expect "with the edit" 0 grep -qx '# mine' "$own/.github/scripts/affected.sh"
 expect "unchanged" 0 grep -qx '# my notes' "$own/.github/release.yml"
 expect "and listed" 0 jq -e '.owned | index(".github/release.yml")' "$own/.github/kstack.json"
+# Nothing is written through a symlink.
+mkdir "$WORK/outside"
+old_repo
+mv "$own/.github/workflows/ci.yml" "$WORK/outside/shared.yml"
+ln -s "$WORK/outside/shared.yml" "$own/.github/workflows/ci.yml"
+ks_commit
+before=$(git hash-object "$WORK/outside/shared.yml")
+expect "a managed file that is a link" 2 ks update
+expect_out "is named" ".github/workflows/ci.yml is a symlink or under one"
+expect "and what it points at is left alone" 0 test "$before" = "$(git hash-object "$WORK/outside/shared.yml")"
+old_repo
+mv "$own/.github" "$WORK/outside/dot-github"
+ln -s "$WORK/outside/dot-github" "$own/.github"
+ks_commit
+expect "a folder that is a link" 2 ks update
+expect "gets no new file" 1 test -e "$WORK/outside/dot-github/release.yml"
+expect "and loses none" 0 test -f "$WORK/outside/dot-github/old.sh"
+# Nor with a list kstack-check.sh refuses.
+for change in '.managed["docs/x.md"] = "oops"' '.owned += [".github/old.sh"]' '.managed[".git/config"] = {source: "a", hash: ("0" * 40)}'; do
+  old_repo
+  echo '# mine' >>"$own/.github/scripts/affected.sh"
+  relock "$change"
+  ks_commit
+  expect "a wrong list stops an update: $change" 2 ks update
+  expect "before it changes anything: $change" 0 unchanged
+done
+# A write that fails isn't recorded as done.
+old_repo
+mkdir "$WORK/failing"
+cat >"$WORK/failing/cp" <<'STUB'
+#!/bin/sh
+case "$1" in */new/.github/release.yml) exit 1 ;; esac
+exec /bin/cp "$@"
+STUB
+cat >"$WORK/failing/rm" <<'STUB'
+#!/bin/sh
+[ "$1" != .github/old.sh ] || exit 1
+exec /bin/rm "$@"
+STUB
+chmod +x "$WORK/failing/cp" "$WORK/failing/rm"
+expect "a file it can't write" 2 sh -c "cd '$own' && PATH='$WORK/failing:$PATH' '$KS' update"
+expect_out "says how to go back" "couldn't add .github/release.yml. Undo what was written with: git checkout . && git clean -d .github"
+expect "the version isn't recorded" 0 jq -e '.versions.engineering == "0.9.0"' "$own/.github/kstack.json"
+rm "$WORK/failing/cp"
+expect "one it can't remove, after others were written" 2 sh -c "cd '$own' && PATH='$WORK/failing:$PATH' '$KS' update"
+expect "leaves the version too" 0 jq -e '.versions.engineering == "0.9.0"' "$own/.github/kstack.json"
+expect "and the next run refuses" 2 ks update
+old_repo
+relock 'del(.managed[".github/scripts/affected.sh"]) | .owned += [".github/scripts/affected.sh"]'
+sed '/^# Source: /d' "$own/.github/scripts/affected.sh" >"$own/.github/mine.sh" && chmod +x "$own/.github/mine.sh"
+rm "$own/.github/scripts/affected.sh" && ln -s ../mine.sh "$own/.github/scripts/affected.sh"
+ks_commit
+expect "a link the repo owns is no reason to stop" 0 ks update
+expect "and is left alone" 0 test -L "$own/.github/scripts/affected.sh"
+old_repo
+rm "$own/$KC"
+expect "kstack check with no script to run" 2 ks check
 old_repo
 relock '.managed["../out.txt"] = {source: "a", hash: ("0" * 40)}'
 ks_commit
@@ -239,6 +296,11 @@ expect "outside a starter repo" 2 sh -c "cd '$WORK/bin2' && ./kstack check"
 printf '%s\n' '- uses: a/b@1111111111111111111111111111111111111111 # v1.10.0' '- uses: c/d@2222222222222222222222222222222222222222 # v1.2.0' >"$WORK/pins.old"
 printf '%s\n' '- uses: a/b@3333333333333333333333333333333333333333 # v1.9.0' '- uses: c/d@4444444444444444444444444444444444444444 # v2.0.0 # why' '- run: x@y' >"$WORK/pins.new"
 expect "each pin is the newer one" 0 sh -c "awk -f '$HERE/../newer-pins.awk' '$WORK/pins.old' '$WORK/pins.new' | tr '\n' '|' | grep -Fxq -- '- uses: a/b@1111111111111111111111111111111111111111 # v1.10.0|- uses: c/d@4444444444444444444444444444444444444444 # v2.0.0 # why|- run: x@y|'"
+
+printf '%s\n' '- uses: a/b@1111111111111111111111111111111111111111 # v2.0.0-beta.1' '- uses: c/d@2222222222222222222222222222222222222222' >"$WORK/pins.old"
+expect "a pin with no version" 0 awk -f "$HERE/../newer-pins.awk" "$WORK/pins.old" "$WORK/pins.new"
+expect_out "is named when it is replaced" "pin replaced: c/d@2222222222222222222222222222222222222222, which names no version to compare"
+expect_out "and a comment is kept whole" "- uses: a/b@1111111111111111111111111111111111111111 # v2.0.0-beta.1"
 
 # scripts/pack-kstack.sh packs it for a release.
 mkdir "$WORK/pack" "$WORK/pack2" "$WORK/unpacked"

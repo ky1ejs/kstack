@@ -8,6 +8,10 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: release-kstack
+  cancel-in-progress: false
+
 jobs:
   release:
     if: github.ref_name == github.event.repository.default_branch

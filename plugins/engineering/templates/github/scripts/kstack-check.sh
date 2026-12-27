@@ -5,6 +5,8 @@
 #
 #   kstack-check.sh              prints ok: or failed: for each rule below
 #   kstack-check.sh --hash FILE  prints the hash kstack.json records for a file
+#   kstack-check.sh --list FILE  checks that a kstack.json is written right, and
+#                                nothing else
 #
 # .github/kstack.json says who owns which file:
 #
@@ -52,14 +54,19 @@ hash_of() {
 case "$#:${1:-}" in
   0:) ;;
   2:--hash) [ -f "$2" ] || die "no file $2"; hash_of "$2"; exit ;;
-  *) echo "Usage: kstack-check.sh [--hash FILE]" >&2; exit 2 ;;
+  2:--list) ;;
+  *) echo "Usage: kstack-check.sh [--hash FILE | --list FILE]" >&2; exit 2 ;;
 esac
 command -v jq >/dev/null 2>&1 || die "jq isn't installed"
 
-HERE=$(cd "$(dirname "$0")" && pwd)
-cd "$HERE/../.." || exit 2
 LOCK=.github/kstack.json
-git rev-parse --git-dir >/dev/null 2>&1 || die "$PWD isn't in a git checkout"
+if [ $# = 2 ]; then
+  LOCK=$2
+else
+  HERE=$(cd "$(dirname "$0")" && pwd)
+  cd "$HERE/../.." || exit 2
+  git rev-parse --git-dir >/dev/null 2>&1 || die "$PWD isn't in a git checkout"
+fi
 [ -f "$LOCK" ] || die "no $LOCK"
 
 FAILED=0
@@ -74,7 +81,7 @@ failed() { # failed <rule> [<what to do>]...
 # What is wrong with kstack.json, one line each. Every `if` has its `else`, so
 # jq 1.5 and 1.6 read it too.
 PROBLEMS=$(jq -r '
-  def is_path: type == "string" and length > 0 and (test("[\\t\\n\\r]|^/|(^|/)\\.\\.?(/|$)") | not);
+  def is_path: type == "string" and length > 0 and (test("[\\t\\n\\r]|^/|(^|/)\\.(\\.|git)?(/|$)"; "i") | not);
   if type != "object" then "it must be an object"
   else
     (keys - ["versions", "managed", "owned", "numbered-records"] | .[] | "unknown key \"\(.)\""),
@@ -94,6 +101,7 @@ if [ -n "$PROBLEMS" ]; then
   printf '%s\n' "$PROBLEMS" | while IFS= read -r p; do echo "kstack-check: $LOCK: $p" >&2; done
   exit 1
 fi
+[ $# = 0 ] || exit 0
 
 # Every managed file is as kstack installed it.
 edited=0
