@@ -54,8 +54,8 @@ case "${1:-}" in
         evals/*) evals=true ;;
         # cold-review's tests copy this script.
         scripts/reviewer-models.sh) cold_review=true ;;
-        # The engineering tests run this script on the starter's files.
-        scripts/template-repo.sh) engineering=true ;;
+        # The engineering tests run these scripts.
+        scripts/template-repo.sh|scripts/pack-kstack.sh) engineering=true ;;
         # validate.sh and its tests run on every pull request.
         scripts/validate.sh|scripts/tests/*) ;;
         # Catalogs, checked by the version check and validate.sh.

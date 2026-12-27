@@ -158,6 +158,96 @@ expect_out "and is named" "failed: docs/decisions/0013-new.md isn't named"
 expect "the README is kept" 0 grep -qx '# Mine' "$WORK/kept/README.md"
 expect "a dangling AGENTS.md isn't written through" 1 test -e "$WORK/kept/nowhere"
 
+# The kstack command: each case starts from a repo an older version made.
+KS="$HERE/../kstack"
+kv=$(jq -r .version "$HERE/../plugin.json")
+ks() { (cd "$own" && "$KS" "$@"); }
+ks_commit() { git -C "$own" add -A && git -C "$own" -c user.name=t -c user.email=t@example.com commit -qm x; }
+hash_in_own() { (cd "$own" && "$KC" --hash "$1"); }
+old_repo() { # a repo at 0.9.0: ci.yml differed, release.yml didn't exist yet, old.sh was dropped since
+  fresh
+  echo '# older' >>"$own/.github/workflows/ci.yml"
+  sed -i.bak -E 's/(actions\/checkout)@[0-9a-f]{40} # v[0-9.]+/\1@0123456789012345678901234567890123456789 # v99.0.0/' "$own/.github/workflows/ci.yml" && rm "$own/.github/workflows/ci.yml.bak"
+  echo '# old' >"$own/.github/old.sh"
+  rm "$own/.github/release.yml"
+  jq --arg ci "$(hash_in_own .github/workflows/ci.yml)" --arg old "$(hash_in_own .github/old.sh)" '
+    .versions.engineering = "0.9.0" | .managed[".github/workflows/ci.yml"].hash = $ci
+    | .managed[".github/old.sh"] = {source: "a", hash: $old} | del(.managed[".github/release.yml"])' \
+    "$own/.github/kstack.json" >"$WORK/lock" && mv "$WORK/lock" "$own/.github/kstack.json"
+  ks_commit
+}
+unchanged() { git -C "$own" diff --quiet HEAD && [ -z "$(git -C "$own" status --porcelain)" ]; }
+jq -S . "$starter/.github/kstack.json" >"$WORK/starter.lock"
+fresh
+ks_commit
+expect "kstack version" 0 "$KS" version
+expect_out "is the plugin's" "engineering $kv"
+expect "kstack check" 0 ks check
+expect "nothing to update" 0 ks update
+expect_out "says so" "ok: up to date (engineering $kv)"
+expect "nor to --check" 0 ks update --check
+old_repo
+expect "a repo behind, checked" 1 ks update --check
+expect_out "names both versions" "failed: engineering 0.9.0 here, and $kv is out"
+expect "and left alone" 0 unchanged
+mkdir "$own/sub"
+expect "updated, from a subfolder" 0 sh -c "cd '$own/sub' && '$KS' update"
+rmdir "$own/sub"
+expect_out "a changed file" "updated: .github/workflows/ci.yml"
+expect_out "a new one" "added: .github/release.yml"
+expect_out "a dropped one" "removed: .github/old.sh"
+expect_out "and the check at the end" "ok: kstack's files are as installed (engineering $kv)"
+expect "it is now the starter's list" 0 sh -c "jq -S . '$own/.github/kstack.json' | cmp -s - '$WORK/starter.lock'"
+expect "with the repo's newer pin" 0 grep -q 'uses: actions/checkout@0123456789012345678901234567890123456789 # v99.0.0' "$own/.github/workflows/ci.yml"
+expect "and nothing else of the old file" 1 grep -q '# older' "$own/.github/workflows/ci.yml"
+expect "the dropped file is gone" 1 test -e "$own/.github/old.sh"
+ks_commit
+expect "a second update does nothing" 0 ks update
+expect "and leaves it alone" 0 unchanged
+old_repo
+echo '# mine' >>"$own/.github/scripts/affected.sh"
+expect "uncommitted changes" 2 ks update
+ks_commit
+expect "an edited managed file stops it" 1 ks update
+expect_out "names the file" "failed: .github/scripts/affected.sh was edited here"
+expect "before it changes anything" 0 unchanged
+relock 'del(.managed[".github/scripts/affected.sh"]) | .owned += [".github/scripts/affected.sh"]'
+echo '# my notes' >"$own/.github/release.yml"
+ks_commit
+expect "once it is the repo's" 0 ks update
+expect_out "it is kept" "kept: .github/scripts/affected.sh (yours)"
+expect_out "so is a file of the repo's that kstack now has too" "kept: .github/release.yml (yours"
+expect "with the edit" 0 grep -qx '# mine' "$own/.github/scripts/affected.sh"
+expect "unchanged" 0 grep -qx '# my notes' "$own/.github/release.yml"
+expect "and listed" 0 jq -e '.owned | index(".github/release.yml")' "$own/.github/kstack.json"
+old_repo
+relock '.managed["../out.txt"] = {source: "a", hash: ("0" * 40)}'
+ks_commit
+echo keep >"$WORK/out.txt"
+expect "a path outside the repo" 2 ks update
+expect "is never removed" 0 test -f "$WORK/out.txt"
+fresh
+relock '.versions.engineering = "99.0.0"'
+ks_commit
+expect "a repo newer than the command" 2 ks update
+mkdir "$WORK/bin2" && ln -s "$KS" "$WORK/bin2/kstack"
+expect "through a link" 0 "$WORK/bin2/kstack" version
+mkdir "$WORK/started"
+expect "kstack start" 0 "$KS" start "$WORK/started"
+expect "an unknown command" 2 "$KS" upgrade
+expect "outside a starter repo" 2 sh -c "cd '$WORK/bin2' && ./kstack check"
+printf '%s\n' '- uses: a/b@1111111111111111111111111111111111111111 # v1.10.0' '- uses: c/d@2222222222222222222222222222222222222222 # v1.2.0' >"$WORK/pins.old"
+printf '%s\n' '- uses: a/b@3333333333333333333333333333333333333333 # v1.9.0' '- uses: c/d@4444444444444444444444444444444444444444 # v2.0.0 # why' '- run: x@y' >"$WORK/pins.new"
+expect "each pin is the newer one" 0 sh -c "awk -f '$HERE/../newer-pins.awk' '$WORK/pins.old' '$WORK/pins.new' | tr '\n' '|' | grep -Fxq -- '- uses: a/b@1111111111111111111111111111111111111111 # v1.10.0|- uses: c/d@4444444444444444444444444444444444444444 # v2.0.0 # why|- run: x@y|'"
+
+# scripts/pack-kstack.sh packs it for a release.
+mkdir "$WORK/pack" "$WORK/pack2" "$WORK/unpacked"
+expect "pack the command" 0 "$HERE/../../../scripts/pack-kstack.sh" "$WORK/pack"
+"$HERE/../../../scripts/pack-kstack.sh" "$WORK/pack2" >/dev/null
+expect "the same commit gives the same bytes" 0 sh -c "cmp '$WORK'/pack/*.tar.gz '$WORK'/pack2/*.tar.gz"
+tar -xzf "$WORK"/pack/*.tar.gz -C "$WORK/unpacked"
+expect "the packed command runs" 0 "$WORK/unpacked/kstack/kstack" version
+
 # scripts/template-repo.sh holds kstack-repo-template to the starter.
 TR="$HERE/../../../scripts/template-repo.sh"
 tpl="$WORK/template"

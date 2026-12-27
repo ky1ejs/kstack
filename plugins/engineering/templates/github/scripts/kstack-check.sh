@@ -104,7 +104,7 @@ while IFS="$(printf '\t')" read -r path want; do
     failed "$path is missing, and kstack owns it" "Restore it, or move its path to \"owned\" in $LOCK so kstack leaves it out."
   elif [ "$(hash_of "$path")" != "$want" ]; then
     edited=1
-    failed "$path was edited here, and kstack owns it" "Undo the edit, or move its path to \"owned\" in $LOCK; kstack then stops updating it. If this is a newer version from kstack, record what kstack-check.sh --hash $path prints."
+    failed "$path was edited here, and kstack owns it" "Undo the edit, or move its path to \"owned\" in $LOCK; kstack then stops updating it. To take a newer version from kstack, run kstack update."
   fi
 done <<EOF
 $(jq -r '.managed | to_entries[] | "\(.key)\t\(.value.hash)"' "$LOCK")

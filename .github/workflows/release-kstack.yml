@@ -1,0 +1,36 @@
+name: Release kstack
+
+# Publishes the kstack command at the engineering plugin's version, as a release
+# a repo can pin by version and checksum. A person starts it: nothing here
+# releases on a merge.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  release:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Pack, try and publish it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          file=$(scripts/pack-kstack.sh "$RUNNER_TEMP")
+          version=$(basename "$file" .tar.gz)
+          mkdir "$RUNNER_TEMP/try" "$RUNNER_TEMP/repo"
+          tar -xzf "$file" -C "$RUNNER_TEMP/try"
+          "$RUNNER_TEMP/try/kstack/kstack" start "$RUNNER_TEMP/repo"
+          git -C "$RUNNER_TEMP/repo" init -q
+          (cd "$RUNNER_TEMP/repo" && "$RUNNER_TEMP/try/kstack/kstack" check)
+          (cd "$RUNNER_TEMP" && sha256sum "$(basename "$file")" >"$(basename "$file").sha256")
+          # Fails when the version is already released.
+          gh release create "$version" "$file" "$file.sha256" --target "$GITHUB_SHA" --title "$version" \
+            --notes "The kstack command. SHA-256: $(cut -d ' ' -f 1 "$file.sha256")"

@@ -7,7 +7,7 @@
 #
 # Action pins and the recorded plugin version don't count as a difference: the
 # template's Dependabot moves the pins, and most versions change no starter
-# file. --write keeps the pins the template has. Exits 2 when it can't run.
+# file. --write keeps a newer pin the template has. Exits 2 when it can't run.
 # Needs git, jq and what start-repo.sh needs.
 set -euo pipefail
 die() { echo "template-repo: $1" >&2; exit 2; }
@@ -30,17 +30,11 @@ if [ "$1" = --write ]; then
   cp -R "$repo/.github" "$work/old" 2>/dev/null || mkdir "$work/old"
   git -C "$repo" rm -rq --ignore-unmatch . >/dev/null
   cp -R "$work/want/." "$repo/"
-  # Each workflow keeps the pin it had for an action.
+  # Each workflow keeps the pin it had for an action, when that is newer.
   for f in "$work"/want/.github/workflows/*.yml; do
     old="$work/old/workflows/${f##*/}"
     [ -f "$old" ] || continue
-    sed -nE 's/^.*uses:[[:space:]]*([^@[:space:]]+@[0-9a-f]{40}( # v[^[:space:]]*)?).*$/\1/p' "$old" >"$work/pins"
-    awk 'FILENAME == ARGV[1] { split($0, a, "@"); pin[a[1]] = $0; next }
-      match($0, /uses:[ \t]*[^@ \t]+@/) {
-        action = substr($0, RSTART, RLENGTH - 1); sub(/^uses:[ \t]*/, "", action)
-        if (action in pin) $0 = substr($0, 1, RSTART - 1) "uses: " pin[action]
-      }
-      { print }' "$work/pins" "$f" >"$repo/.github/workflows/${f##*/}"
+    awk -f "$kstack/plugins/engineering/newer-pins.awk" "$old" "$f" >"$repo/.github/workflows/${f##*/}"
   done
   echo "template-repo: wrote the starter to $repo. Read the diff, then commit it."
   exit 0

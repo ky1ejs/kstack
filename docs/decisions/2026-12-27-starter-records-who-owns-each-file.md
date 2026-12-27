@@ -16,7 +16,7 @@ The setup itself was mostly prose, and three of its steps could not pass: no ste
 - **The hash leaves out action pins and line endings,** because the repo's own Dependabot moves the pins.
 - **`templates/starter.json` is the one list of the starter's files.** `start-repo.sh` installs from it, and `scripts/template-repo.sh` holds kstack-repo-template to the same output.
 - **The starter includes the review gate, without its tests.** The hash shows the copy is the one kstack's CI tested.
-- **Each setup step names a command that passes once it is done.** The steps are in `templates/starter/README.md`, and `kstack-check.sh` or `check-github-repo.sh` checks each one.
+- **Each setup step names a check that passes once it is done.** The steps are in `templates/starter/README.md`, and `kstack-check.sh` or `check-github-repo.sh` checks each one.
 - **This is the step before a pinned `kstack` tool.** The repo owner wants the scripts in a package that each repo pins. Its update command can read this file, replace the workflows and drop the copied scripts.
 
 ## Reason
