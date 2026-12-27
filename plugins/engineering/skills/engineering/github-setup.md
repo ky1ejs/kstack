@@ -206,7 +206,7 @@ The tag ruleset:
 gh api -X POST repos/OWNER/REPO/rulesets --input templates/github/ruleset-tags.json
 ```
 
-If the branch also has classic branch protection, remove it once the ruleset is active:
+If the branch also has classic branch protection, read what it holds first, since the ruleset may not require all of it. Remove it once the active ruleset does:
 
 ```
 gh api -X DELETE repos/OWNER/REPO/branches/DEFAULT_BRANCH/protection

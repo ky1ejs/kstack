@@ -893,11 +893,17 @@ fi
 
 # A --check that isn't required yet and that nothing produces would make every
 # pull request wait once the ruleset requires it: often a mistyped name.
-if [ "$PLAN" = 1 ] && [ -n "$CHECKS" ] && [ "$wf_state" != 1 ] && [ ! -s "$WORK/wf.bad" ]; then
+if [ "$PLAN" = 1 ] && [ -n "$CHECKS" ]; then
   NEW_CHECKS=$(printf '%s\n' "$CHECKS" | jq -R . | jq -cs --argjson had "${REQUIRED:-[]}" 'map(select(length > 0)) - [$had[].context] | map({context: .})')
-  unproduced_checks "$NEW_CHECKS" | while IFS="$TAB" read -r c src rs; do
-    echo "warning: --check $c: no workflow on $BRANCH seems to produce it; unless another app or service sets it, every pull request would wait for it once the ruleset requires it"
-  done
+  if [ "$wf_state" = 1 ] || [ -s "$WORK/wf.bad" ]; then
+    printf '%s' "$NEW_CHECKS" | jq -r '.[].context' | while IFS= read -r c; do
+      echo "warning: --check $c: couldn't read every workflow on $BRANCH, so nothing here shows whether one produces it; if none does, every pull request would wait for it once the ruleset requires it"
+    done
+  else
+    unproduced_checks "$NEW_CHECKS" | while IFS="$TAB" read -r c src rs; do
+      echo "warning: --check $c: no workflow on $BRANCH seems to produce it; unless another app or service sets it, every pull request would wait for it once the ruleset requires it"
+    done
+  fi
 fi
 
 if [ "$PLAN" = 1 ] && [ -s "$FIXES" ]; then

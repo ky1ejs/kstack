@@ -1833,6 +1833,34 @@ fix repos/o/r/rules/branches/main '[{"type": "pull_request", "ruleset_id": 1, "r
 expect "a ruleset with no required checks" 1 settings ny
 expect_out "classic protection stays without required checks" "Kept classic branch protection"
 expect_writes "a ruleset with no required checks" 0
+# An older ruleset that asks for less than the plan's: classic protection may be
+# what requires the rest, so it stays.
+weaker() { # weaker <name> <jq edit of the good rules>
+  no_rules
+  fix repos/o/r/rules/branches/main "$(printf '%s' "$GOOD_RULES" | jq -c "$2")"
+  expect "$1: the ruleset declined" 1 settings nyyy
+  expect_out "$1: classic protection stays" "Kept classic branch protection: couldn't read rules on main"
+  expect "$1: and isn't removed" 1 grep -q -- DELETE "$FIX/calls"
+}
+weaker "no approval" 'map(if .type == "pull_request" then .parameters.required_approving_review_count = 0 else . end)'
+weaker "no review-gate" 'map(if .type == "required_status_checks" then .parameters.required_status_checks |= map(select(.context != "review-gate")) else . end)'
+weaker "a --check missing" 'map(if .type == "required_status_checks" then .parameters.required_status_checks |= map(select(.context != "build")) else . end)'
+weaker "force pushes allowed" 'map(select(.type != "non_fast_forward"))'
+weaker "deletion allowed" 'map(select(.type != "deletion"))'
+no_rules
+fix repos/o/r/rules/branches/main '[{"type": "pull_request", "ruleset_id": 1, "parameters": {"required_approving_review_count": 0}}, {"type": "required_status_checks", "ruleset_id": 1, "parameters": {"required_status_checks": [{"context": "lint"}]}}]'
+rm "$FIX/repos_o_r_contents_.github_workflows_review-gate.yml_ref_main"
+expect "an older ruleset, and the new one skipped" 1 settings yyyy
+expect_out "classic protection stays with an older ruleset" "Kept classic branch protection"
+expect "and isn't removed" 1 grep -q -- 'DELETE' "$FIX/calls"
+no_rules
+fix repos/o/r/rules/branches/main "$GOOD_RULES"
+fix repos/o/r/branches/main/protection '{"url": "https://example.com/x", "required_signatures": {"url": "https://example.com/y", "enabled": true}}'
+expect "rules that hold everything" 1 settings y
+cp "$WORK/out" "$WORK/apply-out"
+expect "what classic protection holds is shown before the question" 0 sh -c "sed '/Run it/q' '$WORK/apply-out' | grep -q required_signatures"
+expect "without its links" 1 grep -q example.com "$WORK/apply-out"
+expect_writes "and it is removed" 1
 no_rules
 rm "$FIX/repos_o_r_contents_.github_workflows_review-gate.yml_ref_main"
 expect "no gate on the default branch" 1 settings yy
@@ -1852,6 +1880,12 @@ expect "a --check nothing produces" 1 settings n --check biuld
 cp "$WORK/out" "$WORK/apply-out" # expect writes over out
 expect "is warned about right before the ruleset's question" 0 sh -c "grep -B1 'Run it' '$WORK/apply-out' | grep -q '^warning: --check biuld: no workflow on main seems to produce it'"
 expect "a --check a job produces isn't" 1 grep -q 'warning: --check build' "$WORK/apply-out"
+no_rules
+true >"$FIX/repos_o_r_contents_.github_workflows_ci.yml_ref_main.403"
+rm "$FIX/repos_o_r_contents_.github_workflows_ci.yml_ref_main"
+expect "a --check when a workflow can't be read" 1 settings n --check biuld
+cp "$WORK/out" "$WORK/apply-out"
+expect "says beside the question that it wasn't compared" 0 sh -c "grep -B1 'Run it' '$WORK/apply-out' | grep -q '^warning: --check biuld: couldn.t read every workflow on main'"
 
 # Environments: the two commands go together, and one with something to lose is
 # done by hand.
@@ -1863,6 +1897,19 @@ environment null '[]'
 expect "an environment open to every branch" 1 settings y
 expect_writes "one yes runs both of its commands" 2
 expect "in order" 0 sh -c "grep -- '^api -X' '$FIX/calls' | tail -n 1 | grep -q '^api -X POST repos/o/r/environments/release/deployment-branch-policies -f name=main'"
+# The first command goes through and the second fails: no branch may deploy
+# until a second run adds the one that is missing.
+environment null '[]'
+export FAIL_WRITE=deployment-branch-policies
+expect "an environment whose second command fails" 1 settings y
+unset FAIL_WRITE
+expect_out "says it stopped there" "Nothing after it was run"
+expect_writes "both were tried" 2
+environment '{"protected_branches": false, "custom_branch_policies": true}' '[]'
+fix 'repos/o/r/environments/release/deployment-branch-policies?&per_page=100&page=1' '{"branch_policies": []}'
+expect "a second run after that" 1 settings y
+expect_writes "sends one command" 1
+expect "the one that adds the branch" 0 grep -q '^api -X POST repos/o/r/environments/release/deployment-branch-policies -f name=main' "$FIX/calls"
 environment null '[]'
 expect "an environment declined" 1 settings n
 expect_writes "an environment declined" 0

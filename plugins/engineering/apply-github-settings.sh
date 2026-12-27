@@ -16,8 +16,10 @@
 # gate's status, so every pull request would wait forever. It warns about a
 # --check that no workflow seems to produce, for the same reason. Before it asks
 # about a ruleset it prints the JSON, and sends exactly that. It offers to
-# remove classic branch protection only once it reads back a ruleset that
-# requires a pull request and checks. What no command can fix, such as a missing
+# remove classic branch protection only once it reads back rules on the branch
+# that block deletion and force pushes, and require an approval, review-gate and
+# every --check. It prints the protection first, because that can hold a rule
+# the ruleset doesn't. What no command can fix, such as a missing
 # file or an environment with reviewers a command could drop, it lists for you
 # to do by hand. The approver app isn't covered: github-setup.md has its steps.
 #
@@ -34,7 +36,7 @@ die() { echo "apply-github-settings: $1" >&2; exit 2; }
 
 REPO=""
 ARGS=()
-CHECKS=0
+WANTED=(review-gate)
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo|--check) [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value" ;;
@@ -45,12 +47,12 @@ while [ $# -gt 0 ]; do
     --check)
       # The plan puts the name in double quotes, where the shell reads these.
       case "$2" in *[\"\$\`\\]*) die "--check can't hold a quote, a dollar, a backquote or a backslash" ;; esac
-      ARGS+=(--check "$2"); CHECKS=1 ;;
+      ARGS+=(--check "$2"); WANTED+=("$2") ;;
   esac
   shift 2
 done
 printf '%s\n' "$REPO" | grep -Eqx '[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+' || die "pass --repo owner/repo"
-[ "$CHECKS" = 1 ] || die "pass a --check for each CI job a pull request must pass"
+[ "${#WANTED[@]}" -gt 1 ] || die "pass a --check for each CI job a pull request must pass"
 command -v jq >/dev/null 2>&1 || die "needs jq"
 command -v gh >/dev/null 2>&1 || die "needs gh"
 
@@ -77,6 +79,17 @@ on_branch() {
   gh api "repos/$REPO/contents/.github/workflows/$1?ref=$BRANCH" >/dev/null 2>"$WORK/err" && return 0
   grep -q 'HTTP 404' "$WORK/err" && return 1
   return 2
+}
+# covered: whether the branch's rules, as they are now, require what the plan's
+# ruleset does: classic protection may be what requires the rest.
+covered() {
+  local want
+  want=$(printf '%s\n' "${WANTED[@]}" | jq -R . | jq -cs .)
+  gh api "repos/$REPO/rules/branches/$BRANCH" 2>/dev/null | jq -e --argjson want "$want" '
+    ([.[].type] | index("deletion") and index("non_fast_forward"))
+    and any(.[]; .type == "pull_request" and (.parameters.required_approving_review_count // 0) >= 1)
+    and ($want - [.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] == [])
+  ' >/dev/null 2>&1
 }
 failed() {
   echo "That failed. Nothing after it was run; fix the cause and run this again." >&2
@@ -126,9 +139,13 @@ while IFS= read -r line <&3; do
     "gh api -X DELETE "*"/protection")
       # Read the rules as they are now: the ruleset may have been skipped,
       # declined, or never offered because the audit couldn't read the rules.
-      if ! gh api "repos/$REPO/rules/branches/$BRANCH" 2>/dev/null \
-          | jq -e '([.[].type] | index("pull_request")) and ([.[].type] | index("required_status_checks"))' >/dev/null 2>&1; then
-        echo "Kept classic branch protection: couldn't read a ruleset on $BRANCH that requires a pull request and checks. Run this again once one is active."
+      if ! covered; then
+        echo "Kept classic branch protection: couldn't read rules on $BRANCH that block deletion and force pushes, and require an approval, review-gate and every --check. Run this again once a ruleset does."
+        continue
+      fi
+      if ! gh api "repos/$REPO/branches/$BRANCH/protection" >"$WORK/protection.json" 2>/dev/null \
+          || ! jq 'del(.. | .url?, .contexts_url?, .users_url?, .teams_url?, .apps_url?)' "$WORK/protection.json"; then
+        echo "Kept classic branch protection: couldn't read what it holds. Run this again."
         continue
       fi
       echo "$line"
