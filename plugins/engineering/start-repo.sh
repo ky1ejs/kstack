@@ -35,9 +35,10 @@ for f in AGENTS.md README.md; do
   if [ -e "$f" ] || [ -L "$f" ]; then echo "Kept your $f."; else cp "$plugin/templates/starter/$f" "$f"; fi
 done
 
-# The numbered decision records an existing repo has keep their names.
+# The numbered decision records an existing repo has keep their names. One over
+# 1999 is a date written another way.
 numbered=$({ find docs/decisions -name '[0-9][0-9][0-9][0-9]-*.md' 2>/dev/null || true; } \
-  | sed -nE -e '/^docs\/decisions\/[0-9]{4}-[0-9]{2}-[0-9]{2}[-.]/d' -e 's#^docs/decisions/([0-9]{4})-[^/]*$#\1#p' | sort -n | tail -n 1 | sed 's/^0*//')
+  | sed -nE -e '/^docs\/decisions\/[0-9]{4}-[0-9]{2}-[0-9]{2}[-.]/d' -e 's#^docs/decisions/([01][0-9]{3})-[^/]*$#\1#p' | sort -n | tail -n 1 | sed 's/^0*//')
 jq -n --argjson n "${numbered:-0}" --arg v "$(jq -r .version "$plugin/plugin.json")" --argjson m "$managed" --slurpfile s "$starter" \
   '{versions: {engineering: $v}, managed: $m, owned: ($s[0].owned | keys)}
     + if $n > 0 then {"numbered-records": $n} else {} end' > .github/kstack.json

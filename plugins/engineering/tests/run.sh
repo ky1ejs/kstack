@@ -144,13 +144,15 @@ expect "a wrong argument" 2 sh -c "cd '$own' && $KC --all"
 mkdir "$WORK/kept"
 echo '# Mine' >"$WORK/kept/README.md"
 ln -s nowhere "$WORK/kept/AGENTS.md"
-mkdir -p "$WORK/kept/docs/decisions" && touch "$WORK/kept/docs/decisions/0007-2fa-login.md" "$WORK/kept/docs/decisions/0008-a.md" "$WORK/kept/docs/decisions/0012-One.md"
+mkdir -p "$WORK/kept/docs/decisions" && touch "$WORK/kept/docs/decisions/0007-2fa-login.md" "$WORK/kept/docs/decisions/0008-a.md" "$WORK/kept/docs/decisions/0012-One.md" "$WORK/kept/docs/decisions/2026-12-15_x.md"
 expect "install beside a README" 0 "$HERE/../start-repo.sh" "$WORK/kept"
+rm "$WORK/kept/docs/decisions/2026-12-15_x.md"
 (cd "$WORK/kept" && git init -q && git add -A)
 kept() { (cd "$WORK/kept" && "$KC"); }
 kept >"$WORK/out" 2>&1
 expect_out "a numbered record it had is fine" "ok: decision records are named by date and title"
 touch "$WORK/kept/docs/decisions/0013-new.md"
+expect "a date written another way isn't a number" 0 jq -e '."numbered-records" == 12' "$WORK/kept/.github/kstack.json"
 expect "a new numbered one isn't" 1 kept
 expect_out "and is named" "failed: docs/decisions/0013-new.md isn't named"
 expect "the README is kept" 0 grep -qx '# Mine' "$WORK/kept/README.md"
@@ -1592,6 +1594,11 @@ good_repo() { # every setting as github.md wants it
 good_repo
 expect "repo set up as the rules say" 0 "$G" --repo o/r --check build
 if grep -q "warning" "$WORK/out"; then FAILS=$((FAILS + 1)); echo "FAIL: a produced check was warned about"; cat "$WORK/out"; else PASS=$((PASS + 1)); fi
+fix repos/o/r "$(jq -c '.private = true | del(.security_and_analysis)' "$FIX/repos_o_r")"
+fix repos/o/r/actions/permissions/fork-pr-workflows-private-repos '{"run_workflows_from_fork_pull_requests": false}'
+expect "a private repo with no paid secret scanning" 0 "$G" --repo o/r --check build
+expect_out "says what it goes without" "note: secret scanning push protection is off"
+good_repo
 expect "a required check the ruleset lacks" 1 "$G" --repo o/r --check build --check lint
 expect_out "names the missing check" "missing: required check: lint"
 
@@ -1747,6 +1754,7 @@ for form in \
   'changelog:\n  categories:\n    - {title: "Fix #1", labels: [bug]}\n' \
   '{"changelog":{"categories":[{"title":"A #1","labels":["skip"]}]}}\n' \
   'changelog:\n  exclude: {authors: ["a\n    # b"], labels: [skip]}\n' \
+  'changelog:\n  categories: [{title: "a\n    # b", labels: [skip]}]\n' \
   'changelog:\n  exclude:\n    ? labels\n    : - skip\n' \
   'changelog:\n  exclude: {\n    labels\n    : [skip]}\n' \
   'changelog:\n  exclude:\n    "l\\\\x61bels":\n      - skip\n' \
@@ -1774,7 +1782,7 @@ expect "the approver app isn't checked unless asked" 0 "$G" --repo o/r
 if grep -q "approver app" "$WORK/out"; then FAILS=$((FAILS + 1)); echo "FAIL: approver app checked unasked"; else PASS=$((PASS + 1)); fi
 expect "no approver app" 1 "$G" --repo o/r --approver-app --plan
 expect_out "what the app lacks" "(not set: the variable APPROVER_APP_CLIENT_ID, the secret APPROVER_APP_PRIVATE_KEY in the environment approver-app)"
-expect_out "plan points at the steps" "# By hand: set up the approver app: github-setup.md, step 3."
+expect_out "plan points at the steps" "# By hand: set up the approver app: skills/engineering/github-setup.md, step 3."
 fix 'repos/o/r/actions/variables?&per_page=100&page=1' '{"variables": [{"name": "APPROVER_APP_CLIENT_ID", "value": "Iv1"}]}'
 expect "an approver app with no key" 1 "$G" --repo o/r --approver-app
 expect_out "the key is named alone" "(not set: the secret APPROVER_APP_PRIVATE_KEY"

@@ -26,10 +26,11 @@
 # changes or keeps, and warns about a required check no workflow produces.
 #
 # Prints one line per rule: "ok: ...", "missing: ..." or "unknown: ..." (it
-# couldn't read the setting, usually because only an admin can), and
-# "warning: ..." for a required check that no workflow on the default branch
-# seems to produce (a guess from the workflows' text; it doesn't change the exit
-# code). Exit 0 when everything is ok, 1 when something is missing, 3 when
+# couldn't read the setting, usually because only an admin can), "note: ..." for
+# a paid feature a private repo goes without (github.md), which doesn't change
+# the exit code, and "warning: ..." for a required check that no workflow on the
+# default branch seems to produce (a guess from the workflows' text; it doesn't
+# change the exit code). Exit 0 when everything is ok, 1 when something is missing, 3 when
 # nothing is missing but something couldn't be read or the script can't run.
 # Needs gh and jq.
 
@@ -421,12 +422,12 @@ fi
 
 for feature in secret_scanning secret_scanning_push_protection; do
   rule="$(printf '%s' "$feature" | tr _ ' ') is on"
-  if ! is "$REPO_JSON" '.security_and_analysis != null'; then
-    unknown "$rule ($ADMIN_ONLY)"
-  elif is "$REPO_JSON" ".security_and_analysis.$feature.status == \"enabled\""; then
+  if is "$REPO_JSON" ".security_and_analysis.$feature.status == \"enabled\""; then
     ok "$rule"
+  elif [ "$ADMIN" = 0 ] && ! is "$REPO_JSON" '.security_and_analysis != null'; then
+    unknown "$rule ($ADMIN_ONLY)"
   elif [ "$PRIVATE" = 1 ]; then
-    unknown "$rule (a private repo needs GitHub Secret Protection for it)"
+    echo "note: ${rule% is on} is off (on a private repo it is part of GitHub Secret Protection, a paid product)"
   else
     missing "$rule" "gh api -X PATCH repos/$REPO -f 'security_and_analysis[$feature][status]=enabled'"
   fi
@@ -680,7 +681,7 @@ if [ "$APPROVER" = 1 ]; then
     if [ -z "$lacking" ]; then
       ok "$APP_RULE"
     else
-      missing "$APP_RULE (not set: $lacking)" "# By hand: set up the approver app: github-setup.md, step 3."
+      missing "$APP_RULE (not set: $lacking)" "# By hand: set up the approver app: skills/engineering/github-setup.md, step 3."
     fi
     # The app merges Dependabot's updates the way MERGE_METHOD says, which the
     # repo's settings and its ruleset have to allow. Only an admin sees the settings.
@@ -912,7 +913,7 @@ on {
 }
 line ~ /^ *(- +)?["\047]?labels["\047]?[ \t]*:$/ { key = match(line, /["\047]?labels/) - 1; item = -1; on = 1; next }
 line ~ /^ *(- +)?["\047]?labels["\047]?[ \t]*:[ \t]*\[[ \t]*\]$/ { next }
-raw ~ /(^|[ \t:-])[{]/ { odd(raw); next }
+raw ~ /(^|[[ \t,:-])[{]/ { odd(raw); next }
 raw ~ /^[ \t]*#/ { next }
 raw ~ /(^|[ \t{,"\047-])labels["\047]?[ \t]*:/ || raw ~ /(^|[{,?])[ \t]*["\047]?labels["\047]?[ \t]*$/ || raw ~ /^ *(- +)?\?([ \t]|$)/ || raw ~ /\\[xuU]/ { odd(raw) }
 '

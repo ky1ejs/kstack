@@ -6,7 +6,7 @@
 // approver app also approves the PR, so it can auto-merge once its checks pass. It also passes Dependabot's minor and
 // patch updates that change nothing under .github/, which the approver app approves and sets to auto-merge.
 //
-// Tested by review-gate.test.cjs (`node --test .github/scripts/review-gate.test.cjs`).
+// Tested in kstack, by review-gate.test.cjs beside this file's source.
 
 const STATUS_CONTEXT = "review-gate";
 // Review states that change whether a reviewer approves. A comment-only review leaves their decision as it was.
