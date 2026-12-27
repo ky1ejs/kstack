@@ -1,11 +1,25 @@
-# Keeps the GitHub Actions in .github/workflows pinned to current commits.
-# Dependabot bumps each commit SHA and the version comment beside it.
+# Keeps the GitHub Actions in .github/workflows, and in the workflow templates
+# the engineering plugin hands out, pinned to current commits. Dependabot bumps
+# each commit SHA and the version comment beside it. Outside /, Dependabot reads
+# every YAML file in the folder named, so each folder of templates with a
+# `uses:` line is listed (plugins/engineering/tests/run.sh checks the list). A
+# bump in a template changes the plugin, so its PR also needs the plugin's
+# version bumped before check-versions passes; Actions updates wait for a
+# person anyway. This holds when the actions group puts template and workflow
+# bumps in one PR too.
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    directories:
+      - /
+      - /plugins/engineering/templates
+      - /plugins/engineering/templates/dead-code
+      - /plugins/engineering/templates/github/workflows
     schedule:
       interval: weekly
+    # Wait seven days before proposing a new release, as on the npm entry.
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns: ["*"]

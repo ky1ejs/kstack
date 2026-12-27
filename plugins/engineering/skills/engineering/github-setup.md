@@ -1,5 +1,20 @@
 # Setting up a GitHub repository
 
+## Start a new repository
+
+From `plugins/engineering`, run `./start-repo.sh /path/to/repo` in a checkout of kstack. The destination must exist and have no `.github` directory. This writes local files only. For an existing setup, use the individual templates below.
+
+[kstack-repo-template](https://github.com/ky1ejs/kstack-repo-template) is meant to give the same files through **Use this template** on GitHub. Use it only once its `main` has `.github/workflows/ci.yml`; until then, use the installer. A repo made from it with that file skips the installer and continues with the checklist below. GitHub copies files but leaves labels and rulesets behind.
+
+Nothing keeps kstack-repo-template in step with `templates/` here. After a change to a file `start-repo.sh` installs, run `bash checks/check-copies.sh` on a checkout of kstack-repo-template and copy each file that differs again, in a pull request there; its `dependabot.yml` always differs, since the installer drops the npm example. Its own Dependabot moves its action pins.
+
+- The starter assumes `main`. Adjust both CI and PR events if the default branch differs. Keep the paths in `.github/labeler.yml` and `.github/workflows/ci.yml` in sync when renaming or adding targets. Add each new job to the aggregate's `needs`.
+- CI skips absent folders. As each of `backend/`, `ios/` and `web/` appears, provide its executable `scripts/test-<target>.sh` in the same change, including setup, tests and dead code checks. Until a target exists, green CI only verifies change selection. Changes under `api/` or shared tooling test every present target.
+- Create `backend`, `ios`, `web` and `ci` labels using the commands below before the first PR after installation. PR events and PR labels must be on the default branch. Verify with a PR touching two folders, then remove one change and check that its label disappears.
+- The PR template, release notes and weekly Actions updates are included. Add package managers as needed. Keep the installed files when following the remaining steps. Set up the review gate separately and require `ci` alongside `review-gate` and checks outside CI once they report.
+
+## Configure GitHub
+
 The steps that apply `github.md` to a repo, in order. Each needs an admin of the repo, signed in to `gh`. Run the commands from `plugins/engineering` in a checkout of this plugin, with `OWNER/REPO` replaced, and `DEFAULT_BRANCH` replaced with the repo's default branch. They change the repo's settings, so a person runs them, or says yes to each first.
 
 Start with the audit. It changes nothing, and `--plan` prints the commands for what is missing, which are the ones below:
@@ -114,7 +129,7 @@ Copy into the repo:
 | `pull_request_template.md` | `.github/pull_request_template.md` |
 | `labeler.yml`, `workflows/pr-labels.yml` | `.github/labeler.yml`, `.github/workflows/pr-labels.yml`, in a repo with more than one platform or service |
 
-In `pr-events.yml`, replace `main` with `DEFAULT_BRANCH`. Replace each `<commit sha>` with the full SHA of the release named in the comment beside it, run the gate's tests in CI (`node --test .github/scripts/review-gate.test.cjs`), and give every workflow top-level `permissions:`. Merge this as a pull request before step 6, since the ruleset requires the `review-gate` status these workflows set.
+In `pr-events.yml`, replace `main` with `DEFAULT_BRANCH`. The templates pin each action to the commit of the release named in the comment beside it, and the repo's Dependabot moves the pins. Run the gate's tests in CI (`node --test .github/scripts/review-gate.test.cjs`), and give every workflow top-level `permissions:`. Merge this as a pull request before step 6, since the ruleset requires the `review-gate` status these workflows set.
 
 In the same pull request, add to the repo's agent guidance, such as `AGENTS.md`, that an agent never edits the gate's files and the owner changes them (`github.md`, GitHub Actions, has the wording). From then on the owner makes every change to them.
 

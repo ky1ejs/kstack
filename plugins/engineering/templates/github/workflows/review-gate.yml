@@ -30,12 +30,12 @@ jobs:
     outputs:
       approve: ${{ steps.gate.outputs.approve }}
     steps:
-      - uses: actions/checkout@<commit sha> # v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - name: Set the review-gate status
         id: gate
-        uses: actions/github-script@<commit sha> # v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const { runGate } = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/review-gate.cjs`);
@@ -57,7 +57,7 @@ jobs:
       - name: Generate app token
         id: app-token
         if: ${{ !fromJSON(needs.gate.outputs.approve).merge }}
-        uses: actions/create-github-app-token@<commit sha> # v3
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.APPROVER_APP_CLIENT_ID }}
           private-key: ${{ secrets.APPROVER_APP_PRIVATE_KEY }}
@@ -67,17 +67,17 @@ jobs:
       - name: Generate app token that can merge
         id: merge-token
         if: ${{ fromJSON(needs.gate.outputs.approve).merge }}
-        uses: actions/create-github-app-token@<commit sha> # v3
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.APPROVER_APP_CLIENT_ID }}
           private-key: ${{ secrets.APPROVER_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
-      - uses: actions/checkout@<commit sha> # v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - name: Approve as the approver app
-        uses: actions/github-script@<commit sha> # v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           APPROVAL: ${{ needs.gate.outputs.approve }}
           APP_TOKEN: ${{ steps.app-token.outputs.token || steps.merge-token.outputs.token }}
