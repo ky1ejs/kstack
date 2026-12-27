@@ -1,0 +1,28 @@
+name: Template repo
+
+# Fails while kstack-repo-template differs from what start-repo.sh installs, so
+# a new repo never starts from old files. It isn't a check on pull requests: a
+# change to the starter reaches the template only after it merges here.
+on:
+  schedule:
+    - cron: "17 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  in-step:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: kstack
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ky1ejs/kstack-repo-template
+          persist-credentials: false
+          path: template
+      - name: The template holds the starter's files
+        run: kstack/scripts/template-repo.sh --check template

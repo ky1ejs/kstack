@@ -299,6 +299,12 @@ test("approver sets a Dependabot update to auto-merge once, at the commit the ga
   assert.equal(created.length, 1);
   assert.deepEqual(merges, [{ id: "PR_12", sha: "c", method: "MERGE" }]);
 
+  // The repository variable MERGE_METHOD names another way to merge.
+  process.env.MERGE_METHOD = "squash";
+  await approve(true);
+  assert.equal(merges.pop().method, "SQUASH");
+  process.env.MERGE_METHOD = "";
+
   // Auto-merge is already on.
   state.pull.auto_merge = { merge_method: "merge" };
   await approve(true);

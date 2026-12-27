@@ -1,0 +1,20 @@
+{
+  "managed": {
+    ".github/pull_request_template.md": "templates/github/pull_request_template.md",
+    ".github/release.yml": "templates/github/release.yml",
+    ".github/scripts/affected.sh": "templates/github/scripts/affected.sh",
+    ".github/scripts/kstack-check.sh": "templates/github/scripts/kstack-check.sh",
+    ".github/scripts/review-gate.cjs": "templates/github/scripts/review-gate.cjs",
+    ".github/workflows/ci.yml": "templates/affected-ci.yml",
+    ".github/workflows/pr-events.yml": "templates/github/workflows/pr-events.yml",
+    ".github/workflows/pr-labels.yml": "templates/github/workflows/pr-labels.yml",
+    ".github/workflows/review-gate.yml": "templates/github/workflows/review-gate.yml"
+  },
+  "owned": {
+    ".github/dependabot.yml": "templates/github/dependabot.yml",
+    ".github/labeler.yml": "templates/github/targets.json",
+    ".github/targets.json": "templates/github/targets.json",
+    "AGENTS.md": "templates/starter/AGENTS.md",
+    "README.md": "templates/starter/README.md"
+  }
+}

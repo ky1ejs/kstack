@@ -195,9 +195,9 @@ async function runGate({ github, context, core }, { attempts = 5, delayMs = 3000
   return verdict.merge ? { number: pull.number, sha: pull.head.sha, merge: true } : { number: pull.number, sha: pull.head.sha };
 }
 
-// How the approver app merges Dependabot's updates. It must be one of the merge methods the repository's settings
-// and the default branch's ruleset allow: "MERGE", "SQUASH" or "REBASE".
-const MERGE_METHOD = "MERGE";
+// How the approver app merges Dependabot's updates: the repository variable MERGE_METHOD, "MERGE" when it isn't set. It
+// must be one the repository's settings and the default branch's ruleset allow: "MERGE", "SQUASH" or "REBASE".
+const mergeMethod = () => (process.env.MERGE_METHOD || "MERGE").toUpperCase();
 
 // Approves a PR at sha as the approver app, unless the PR has moved on or the app already approved that commit.
 // With merge, it also sets the PR to auto-merge at that commit, so the merge waits for the PR's checks.
@@ -219,14 +219,14 @@ async function approve({ github, context, core }, { approver, appLogin, number, 
       `mutation($id: ID!, $sha: GitObjectID!, $method: PullRequestMergeMethod!) {
         enablePullRequestAutoMerge(input: { pullRequestId: $id, expectedHeadOid: $sha, mergeMethod: $method }) { clientMutationId }
       }`,
-      { id: pull.node_id, sha, method: MERGE_METHOD },
+      { id: pull.node_id, sha, method: mergeMethod() },
     );
     core.notice(`Set #${number} to auto-merge at ${sha.slice(0, 7)}.`);
   } catch (error) {
     // GitHub won't set auto-merge on a PR that can already merge, as when its checks passed before this approval.
     // Merge it now instead, at the commit the gate checked.
     if (!/clean status/i.test(error.message)) throw error;
-    await approver.rest.pulls.merge({ ...context.repo, pull_number: number, sha, merge_method: MERGE_METHOD.toLowerCase() });
+    await approver.rest.pulls.merge({ ...context.repo, pull_number: number, sha, merge_method: mergeMethod().toLowerCase() });
     core.notice(`Merged #${number} at ${sha.slice(0, 7)}.`);
   }
 }

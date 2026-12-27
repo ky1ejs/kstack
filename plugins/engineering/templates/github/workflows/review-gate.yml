@@ -81,6 +81,7 @@ jobs:
         env:
           APPROVAL: ${{ needs.gate.outputs.approve }}
           APP_TOKEN: ${{ steps.app-token.outputs.token || steps.merge-token.outputs.token }}
+          MERGE_METHOD: ${{ vars.MERGE_METHOD }}
           APP_SLUG: ${{ steps.app-token.outputs.app-slug || steps.merge-token.outputs.app-slug }}
         with:
           script: |

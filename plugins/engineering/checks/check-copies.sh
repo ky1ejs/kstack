@@ -14,11 +14,10 @@
 # or the folder isn't in a git checkout. Needs git, curl, tr, sed, awk, diff
 # and cmp.
 # Action pins and line endings (a copy checked out with CRLF) are ignored. A
-# copy the repo edited on purpose, such as review-gate.cjs with its
-# MERGE_METHOD set, pr-events.yml with another default branch, or labeler.yml
-# and dependabot.yml with the repo's own entries, shows as differing: read the
-# diff it prints under it, which leaves out pins and line endings too. Paths
-# are from the repo's top folder.
+# copy the repo edited on purpose, such as pr-events.yml with another default
+# branch, or labeler.yml and dependabot.yml with the repo's own entries, shows
+# as differing: read the diff it prints under it, which leaves out pins and line
+# endings too. Paths are from the repo's top folder.
 #
 # Not for a required CI check: a new plugin version would then fail every pull
 # request. Run it when you update the plugin, or on a schedule that reports.

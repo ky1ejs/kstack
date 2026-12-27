@@ -681,6 +681,31 @@ if [ "$APPROVER" = 1 ]; then
     else
       missing "$APP_RULE (not set: $lacking)" "# By hand: set up the approver app: github-setup.md, step 3."
     fi
+    # The app merges Dependabot's updates the way MERGE_METHOD says, which the
+    # repo's settings and its ruleset have to allow. Only an admin sees the settings.
+    METHOD_RULE="the approver app's merge method is one the repo allows"
+    method=$(printf '%s' "$VARS" | jq -r '[.[]? | select(.name == "MERGE_METHOD") | .value | ascii_downcase] | first // ""')
+    method=${method:-merge}
+    allowed=$(jq -cn --argjson r "$REPO_JSON" --argjson b "${RULES:-[]}" '
+      [["merge", $r.allow_merge_commit], ["squash", $r.allow_squash_merge], ["rebase", $r.allow_rebase_merge]]
+      | if any(.[]; .[1] == null) then null
+        else map(select(.[1]) | .[0]) - (["merge", "squash", "rebase"] as $all
+          | [$b[]? | select(.type == "pull_request") | .parameters.allowed_merge_methods // empty | $all - .] | add // []) end')
+    if [ "$allowed" = null ]; then
+      unknown "$METHOD_RULE ($ADMIN_ONLY)"
+    elif is "$allowed" "index(\"$method\")"; then
+      ok "$METHOD_RULE ($method)"
+    elif is "$allowed" 'length > 0'; then
+      first=$(printf '%s' "$allowed" | jq -r '.[0] | ascii_upcase')
+      if is "$VARS" 'any(.[]; .name == "MERGE_METHOD")'; then
+        fix="gh api -X PATCH repos/$REPO/actions/variables/MERGE_METHOD -f value=$first"
+      else
+        fix="gh api -X POST repos/$REPO/actions/variables -f name=MERGE_METHOD -f value=$first"
+      fi
+      missing "$METHOD_RULE (it is $method)" "$fix"
+    else
+      missing "$METHOD_RULE (none is)" "# By hand: allow the same merge method in the repo's settings and in its ruleset."
+    fi
   fi
 fi
 
@@ -975,6 +1000,16 @@ if [ "$wf_state" = 0 ]; then
     if [ -z "$top" ] || printf '%s\n' "$top" | grep -Eq 'write-all'; then
       wf_bad=1
       missing "$f sets top-level permissions, not write-all" "# By hand: add a top-level permissions: block to $f (permissions: {} or contents: read), and grant more per job."
+    fi
+    # kstack's ci.yml and pr-events.yml name the default branch. On a repo with
+    # another one, pr-events.yml never starts the review gate for a push.
+    if printf '%s\n' "$text" | head -n 1 | grep -q '^# Source: https://raw\.githubusercontent\.com/ky1ejs/kstack/'; then
+      named=$(printf '%s\n' "$text" | sed 's/#.*//' | sed -nE 's/^[[:space:]]+branches:[[:space:]]*\[(.*)\][[:space:]]*$/\1/p' | tr ',' '\n' | tr -d "\"' \t" | sort -u)
+      if [ -n "$named" ] && ! printf '%s\n' "$named" | grep -Fxqe "$BRANCH"; then
+        wf_bad=1
+        named=$(printf '%s' "$named" | tr '\n' ' ')
+        missing "$f names the default branch, $BRANCH (it names $named)" "# By hand: rename the default branch to $named, which kstack's workflows name, or name $BRANCH in $f."
+      fi
     fi
   done <"$WORK/wf.list"
   [ "$wf_bad" = 0 ] && ok "workflows use no pull_request_target and set top-level permissions, not write-all"

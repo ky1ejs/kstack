@@ -2,17 +2,15 @@
 
 ## Start a new repository
 
-From `plugins/engineering`, run `./start-repo.sh /path/to/repo` in a checkout of kstack. The destination must exist and have no `.github` directory. This writes local files only. For an existing setup, use the individual templates below.
+Choose **Use this template** on [kstack-repo-template](https://github.com/ky1ejs/kstack-repo-template) and follow the steps in its README, `templates/starter/README.md` here. Each step names the command that passes once it is done.
 
-[kstack-repo-template](https://github.com/ky1ejs/kstack-repo-template) is meant to give the same files through **Use this template** on GitHub. Use it only once its `main` has `.github/workflows/ci.yml`; until then, use the installer. A repo made from it with that file skips the installer and continues with the checklist below. GitHub copies files but leaves labels and rulesets behind.
+For a repository that exists and has no `.github` directory, run `./start-repo.sh /path/to/repo` from `plugins/engineering` in a checkout of kstack. It writes the same files, and the steps continue from step 2.
 
-Nothing keeps kstack-repo-template in step with `templates/` here. After a change to a file `start-repo.sh` installs, run `bash checks/check-copies.sh` on a checkout of kstack-repo-template and copy each file that differs again, in a pull request there; its `dependabot.yml` always differs, since the installer drops the npm example. Its own Dependabot moves its action pins.
+- **To see which files have a newer version,** run `bash checks/check-copies.sh /path/to/repo`. To take it, copy each file in `managed` from its `source` again, set its `hash` to what `.github/scripts/kstack-check.sh --hash FILE` prints, and set `versions.engineering`.
+- **List an API schema's folder under `shared` in `.github/targets.json`,** so a change to it tests every target.
+- **The files don't include the approver app.** Step 3 below sets it up.
 
-- The starter assumes `main`. Adjust both CI and PR events if the default branch differs.
-- The starter names no target. `.github/targets.json` is the one place a repo lists them, whatever they are: an app, a service, a package, a site. Each entry has the target's name, the paths it builds from, its runner, one command that sets up, builds and tests it, and one that fails on dead code in it. The header of `.github/scripts/affected.sh` has the format. Adding a target changes the map and no workflow, and the token that pushes it needs no permission to write workflows. The same goes for a change that weakens CI, such as removing a target, adding to `ignored` or loosening a command, so that one needs the owner's yes, as a workflow change does.
-- CI fails while a tracked file sits in a folder that no target, `shared` or `ignored` entry covers, so the pull request that adds the first code also adds its target. Until then, a pull request that changes only documentation or CI passes with no target run, and one that adds code fails, in the top folder and `scripts/` too. A build manifest such as `package.json` or `go.mod` needs an entry wherever it is: a documentation site under `docs/` is a target like any other. CI also fails on a `paths` or `shared` entry that matches no tracked file, such as a folder written without its `/`. List an API schema's folder under `shared`, so a change to it tests every target.
-- After changing the map, run `.github/scripts/affected.sh --labeler > .github/labeler.yml`; CI fails while the labels are behind it. Create the `ci` label, and a label named after each target, using the commands below before the first PR that follows. PR events and PR labels must be on the default branch. Verify with a PR touching two targets, then remove one change and check that its label disappears.
-- The PR template, release notes and weekly Actions updates are included. Add package managers as needed. Keep the installed files when following the remaining steps. Set up the review gate separately and require `ci` alongside `review-gate` and checks outside CI once they report.
+kstack-repo-template holds what `start-repo.sh` writes into an empty folder. `scripts/template-repo.sh --check PATH` compares a checkout of it with kstack, and `--write PATH` brings it up to date.
 
 ## Configure GitHub
 
@@ -144,7 +142,7 @@ In the same pull request, add to the repo's agent guidance, such as `AGENTS.md`,
 
 Keep the `Source:` line at the top of every file you copy here: the plugin's `checks/check-copies.sh` uses it to show when the repo's copy has fallen behind.
 
-For CI that tests only affected targets, copy `templates/affected-ci.yml` to `.github/workflows/ci.yml`, `templates/github/scripts/affected.sh` to `.github/scripts/affected.sh` and `templates/github/targets.json` to `.github/targets.json`, then name the repo's targets in the map; `start-repo.sh` does this for a new repo.
+For CI that tests only affected targets, copy `templates/affected-ci.yml` to `.github/workflows/ci.yml`, `templates/github/scripts/affected.sh` to `.github/scripts/affected.sh` and `templates/github/targets.json` to `.github/targets.json`, then name the repo's targets in the map.
 
 In `labeler.yml`, list the repo's own platforms and services in place of the examples, or, with the target map, write the file from it: `.github/scripts/affected.sh --labeler > .github/labeler.yml`. Create each label it names before the next pull request after this one merges, one command per label, with the label's name and the folder it covers:
 
