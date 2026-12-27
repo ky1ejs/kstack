@@ -82,7 +82,7 @@ update() {
   if older "$VERSION" "$have"; then die "this repo has engineering $have, newer than this command's $VERSION"; fi
   if [ "$have" = "$VERSION" ]; then echo "ok: up to date (engineering $VERSION)"; return 0; fi
   if [ "$only_check" = 1 ]; then echo "failed: engineering $have here, and $VERSION is out. Run kstack update."; return 1; fi
-  [ -z "$(git status --porcelain)" ] || die "uncommitted changes. Commit them first"
+  [ -z "$(git status --porcelain --untracked-files=normal)" ] || die "uncommitted changes. Commit them first"
 
   work=$(mktemp -d) || exit 2
   # shellcheck disable=SC2064 # the folder's name now, not at exit
@@ -117,9 +117,12 @@ EOF
 
   # The list is written last, so a run that fails halfway leaves a checkout with
   # changes, which the next run refuses.
+  # The undo names only what this run touched, each unedited until then.
+  touched=""
+  added=""
   stopped() {
     echo "kstack: couldn't $1. Undo what was written with:" >&2
-    printf '  git -C %q checkout -- . && git -C %q clean -fdq\n' "$PWD" "$PWD" >&2
+    printf '  cd %q && git checkout -q -- %s%s%s\n' "$PWD" "$LOCK" "$touched" "${added:+ && rm -f$added}" >&2
     exit 2
   }
   cp "$LOCK" "$work/lock"
@@ -130,18 +133,27 @@ EOF
       echo "kept: $path (yours)"
       continue
     fi
+    if jq -e --arg p "$path" '.managed[$p] // {source: "plugins/engineering/"} | .source | startswith("plugins/engineering/") | not' "$LOCK" >/dev/null; then
+      echo "kept: $path (from another plugin)"
+      continue
+    fi
     if jq -e --arg p "$path" '.managed | has($p)' "$LOCK" >/dev/null; then
       awk -f "$HERE/newer-pins.awk" "$path" "$work/new/$path" >"$work/file" || stopped "read the pins in $path"
       if ! cmp -s "$work/file" "$path"; then
+        touched="$touched $(printf '%q' "$path")"
         cat "$work/file" >"$path" || stopped "write $path"
         echo "updated: $path"
       fi
-      if [ -x "$work/new/$path" ]; then chmod +x "$path" || stopped "make $path executable"; fi
+      if [ -x "$work/new/$path" ] && [ ! -x "$path" ]; then
+        touched="$touched $(printf '%q' "$path")"
+        chmod +x "$path" || stopped "make $path executable"
+      fi
     elif [ -e "$path" ] || [ -L "$path" ]; then
       echo "kept: $path (yours: kstack now has one too, so it is listed under \"owned\")"
       set_lock --arg p "$path" '.owned += [$p]'
       continue
     else
+      added="$added $(printf '%q' "$path")"
       { mkdir -p "$(dirname "$path")" && cp "$work/new/$path" "$path"; } || stopped "add $path"
       echo "added: $path"
     fi
@@ -156,6 +168,7 @@ EOF
       set_lock --arg p "$path" 'del(.managed[$p]) | .owned += [$p]'
       continue
     fi
+    touched="$touched $(printf '%q' "$path")"
     rm "$path" || stopped "remove $path"
     set_lock --arg p "$path" 'del(.managed[$p])'
     echo "removed: $path"

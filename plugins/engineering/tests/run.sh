@@ -265,11 +265,17 @@ expect_out "names it" "couldn't add .github/release.yml. Undo what was written w
 expect "the version isn't recorded" 0 jq -e '.versions.engineering == "0.9.0"' "$own/.github/kstack.json"
 rm "$WORK/failing/cp"
 expect "one it can't remove, after others were written" 2 sh -c "cd '$own' && PATH='$WORK/failing:$PATH' '$KS' update"
-undo=$(sed -n 's/^  \(git -C .*\)/\1/p' "$WORK/out")
+undo=$(sed -n 's/^  \(cd .*\)/\1/p' "$WORK/out")
+echo 'my notes' >"$own/notes.txt"
 expect "leaves the version too" 0 jq -e '.versions.engineering == "0.9.0"' "$own/.github/kstack.json"
 expect "and the next run refuses" 2 ks update
 expect "the printed command undoes it" 0 bash -c "${undo:-false}"
+expect "and nothing of the person's" 0 grep -qx 'my notes' "$own/notes.txt"
+rm "$own/notes.txt"
 expect "all of it" 0 unchanged
+echo 'my notes' >"$own/notes.txt"
+git -C "$own" config status.showUntrackedFiles no
+expect "an untracked file git is told not to show" 2 ks update
 old_repo
 relock 'del(.managed[".github/scripts/affected.sh"]) | .owned += [".github/scripts/affected.sh"]'
 sed '/^# Source: /d' "$own/.github/scripts/affected.sh" >"$own/.github/mine.sh" && chmod +x "$own/.github/mine.sh"
@@ -285,6 +291,13 @@ expect "another plugin's file" 0 ks update
 expect_out "and one that is the repo's from this version on" "kept: AGENTS.md (yours from this version on)"
 expect "are kept" 0 test -f "$own/.github/other.sh" -a -f "$own/AGENTS.md"
 expect "and listed right" 0 jq -e '(.managed | has(".github/other.sh")) and (.owned | index("AGENTS.md"))' "$own/.github/kstack.json"
+old_repo
+relock '.managed[".github/release.yml"] = {source: "plugins/other/release.yml", hash: .managed[".github/old.sh"].hash}'
+cp "$own/.github/old.sh" "$own/.github/release.yml"
+ks_commit
+expect "another plugin's file that the starter has too" 0 ks update
+expect_out "is said to be kept" "kept: .github/release.yml (from another plugin)"
+expect "and is" 0 cmp "$own/.github/release.yml" <(echo '# old')
 old_repo
 relock "del(.managed[\"$KC\"]) | .owned += [\"$KC\"]"
 rm "$own/$KC"
@@ -322,6 +335,7 @@ expect_out "and a comment is kept whole" "- uses: a/b@11111111111111111111111111
 printf '%s\n' '- uses: a/b@5555555555555555555555555555555555555555' '- uses: a/b@1111111111111111111111111111111111111111 # v99.0.0' >"$WORK/pins.old"
 expect "a newer pin after one with no version" 0 awk -f "$HERE/../newer-pins.awk" "$WORK/pins.old" "$WORK/pins.new"
 expect_out "is kept" "- uses: a/b@1111111111111111111111111111111111111111 # v99.0.0"
+expect_out "and the one with no version is named" "pin replaced: a/b@5555555555555555555555555555555555555555, which"
 
 # scripts/pack-kstack.sh packs it for a release.
 mkdir "$WORK/pack" "$WORK/pack2" "$WORK/unpacked"

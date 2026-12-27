@@ -14,17 +14,27 @@ function newer(p, q,  a, b, i) { # whether pin p's version is newer than q's
   for (i = 1; i <= 3; i++) if (a[i] + 0 != b[i] + 0) return a[i] + 0 > b[i] + 0
   return 0
 }
-FILENAME == ARGV[1] { sub(/\r$/, ""); p = pin($0); if (p != "" && (!(action(p) in had) || had[action(p)] !~ /# v/ || newer(p, had[action(p)]))) had[action(p)] = p; next }
+FILENAME == ARGV[1] {
+  sub(/\r$/, ""); p = pin($0)
+  if (p == "") next
+  if (p !~ /# v/) bare[++n] = p
+  if (!(action(p) in had) || had[action(p)] !~ /# v/ || newer(p, had[action(p)])) had[action(p)] = p
+  next
+}
 {
   p = pin($0)
-  if (p != "" && (action(p) in had)) {
-    old = had[action(p)]
-    if (newer(old, p)) {
-      i = index($0, p)
-      $0 = substr($0, 1, i - 1) old substr($0, i + length(p))
-    } else if (old !~ /# v/ && index(p, old) != 1 && !said[old]++) {
-      print "pin replaced: " old ", which names no version to compare" > "/dev/stderr"
-    }
+  if (p != "" && (action(p) in had) && newer(had[action(p)], p)) {
+    i = index($0, p)
+    $0 = substr($0, 1, i - 1) had[action(p)] substr($0, i + length(p))
+    p = had[action(p)]
   }
+  if (p != "") now[action(p)] = p
   print
+}
+END {
+  for (i = 1; i <= n; i++) {
+    p = bare[i]
+    if ((action(p) in now) && index(now[action(p)], p) != 1 && !said[p]++)
+      print "pin replaced: " p ", which names no version to compare" > "/dev/stderr"
+  }
 }
