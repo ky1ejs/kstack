@@ -18,7 +18,7 @@
 # about a ruleset it prints the JSON, and sends exactly that. It offers to
 # remove classic branch protection only once it reads back rules on the branch
 # that block deletion and force pushes, and require an approval, review-gate and
-# every --check. It prints the protection first, because that can hold a rule
+# every --check, of everyone but admins. It prints the protection first, because that can hold a rule
 # the ruleset doesn't. What no command can fix, such as a missing
 # file or an environment with reviewers a command could drop, it lists for you
 # to do by hand. The approver app isn't covered: github-setup.md has its steps.
@@ -81,15 +81,21 @@ on_branch() {
   return 2
 }
 # covered: whether the branch's rules, as they are now, require what the plan's
-# ruleset does: classic protection may be what requires the rest.
+# ruleset does, of everyone but admins: classic protection may be what requires
+# the rest, or what holds someone a ruleset lets past.
 covered() {
-  local want
+  local want rules id
   want=$(printf '%s\n' "${WANTED[@]}" | jq -R . | jq -cs .)
-  gh api "repos/$REPO/rules/branches/$BRANCH" 2>/dev/null | jq -e --argjson want "$want" '
+  rules=$(gh api "repos/$REPO/rules/branches/$BRANCH" 2>/dev/null) || return 1
+  printf '%s' "$rules" | jq -e --argjson want "$want" '
     ([.[].type] | index("deletion") and index("non_fast_forward"))
     and any(.[]; .type == "pull_request" and (.parameters.required_approving_review_count // 0) >= 1)
     and ($want - [.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] == [])
-  ' >/dev/null 2>&1
+  ' >/dev/null 2>&1 || return 1
+  for id in $(printf '%s' "$rules" | jq -r '[.[].ruleset_id // empty] | unique | .[]'); do
+    gh api "repos/$REPO/rulesets/$id" 2>/dev/null | jq -e '.bypass_actors != null and all(.bypass_actors[];
+      .bypass_mode == "pull_request" and ((.actor_type == "RepositoryRole" and .actor_id == 5) or .actor_type == "OrganizationAdmin"))' >/dev/null 2>&1 || return 1
+  done
 }
 failed() {
   echo "That failed. Nothing after it was run; fix the cause and run this again." >&2
@@ -140,7 +146,7 @@ while IFS= read -r line <&3; do
       # Read the rules as they are now: the ruleset may have been skipped,
       # declined, or never offered because the audit couldn't read the rules.
       if ! covered; then
-        echo "Kept classic branch protection: couldn't read rules on $BRANCH that block deletion and force pushes, and require an approval, review-gate and every --check. Run this again once a ruleset does."
+        echo "Kept classic branch protection: couldn't read rules on $BRANCH that block deletion and force pushes, and require an approval, review-gate and every --check, with only admins on a bypass list, for pull requests only. Run this again once a ruleset does."
         continue
       fi
       if ! gh api "repos/$REPO/branches/$BRANCH/protection" >"$WORK/protection.json" 2>/dev/null \

@@ -1373,7 +1373,12 @@ if [ "$2" = -X ]; then
 fi
 key=$(printf '%s' "$2" | sed 's#[/?&=]#_#g')
 if [ -f "$FIX/$key.403" ]; then echo "gh: Forbidden (HTTP 403)" >&2; exit 1; fi
-if [ -f "$FIX/$key" ]; then cat "$FIX/$key"; exit 0; fi
+if [ -f "$FIX/$key" ]; then
+  cat "$FIX/$key"
+  # A test can have a path answer its first read only.
+  [ ! -f "$FIX/read-once-${key#repos_o_r_branches_}" ] || mv "$FIX/$key" "$FIX/$key.403"
+  exit 0
+fi
 echo "gh: Not Found (HTTP 404)" >&2
 exit 1
 STUB
@@ -1847,6 +1852,19 @@ weaker "no review-gate" 'map(if .type == "required_status_checks" then .paramete
 weaker "a --check missing" 'map(if .type == "required_status_checks" then .parameters.required_status_checks |= map(select(.context != "build")) else . end)'
 weaker "force pushes allowed" 'map(select(.type != "non_fast_forward"))'
 weaker "deletion allowed" 'map(select(.type != "deletion"))'
+no_rules
+fix repos/o/r/rules/branches/main "$GOOD_RULES"
+fix repos/o/r/rulesets/1 '{"id": 1, "bypass_actors": [{"actor_id": 4, "actor_type": "RepositoryRole", "bypass_mode": "always"}]}'
+expect "rules that more than admins can bypass" 1 settings yyyy
+expect_out "classic protection stays while they can" "Kept classic branch protection: couldn't read rules on main"
+expect "and isn't sent a DELETE" 1 grep -q -- DELETE "$FIX/calls"
+no_rules
+fix repos/o/r/rules/branches/main "$GOOD_RULES"
+fix read-once-main_protection ''
+# Exits 0: the audit says nothing of protection it can't read.
+expect "classic protection that can't be read back" 0 settings yyyy
+expect_out "says so" "Kept classic branch protection: couldn't read what it holds"
+expect "and keeps it" 1 grep -q -- DELETE "$FIX/calls"
 no_rules
 fix repos/o/r/rules/branches/main '[{"type": "pull_request", "ruleset_id": 1, "parameters": {"required_approving_review_count": 0}}, {"type": "required_status_checks", "ruleset_id": 1, "parameters": {"required_status_checks": [{"context": "lint"}]}}]'
 rm "$FIX/repos_o_r_contents_.github_workflows_review-gate.yml_ref_main"
