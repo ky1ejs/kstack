@@ -376,10 +376,14 @@ fi
 for record in docs/decisions/*.md; do
   name=${record##*/}
   [ "$name" != README.md ] || continue
-  if ! printf '%s\n' "$name" | grep -Eq '^(20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])|00[0-5][0-9]|006[0-2])-[a-z0-9]+(-[a-z0-9]+)*\.md$'; then
+  if ! printf '%s\n' "$name" | grep -Eq '^(20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])|000[1-9]|00[1-5][0-9]|006[0-2])-[a-z0-9]+(-[a-z0-9]+)*\.md$'; then
     err "$record: name a new decision record by its date and a short title, such as 2026-12-27-short-title.md"
   fi
   grep -Fq "($name)" docs/decisions/README.md || err "$record: docs/decisions/README.md has no line that links it"
+done
+# 0001 to 0062 are all taken, so a new numbered record reuses one.
+for number in $(printf '%s\n' docs/decisions/[0-9][0-9][0-9][0-9]-*.md | sed 's|.*/||' | grep -Ev '^20[0-9]{2}-[0-9]{2}-[0-9]{2}-' | cut -c1-4 | sort | uniq -d); do
+  err "docs/decisions: two records are numbered $number; name the newer one by its date and a short title, such as 2026-12-27-short-title.md"
 done
 
 if [ "$ERRORS" -gt 0 ]; then

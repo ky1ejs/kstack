@@ -200,7 +200,11 @@ record() { # record <file name>: adds a record and its line in the index
 }
 record 2027-01-05-a-dated-record.md
 expect "a new record named by date and title passes" "$(validate "$b")" 0
-for name in 0063-a-numbered-record.md 2027-13-05-no-such-month.md 2027-01-05.md 2027-01-05-Capitals.md; do
+record 0062-a-reused-number.md
+expect "a new record that reuses a number fails" "$(validate "$b")" 1
+expect "  and the number is named" "$(has "error: $D_DIR: two records are numbered 0062; name the newer one by its date")" yes
+rm "$R/$D_DIR/0062-a-reused-number.md"
+for name in 0000-zero.md 0063-a-numbered-record.md 2027-13-05-no-such-month.md 2027-01-05.md 2027-01-05-Capitals.md; do
   record "$name"
   expect "a new record named $name fails" "$(validate "$b")" 1
   expect "  and is named" "$(has "error: $D_DIR/$name: name a new decision record by its date")" yes
