@@ -81,7 +81,7 @@ failed() { # failed <rule> [<what to do>]...
 # What is wrong with kstack.json, one line each. Every `if` has its `else`, so
 # jq 1.5 and 1.6 read it too.
 PROBLEMS=$(jq -r '
-  def is_path: type == "string" and length > 0 and (test("[\\t\\n\\r]|^/|(^|/)\\.(\\.|git)?(/|$)"; "i") | not);
+  def is_path: type == "string" and length > 0 and (test("[\\t\\n\\r]|(^|/)(\\.(\\.|git)?)?(/|$)"; "i") | not);
   if type != "object" then "it must be an object"
   else
     (keys - ["versions", "managed", "owned", "numbered-records"] | .[] | "unknown key \"\(.)\""),

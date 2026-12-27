@@ -172,7 +172,7 @@ old_repo() { # a repo at 0.9.0: ci.yml differed, release.yml didn't exist yet, o
   rm "$own/.github/release.yml"
   jq --arg ci "$(hash_in_own .github/workflows/ci.yml)" --arg old "$(hash_in_own .github/old.sh)" '
     .versions.engineering = "0.9.0" | .managed[".github/workflows/ci.yml"].hash = $ci
-    | .managed[".github/old.sh"] = {source: "a", hash: $old} | del(.managed[".github/release.yml"])' \
+    | .managed[".github/old.sh"] = {source: "plugins/engineering/templates/old.sh", hash: $old} | del(.managed[".github/release.yml"])' \
     "$own/.github/kstack.json" >"$WORK/lock" && mv "$WORK/lock" "$own/.github/kstack.json"
   ks_commit
 }
@@ -238,7 +238,7 @@ expect "a folder that is a link" 2 ks update
 expect "gets no new file" 1 test -e "$WORK/outside/dot-github/release.yml"
 expect "and loses none" 0 test -f "$WORK/outside/dot-github/old.sh"
 # Nor with a list kstack-check.sh refuses.
-for change in '.managed["docs/x.md"] = "oops"' '.owned += [".github/old.sh"]' '.managed[".git/config"] = {source: "a", hash: ("0" * 40)}'; do
+for change in '.managed["docs/x.md"] = "oops"' '.owned += [".github/old.sh"]' '.managed[".git/config"] = {source: "a", hash: ("0" * 40)}' '.managed[".github//targets.json"] = {source: "a", hash: ("0" * 40)}'; do
   old_repo
   echo '# mine' >>"$own/.github/scripts/affected.sh"
   relock "$change"
@@ -261,12 +261,15 @@ exec /bin/rm "$@"
 STUB
 chmod +x "$WORK/failing/cp" "$WORK/failing/rm"
 expect "a file it can't write" 2 sh -c "cd '$own' && PATH='$WORK/failing:$PATH' '$KS' update"
-expect_out "says how to go back" "couldn't add .github/release.yml. Undo what was written with: git checkout . && git clean -d .github"
+expect_out "names it" "couldn't add .github/release.yml. Undo what was written with:"
 expect "the version isn't recorded" 0 jq -e '.versions.engineering == "0.9.0"' "$own/.github/kstack.json"
 rm "$WORK/failing/cp"
 expect "one it can't remove, after others were written" 2 sh -c "cd '$own' && PATH='$WORK/failing:$PATH' '$KS' update"
+undo=$(sed -n 's/^  \(git -C .*\)/\1/p' "$WORK/out")
 expect "leaves the version too" 0 jq -e '.versions.engineering == "0.9.0"' "$own/.github/kstack.json"
 expect "and the next run refuses" 2 ks update
+expect "the printed command undoes it" 0 bash -c "${undo:-false}"
+expect "all of it" 0 unchanged
 old_repo
 relock 'del(.managed[".github/scripts/affected.sh"]) | .owned += [".github/scripts/affected.sh"]'
 sed '/^# Source: /d' "$own/.github/scripts/affected.sh" >"$own/.github/mine.sh" && chmod +x "$own/.github/mine.sh"
@@ -274,6 +277,20 @@ rm "$own/.github/scripts/affected.sh" && ln -s ../mine.sh "$own/.github/scripts/
 ks_commit
 expect "a link the repo owns is no reason to stop" 0 ks update
 expect "and is left alone" 0 test -L "$own/.github/scripts/affected.sh"
+old_repo
+relock ".managed[\".github/other.sh\"] = {source: \"plugins/other/a.sh\", hash: \"$(hash_in_own .github/old.sh)\"} | .managed[\"AGENTS.md\"] = {source: \"plugins/engineering/a\", hash: \"$(hash_in_own AGENTS.md)\"} | .owned -= [\"AGENTS.md\"]"
+cp "$own/.github/old.sh" "$own/.github/other.sh"
+ks_commit
+expect "another plugin's file" 0 ks update
+expect_out "and one that is the repo's from this version on" "kept: AGENTS.md (yours from this version on)"
+expect "are kept" 0 test -f "$own/.github/other.sh" -a -f "$own/AGENTS.md"
+expect "and listed right" 0 jq -e '(.managed | has(".github/other.sh")) and (.owned | index("AGENTS.md"))' "$own/.github/kstack.json"
+old_repo
+relock "del(.managed[\"$KC\"]) | .owned += [\"$KC\"]"
+rm "$own/$KC"
+ks_commit
+expect "an update in a repo that dropped the check script" 2 ks update
+expect_out "says so" "$KC isn't there to run"
 old_repo
 rm "$own/$KC"
 expect "kstack check with no script to run" 2 ks check
@@ -301,6 +318,10 @@ printf '%s\n' '- uses: a/b@1111111111111111111111111111111111111111 # v2.0.0-bet
 expect "a pin with no version" 0 awk -f "$HERE/../newer-pins.awk" "$WORK/pins.old" "$WORK/pins.new"
 expect_out "is named when it is replaced" "pin replaced: c/d@2222222222222222222222222222222222222222, which names no version to compare"
 expect_out "and a comment is kept whole" "- uses: a/b@1111111111111111111111111111111111111111 # v2.0.0-beta.1"
+
+printf '%s\n' '- uses: a/b@5555555555555555555555555555555555555555' '- uses: a/b@1111111111111111111111111111111111111111 # v99.0.0' >"$WORK/pins.old"
+expect "a newer pin after one with no version" 0 awk -f "$HERE/../newer-pins.awk" "$WORK/pins.old" "$WORK/pins.new"
+expect_out "is kept" "- uses: a/b@1111111111111111111111111111111111111111 # v99.0.0"
 
 # scripts/pack-kstack.sh packs it for a release.
 mkdir "$WORK/pack" "$WORK/pack2" "$WORK/unpacked"

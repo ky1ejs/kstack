@@ -68,6 +68,11 @@ older() {
   }'
 }
 
+run_check() {
+  [ -x .github/scripts/kstack-check.sh ] || die ".github/scripts/kstack-check.sh isn't there to run"
+  .github/scripts/kstack-check.sh "$@"
+}
+
 update() {
   local only_check=0 have work edited path want
   case "$#:${1:-}" in 0:) ;; 1:--check) only_check=1 ;; *) die "usage: kstack update [--check]" ;; esac
@@ -112,7 +117,11 @@ EOF
 
   # The list is written last, so a run that fails halfway leaves a checkout with
   # changes, which the next run refuses.
-  stopped() { die "couldn't $1. Undo what was written with: git checkout . && git clean -d .github"; }
+  stopped() {
+    echo "kstack: couldn't $1. Undo what was written with:" >&2
+    printf '  git -C %q checkout -- . && git -C %q clean -fdq\n' "$PWD" "$PWD" >&2
+    exit 2
+  }
   cp "$LOCK" "$work/lock"
   set_lock() { jq "$@" "$work/lock" >"$work/lock.new" && mv "$work/lock.new" "$work/lock"; }
 
@@ -142,28 +151,30 @@ $(jq -r '.managed | keys[]' "$work/new/$LOCK")
 EOF
   while IFS= read -r path; do
     [ -n "$path" ] || continue
+    if jq -e --arg p "$path" 'any(.owned[]; . == $p)' "$work/new/$LOCK" >/dev/null; then
+      echo "kept: $path (yours from this version on)"
+      set_lock --arg p "$path" 'del(.managed[$p]) | .owned += [$p]'
+      continue
+    fi
     rm "$path" || stopped "remove $path"
     set_lock --arg p "$path" 'del(.managed[$p])'
     echo "removed: $path"
   done <<EOF
-$(jq -r --slurpfile n "$work/new/$LOCK" '.managed | keys[] | . as $p | select($n[0].managed | has($p) | not)' "$LOCK")
+$(jq -r --slurpfile n "$work/new/$LOCK" '.managed | to_entries[] | select(.value.source | startswith("plugins/engineering/")) | .key as $p | select($n[0].managed | has($p) | not) | $p' "$LOCK")
 EOF
   set_lock --arg v "$VERSION" '.versions.engineering = $v'
   "$CHECK" --list "$work/lock" || stopped "make the new list"
   cat "$work/lock" >"$LOCK" || stopped "write $LOCK"
   echo "updated: engineering $have to $VERSION. Read the diff, then commit it."
   echo
-  .github/scripts/kstack-check.sh
+  run_check
 }
 
 command=${1:-}
 [ $# = 0 ] || shift
 case "$command" in
   version | --version) echo "engineering $VERSION" ;;
-  check)
-    at_root
-    [ -x .github/scripts/kstack-check.sh ] || die ".github/scripts/kstack-check.sh isn't there to run"
-    exec .github/scripts/kstack-check.sh "$@" ;;
+  check) at_root; run_check "$@" ;;
   update) update "$@" ;;
   start) exec "$HERE/start-repo.sh" "$@" ;;
   audit) exec "$HERE/checks/check-github-repo.sh" "$@" ;;

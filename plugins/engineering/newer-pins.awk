@@ -14,7 +14,7 @@ function newer(p, q,  a, b, i) { # whether pin p's version is newer than q's
   for (i = 1; i <= 3; i++) if (a[i] + 0 != b[i] + 0) return a[i] + 0 > b[i] + 0
   return 0
 }
-FILENAME == ARGV[1] { sub(/\r$/, ""); p = pin($0); if (p != "" && (!(action(p) in had) || newer(p, had[action(p)]))) had[action(p)] = p; next }
+FILENAME == ARGV[1] { sub(/\r$/, ""); p = pin($0); if (p != "" && (!(action(p) in had) || had[action(p)] !~ /# v/ || newer(p, had[action(p)]))) had[action(p)] = p; next }
 {
   p = pin($0)
   if (p != "" && (action(p) in had)) {
