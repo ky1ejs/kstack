@@ -1,6 +1,6 @@
 ---
 name: engineering
-description: Engineering rules, each with its reason; four are required in every repo. Use when writing or changing code, starting a project or repo, changing a repo's settings, adding or upgrading a dependency, working through Dependabot or Renovate PRs, setting up or changing CI, the build or a release, adding or changing a token or secret, adding a platform service, writing a repo's agent guidance, or opening or reviewing a PR. Covers shipping (update channel, forced updates, release checks, crash reporting), the repository (pinned toolchain, scripts, screenshots, LFS, decision records, PR template), dead code checks, dependencies and major updates, API schemas with generated server and client code, CI that tests only affected targets, writing code (reuse, errors, refactoring), design for verification (fake data, interfaces), least-privilege tokens and secrets, GitHub repo setup (rulesets, review gate, Actions, Dependabot), and iOS and macOS setup (generated Xcode project, signing, notarization, entitlements, modules).
+description: Engineering rules, each with its reason; four are required in every repo. Use when writing or changing code, starting a project or repo, changing a repo's settings, adding or upgrading a dependency, working through Dependabot or Renovate PRs, setting up or changing CI, the build or a release, adding or changing a token or secret, adding a platform service, writing a repo's agent guidance, or opening or reviewing a PR. Covers shipping (update channel, forced updates, release checks, crash reporting), the repository (pinned toolchain, scripts, screenshots, LFS, decision records, PR template), dead code, warnings, dependencies and major updates, API schemas with generated server and client code, CI that tests affected targets, writing code (reuse, errors, refactoring), design for verification (fake data, interfaces), least-privilege tokens and secrets, GitHub repo setup (rulesets, review gate, Actions, Dependabot), and iOS and macOS setup (generated Xcode project, signing, notarization, entitlements, modules).
 ---
 
 # Engineering rules
@@ -11,10 +11,10 @@ Read only the area your task touches. Each file beside this one is one area:
 
 | File | Read it when the task touches |
 |---|---|
-| `any-tech.md` | any project: shipping and releases, forced updates for installed clients, the repo's layout and scripts, pull request descriptions, dead code, API schemas and generated code, CI, which targets it tests and flaky tests, dependencies, writing and restructuring code, handling errors, testability, tokens and secrets |
+| `any-tech.md` | any project: shipping and releases, forced updates for installed clients, the repo's layout and scripts, pull request descriptions, dead code, warnings, API schemas and generated code, CI, which targets it tests and flaky tests, dependencies, writing and restructuring code, handling errors, testability, tokens and secrets |
 | `github.md` | a repository on GitHub: its settings, rulesets, how pull requests get described, approved and labelled, Actions permissions, environments and secrets, Dependabot. For a new repo, `github-setup.md` (Start a new repository) has the installer, `start-repo.sh` |
 | `dependency-updates.md` | an update pull request that waits for a person (a major, an action CI runs, a stuck minor) or a major upgrade: the procedure to group, read, adopt, get CI green and hand over. Read the Dependencies sections of `any-tech.md` and `github.md` too |
-| `apple.md` | an iOS or macOS app: the Xcode project, signing, notarization, distribution, the forced update screen, entitlements, platform services. Read `any-tech.md` too |
+| `apple.md` | an iOS or macOS app: the Xcode project, warnings from its build and tests, signing, notarization, distribution, the forced update screen, entitlements, platform services. Read `any-tech.md` too |
 | `apple-modules.md` | an iOS or macOS app's modules: adding or splitting a module, what it makes public, adding a target such as an extension, widget, watch app or App Clip, a module's resources, tests, fakes and previews. Read `apple.md` too |
 
 ## Required rules

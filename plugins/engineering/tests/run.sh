@@ -910,6 +910,136 @@ else
   echo "skipped: check-swift-modules.sh with the real swift (not installed)"
 fi
 
+# check-apple-warnings.sh, with made-up build logs and a stub xcrun that serves
+# the bundle's own tests.json and <test>.json, in xcresulttool's shape.
+B="$CHECKS/check-apple-warnings.sh"
+R="$WORK/warnings"
+new_repo "$R"
+R=$(git -C "$R" rev-parse --show-toplevel)
+mkdir -p "$R/App/Assets.xcassets/Icon.appiconset" "$R/build/SourcePackages/checkouts/Lib" "$WORK/xcbin"
+echo code >"$R/App/Store.swift"
+echo code >"$R/App/Clean.swift"
+echo '{}' >"$R/App/Assets.xcassets/Icon.appiconset/Contents.json"
+commit_all "$R"
+cat >"$WORK/xcbin/xcrun" <<'STUB'
+#!/usr/bin/env bash
+cat >/dev/null # a real tool may read its input, which must not eat the list of tests
+[ "$1 $2 $3 $5" = "xcresulttool get test-results --path" ] || exit 64
+case "$4" in
+  tests) cat "$6/tests.json" ;;
+  test-details) [ "$7" = --test-id ] && cat "$6/$(echo "$8" | tr '/' '-').json" ;;
+  *) exit 64 ;;
+esac
+STUB
+chmod +x "$WORK/xcbin/xcrun"
+warnings() { (cd "$R" && PATH="$WORK/xcbin:$PATH" "$B" "$@"); }
+
+L="$WORK/build.log"
+cat >"$L" <<LOG
+$R/App/Store.swift:7:1: warning: conformance to 'Sendable' must occur in the same source file as class 'Store'
+$R/App/Store.swift:7:1: warning: conformance to 'Sendable' must occur in the same source file as class 'Store'
+    | \`- warning: conformance to 'Sendable' must occur in the same source file as class 'Store'
+$R/App/Main.storyboard:5K4-7b-iYg: warning: This label is clipped
+$R/App/Assets.xcassets: warning: The app icon set "Icon" has an unassigned child.
+$R/build/SourcePackages/checkouts/Lib/Lib.swift:1:1: warning: a package's warning
+$R/App/Clean.swift:3:1: error: an error
+/elsewhere/Other.swift:1:1: warning: a file outside the repo
+${R}2/Other.swift:1:1: warning: a repo whose name starts the same
+2026-12-20 07:21:41.031 appintentsmetadataprocessor[1:2] warning: Metadata extraction skipped
+ld: warning: object file was built for a newer version
+LOG
+touch -t 202001010000 "$R/App/Store.swift" "$R/App/Clean.swift" "$R/App/Assets.xcassets/Icon.appiconset/Contents.json"
+touch -t 202101010000 "$WORK/before"
+expect "warnings: a compiler warning fails" 1 warnings --log "$L" --exclude ./build/
+expect_out "warnings: listed once, by its path in the repo" "FAIL: App/Store.swift:7:1: warning: conformance"
+expect_out "warnings: a storyboard object's warning" "FAIL: App/Main.storyboard:5K4-7b-iYg: warning:"
+expect_out "warnings: a whole file's warning" "FAIL: App/Assets.xcassets: warning:"
+expect_out "warnings: only the repo's own, once each" "3 compiler and 0 runtime warnings."
+expect "warnings: touches the file that warned" 0 test "$R/App/Store.swift" -nt "$WORK/before"
+expect "warnings: touches the files in a folder that warned" 0 test "$R/App/Assets.xcassets/Icon.appiconset/Contents.json" -nt "$WORK/before"
+expect "warnings: leaves other files" 1 test "$R/App/Clean.swift" -nt "$WORK/before"
+expect "warnings: a package's count unless its folder is excluded" 1 warnings --log "$L"
+expect_out "warnings: a package's warning" "FAIL: build/SourcePackages/checkouts/Lib/Lib.swift:1:1"
+grep -v "^$R/App/.*warning" "$L" >"$WORK/clean.log"
+expect "warnings: a clean build passes" 0 warnings --log "$WORK/clean.log" --exclude build
+printf '%s/App/Assets.xcassets:./Hero Image.imageset/[universal][][1x]: warning: no file\n' "$R" >"$WORK/item.log"
+touch -t 202001010000 "$R/App/Assets.xcassets/Icon.appiconset/Contents.json"
+expect "warnings: a catalog item with a space in its name" 1 warnings --log "$WORK/item.log"
+expect_out "warnings: names the catalog item" "FAIL: App/Assets.xcassets:./Hero Image.imageset/[universal][][1x]: warning: no file"
+expect "warnings: touches the catalog of an item that warned" 0 test "$R/App/Assets.xcassets/Icon.appiconset/Contents.json" -nt "$WORK/before"
+touch -t 202001010000 "$R/App/Clean.swift"
+ln -s Clean.swift "$R/App/Linked.swift"
+printf '%s/App/Linked.swift:1:1: warning: x\n' "$R" >"$WORK/linked.log"
+expect "warnings: a file that is a symlink" 1 warnings --log "$WORK/linked.log"
+expect "warnings: touches the file a symlink leads to" 0 test "$R/App/Clean.swift" -nt "$WORK/before"
+printf '%s/App/Store.swift:7:1: warning: caf\351 \r\n' "$R" >"$WORK/latin1.log"
+expect "warnings: a log that isn't valid UTF-8" 1 warnings --log "$WORK/latin1.log"
+ln -s "$R" "$WORK/warnings-link"
+printf '%s/App/Store.swift:7:1: warning: built by a symlinked path\n' "$WORK/warnings-link" >"$WORK/link.log"
+expect "warnings: a build by a symlinked path" 1 in_dir "$WORK/warnings-link" "$B" --log "$WORK/link.log"
+expect_out "warnings: a symlinked path is the repo's" "FAIL: App/Store.swift:7:1: warning: built by"
+
+# A log or bundle it can't read is never a pass, and the rest is still listed.
+expect "warnings: no logs or bundles" 2 warnings --exclude build
+expect "warnings: --log with no file" 2 warnings --log
+expect "warnings: an unknown option" 2 warnings --logs "$L"
+expect "warnings: a missing log" 2 warnings --log "$WORK/gone.log" --log "$L"
+expect_out "warnings: names the missing log" "can't read: $WORK/gone.log"
+expect_out "warnings: lists the other log's warnings" "FAIL: App/Store.swift:7:1"
+: >"$WORK/empty.log"
+expect "warnings: an empty log" 2 warnings --log "$WORK/empty.log"
+expect_out "warnings: says why a log may be empty" "empty log (was xcodebuild run with -quiet?): $WORK/empty.log"
+expect "warnings: a missing bundle" 2 warnings --log "$WORK/clean.log" --exclude build --results "$WORK/gone.xcresult"
+
+X="$WORK/Unit.xcresult"
+mkdir "$X" "$WORK/Clean.xcresult" "$WORK/Odd.xcresult"
+cat >"$X/tests.json" <<'JSON'
+{"testNodes": [{"nodeType": "Unit test bundle", "name": "AppTests", "children": [
+  {"nodeType": "Test Case", "name": "views()", "nodeIdentifier": "RootViewTests/views()", "children": [
+    {"nodeType": "Runtime Warning", "name": "Multiple Runtime Warnings"}]},
+  {"nodeType": "Test Case", "name": "launch()", "nodeIdentifier": "AppTests/launch()", "children": [
+    {"nodeType": "Runtime Warning", "name": "Thread running at User-interactive"}]},
+  {"nodeType": "Test Case", "name": "odd()", "nodeIdentifier": "AppTests/odd()", "children": [
+    {"nodeType": "Runtime Warning", "name": "Multiple Runtime Warnings"}]},
+  {"nodeType": "Test Case", "name": "clean()", "nodeIdentifier": "AppTests/clean()"}]}]}
+JSON
+cat >"$X/RootViewTests-views().json" <<JSON
+{"testRuns": [{"nodeType": "Test Case Run", "name": "run", "children": [
+  {"nodeType": "Runtime Warning", "name": "Accessing State's value outside of being installed on a View.",
+   "sourceLocation": {"filePath": "$R/AppTests/RootViewTests.swift", "lineNumber": 30}},
+  {"nodeType": "Runtime Warning", "name": "Accessing Environment's value outside of being installed on a View.",
+   "children": [{"nodeType": "Source Code Reference", "name": "here",
+     "sourceLocation": {"filePath": "$R/AppTests/RootViewTests.swift", "lineNumber": 34}}]}]}]}
+JSON
+printf '%s\n' '{"testRuns": [{"children": [{"nodeType": "Runtime Warning", "name": "Thread running at User-interactive\nwaiting on a lower QoS thread"}]}]}' >"$X/AppTests-launch().json"
+echo '{"testRuns": []}' >"$X/AppTests-odd().json"
+echo '{"testNodes": [{"nodeType": "Test Case", "name": "a()", "nodeIdentifier": "A/a()"}]}' >"$WORK/Clean.xcresult/tests.json"
+echo '{"tests": []}' >"$WORK/Odd.xcresult/tests.json"
+expect "warnings: runtime warnings fail" 1 warnings --results "$X"
+expect_out "warnings: read from the test's details, with the place" "FAIL: RootViewTests/views(): Accessing State's value outside of being installed on a View. (AppTests/RootViewTests.swift:30)"
+expect_out "warnings: a place given in a child node" "(AppTests/RootViewTests.swift:34)"
+expect_out "warnings: one with no place, on one line" "FAIL: AppTests/launch(): Thread running at User-interactive waiting on a lower QoS thread"
+expect_out "warnings: a marked test whose details show none" "FAIL: AppTests/odd(): a runtime warning its details don't show"
+expect_out "warnings: runtime warnings counted" "0 compiler and 4 runtime warnings."
+expect "warnings: a bundle with none passes" 0 warnings --results "$WORK/Clean.xcresult" --log "$WORK/clean.log" --exclude build
+expect "warnings: a bundle in a shape it doesn't know" 2 warnings --results "$WORK/Odd.xcresult"
+mkdir "$WORK/Outside.xcresult" "$WORK/Empty.xcresult"
+cat >"$WORK/Outside.xcresult/tests.json" <<'JSON'
+{"testNodes": [{"nodeType": "Unit test bundle", "name": "AppTests", "children": [
+  {"nodeType": "Runtime Warning", "name": "a warning under the bundle"},
+  {"nodeType": "Test Suite", "name": "S", "children": [
+    {"nodeType": "Runtime Warning", "name": "Multiple Runtime Warnings"},
+    {"nodeType": "Test Case", "name": "a()", "nodeIdentifier": "S/a()"}]}]}]}
+JSON
+: >"$WORK/Empty.xcresult/tests.json"
+expect "warnings: runtime warnings outside a test" 1 warnings --results "$WORK/Outside.xcresult"
+expect_out "warnings: one under the test bundle" "FAIL: outside a test: a warning under the bundle"
+expect_out "warnings: several under a suite" "FAIL: outside a test: Multiple Runtime Warnings"
+expect "warnings: a bundle whose tests come back empty" 2 warnings --results "$WORK/Empty.xcresult"
+rm "$X/AppTests-launch().json"
+expect "warnings: a test's details that can't be read" 2 warnings --results "$X"
+expect_out "warnings: names the test it can't read" "can't read: the details of AppTests/launch()"
+
 # check-copies.sh, with a stub fetch that serves this plugin's own files by
 # their path under plugins/engineering/, and fails for any other address.
 C="$CHECKS/check-copies.sh"
