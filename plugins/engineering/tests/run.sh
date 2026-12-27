@@ -1530,7 +1530,86 @@ expect_out "unreadable owner repo named" "unknown: pull requests get a descripti
 
 good_repo
 fix 'repos/o/r/rulesets?targets=tag&per_page=100&page=1' '[]'
-expect "no tag ruleset" 1 "$G" --repo o/r
+expect "no tag ruleset" 1 "$G" --repo o/r --plan
+expect_out "a person's repo gets the ruleset GitHub accepts there" "rulesets --input templates/github/ruleset-tags-personal.json"
+ORG_REPO=$(jq -c '.owner.type = "Organization"' "$FIX/repos_o_r")
+fix repos/o/r "$ORG_REPO"
+expect "no tag ruleset in an organization" 1 "$G" --repo o/r --plan
+expect_out "an organization's repo also blocks creating tags" "rulesets --input templates/github/ruleset-tags.json"
+expect "the personal ruleset names no app and lets tags be created" 0 jq -e \
+  '(.bypass_actors | map(.actor_type) == ["RepositoryRole"]) and ([.rules[].type] == ["update", "deletion"]) and .conditions.ref_name.include == ["~ALL"]' \
+  "$HERE/../templates/github/ruleset-tags-personal.json"
+good_repo
+fix repos/o/r/rulesets/2 "$(jq -c '.id = 2' "$HERE/../templates/github/ruleset-tags-personal.json")"
+expect "the personal ruleset passes in a person's repo" 0 "$G" --repo o/r
+fix repos/o/r/rulesets/2 "$(jq -c '.id = 2 | .rules += [{"type": "creation"}]' "$HERE/../templates/github/ruleset-tags-personal.json")"
+expect "one that also blocks new tags doesn't" 1 "$G" --repo o/r --plan
+expect_out "since it stops the release job" "missing: the release job can create a tag (tag ruleset 2 blocks it)"
+fix repos/o/r/rulesets/2 "$(jq -c '.id = 2' "$HERE/../templates/github/ruleset-tags-personal.json")"
+fix repos/o/r "$ORG_REPO"
+expect "and not in an organization's" 1 "$G" --repo o/r
+
+# Release notes labels.
+good_repo
+fix_file .github/release.yml "$(cat "$HERE/../templates/github/release.yml")"
+fix 'repos/o/r/labels?&per_page=100&page=1' '[{"name": "Enhancement"}, {"name": "breaking-change"}]'
+expect "labels the release notes name are missing" 1 "$G" --repo o/r --plan
+expect_out "missing release labels named" "missing: every label in .github/release.yml exists (not: Semver-Major, Semver-Minor, ignore-for-release)"
+expect_out "plan creates a release label" "gh api -X POST repos/o/r/labels -f name=ignore-for-release -f color=D93F0B"
+fix 'repos/o/r/labels?&per_page=100&page=1' '[{"name": "enhancement"}, {"name": "breaking-change"}, {"name": "Semver-Major"}, {"name": "Semver-Minor"}, {"name": "ignore-for-release"}]'
+expect "every release label exists" 0 "$G" --repo o/r
+expect_out "release labels ok" "ok: every label in .github/release.yml exists"
+fix_file .github/release.yml 'changelog:\n  exclude:\n    authors:\n      - octocat\n  categories:\n    - title: Fixes\n      labels:\n        - "bug fix" # quoted\n        - "*"\n'
+expect "a quoted release label" 1 "$G" --repo o/r
+expect_out "an author isn't a label" "(not: bug fix)"
+fix_file .github/release.yml 'changelog:\n  categories:\n    - title: Fixes\n      labels: [bug, docs]\n'
+expect "release labels it can't read" 3 "$G" --repo o/r
+expect_out "unreadable release labels said" "unknown: every label in .github/release.yml exists (couldn't read its label names"
+for form in \
+  'changelog:\n  exclude: {labels: [skip]}\n' \
+  'changelog:\n  exclude:\n    labels:\n      [skip, b]\n' \
+  'changelog:\n  exclude:\n    labels:\n      - *x\n' \
+  'changelog:\n  exclude:\n    labels:\n      - "a\\\\x62"\n' \
+  'changelog:\n  exclude:\n    labels:\n      - a: b\n' \
+  'changelog:\n  exclude:\n    labels:\n      - long\n        name\n' \
+  'changelog:\n  categories:\n    - {title: "Fix #1", labels: [bug]}\n' \
+  '{"changelog":{"categories":[{"title":"A #1","labels":["skip"]}]}}\n' \
+  'changelog:\n  exclude:\n    ? labels\n    : - skip\n' \
+  'changelog:\n  exclude: {\n    labels\n    : [skip]}\n' \
+  'changelog:\n  exclude:\n    "l\\\\x61bels":\n      - skip\n' \
+  'changelog:\n  exclude:\n    labels: &x\n      - skip\n'; do
+  fix_file .github/release.yml "$form"
+  expect "release labels it can't read: $form" 3 "$G" --repo o/r
+done
+for form in \
+  'changelog:\n  exclude:\n    "labels":\n    - "needs #1" # why\n    authors:\n    - octocat\n' \
+  "changelog:\n  exclude:\n    labels :\n      - 'needs #1'\n  categories:\n    - labels: []\n      title: Labels\n" \
+  'changelog:\n  categories:\n    - labels:\n        - "needs #1"\n      title: One\n    - title: Two\n      labels:\n      - "*"\n'; do
+  fix_file .github/release.yml "$form"
+  expect "a release label written another way: $form" 1 "$G" --repo o/r
+  expect_out "and read right" "missing: every label in .github/release.yml exists (not: needs #1)"
+done
+good_repo
+fix_file .github/release.yaml 'changelog:\n  exclude:\n    labels:\n      - skip\n'
+fix 'repos/o/r/labels?&per_page=100&page=1' '[]'
+expect "release.yaml is read too" 1 "$G" --repo o/r
+expect_out "and named" "missing: every label in .github/release.yaml exists (not: skip)"
+
+# The approver app.
+good_repo
+expect "the approver app isn't checked unless asked" 0 "$G" --repo o/r
+if grep -q "approver app" "$WORK/out"; then FAILS=$((FAILS + 1)); echo "FAIL: approver app checked unasked"; else PASS=$((PASS + 1)); fi
+expect "no approver app" 1 "$G" --repo o/r --approver-app --plan
+expect_out "what the app lacks" "(not set: the variable APPROVER_APP_CLIENT_ID, the secret APPROVER_APP_PRIVATE_KEY in the environment approver-app)"
+expect_out "plan points at the steps" "# By hand: set up the approver app: github-setup.md, step 3."
+fix 'repos/o/r/actions/variables?&per_page=100&page=1' '{"variables": [{"name": "APPROVER_APP_CLIENT_ID", "value": "Iv1"}]}'
+expect "an approver app with no key" 1 "$G" --repo o/r --approver-app
+expect_out "the key is named alone" "(not set: the secret APPROVER_APP_PRIVATE_KEY"
+fix 'repos/o/r/environments/approver-app/secrets?&per_page=100&page=1' '{"secrets": [{"name": "APPROVER_APP_PRIVATE_KEY"}]}'
+expect "an approver app that is set up" 0 "$G" --repo o/r --approver-app
+expect_out "the app is ok" "ok: the approver app can approve admins' pull requests"
+touch "$FIX/repos_o_r_actions_variables__per_page_100_page_1.403"
+expect "variables only an admin can read" 3 "$G" --repo o/r --approver-app
 
 good_repo
 touch "$FIX/repos_o_r_actions_permissions_workflow.403"
@@ -1580,7 +1659,7 @@ expect_out "security updates unknown without admin" "unknown: Dependabot securit
 good_repo
 fix repos/o/r/rulesets/2 '{"id": 2, "target": "tag", "conditions": {"ref_name": {"include": ["~ALL"]}}, "rules": [{"type": "creation"}, {"type": "update"}, {"type": "deletion"}], "bypass_actors": null}'
 expect "tag ruleset bypass hidden" 3 "$G" --repo o/r
-expect_out "tag ruleset unknown" "unknown: tags can't be created"
+expect_out "tag ruleset unknown" "unknown: tags can't be moved"
 
 good_repo
 fix 'repos/o/r/environments?&per_page=100&page=1' '{"environments": [{"name": "release", "deployment_branch_policy": {"protected_branches": true, "custom_branch_policies": false}}]}'
@@ -1953,6 +2032,17 @@ fix repos/o/r/rulesets/1 '{"id": 1, "bypass_actors": [{"actor_id": 5, "actor_typ
 expect "a fix with no command" 1 settings y
 expect_out "is listed to do by hand" "- set ruleset 1's bypass list"
 expect_writes "a fix with no command" 0
+good_repo
+expect "the approver app, when asked for" 1 settings y --approver-app
+expect_out "is listed to do by hand too" "- set up the approver app"
+fix_file .github/release.yml 'changelog:\n  exclude:\n    labels:\n      - skip\n'
+fix 'repos/o/r/labels?&per_page=100&page=1' '[]'
+expect "the approver app, with a label missing too" 1 settings n --approver-app
+expect_out "is still listed" "- set up the approver app"
+fix_file .github/labeler.yml 'iOS:\n  - changed-files:\n      - any-glob-to-any-file: ios/**\n'
+fix_file .github/release.yml 'changelog:\n  exclude:\n    labels:\n      - ios\n      - Bug\n      - bug\n'
+expect "labels two files name" 1 settings yyyy
+expect_writes "each label is created once" 2
 
 # Session-start pointer: hooks/session-context.sh and the files that run it.
 PLUGIN="$HERE/.."

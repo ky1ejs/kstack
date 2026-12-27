@@ -3,15 +3,17 @@
 # Audits a GitHub repository's settings against the GitHub rules (github.md in
 # the engineering skill). Read-only: it never changes a setting.
 #
-# Usage: check-github-repo.sh [--repo owner/repo] [--check name]... [--plan]
+# Usage: check-github-repo.sh [--repo owner/repo] [--check name]... [--approver-app] [--plan]
 #        check-github-repo.sh --print-ruleset [--check name]...
 #        check-github-repo.sh --repo owner/repo --update-ruleset id [--check name]... [--drop-check name]...
 #
 # Each --check names a status check the default branch must require besides
-# review-gate, as the repo host shows it (a CI job's name). --plan also prints,
-# for each thing missing, the gh command that would fix it, for a person to
-# read and run; nothing is run. A comment that starts "# By hand:" is a step no
-# command does; any other comment is about the command under it.
+# review-gate, as the repo host shows it (a CI job's name). --approver-app also
+# checks that the approver app is set up, for a repo whose admins' pull
+# requests it approves. --plan also prints, for each thing missing, the gh
+# command that would fix it, for a person to read and run; nothing is run. A
+# comment that starts "# By hand:" is a step no command does; any other comment
+# is about the command under it.
 # --plan also warns about each --check that no workflow on the default branch
 # seems to produce. --print-ruleset prints
 # templates/github/ruleset-default-branch.json with the checks added.
@@ -41,6 +43,7 @@ REPO=""
 CHECKS=""
 PLAN=0
 PRINT=0
+APPROVER=0
 UPDATE=""
 DROPS=""
 need_value() {
@@ -57,6 +60,7 @@ while [ $# -gt 0 ]; do
     --drop-check) DROPS="$DROPS${DROPS:+
 }$2"; shift 2 ;;
     --plan) PLAN=1; shift ;;
+    --approver-app) APPROVER=1; shift ;;
     --print-ruleset) PRINT=1; shift ;;
     --update-ruleset) UPDATE=$2; shift 2 ;;
     *) echo "check-github-repo: unknown argument $1" >&2; exit 3 ;;
@@ -399,6 +403,8 @@ ADMIN=0
 is "$REPO_JSON" '.permissions.admin == true' && ADMIN=1
 PRIVATE=0
 is "$REPO_JSON" '.private == true' && PRIVATE=1
+PERSONAL=0
+is "$REPO_JSON" '.owner.type == "User"' && PERSONAL=1
 ADMIN_ONLY="only an admin can read it"
 
 # Repository settings.
@@ -616,28 +622,65 @@ if get "repos/$REPO/branches/$BRANCH/protection" >/dev/null; then
     "gh api -X DELETE repos/$REPO/branches/$BRANCH/protection"
 fi
 
-# A tag ruleset on every tag.
+# A tag ruleset on every tag. GitHub refuses the GitHub Actions app as a bypass
+# actor on a repo a person owns, and without that bypass a rule against creating
+# tags would stop the release job. So there the rule covers moving and deleting.
+TAG_RULE="tags can't be created, moved or deleted except by admins and GitHub Actions"
+TAG_TYPES='["creation", "update", "deletion"]'
+TAG_FILE=ruleset-tags.json
+if [ "$PERSONAL" = 1 ]; then
+  TAG_RULE="tags can't be moved or deleted except by admins"
+  TAG_TYPES='["update", "deletion"]'
+  TAG_FILE=ruleset-tags-personal.json
+fi
 if ! SETS=$(get_all "repos/$REPO/rulesets?targets=tag"); then
-  unknown "tags can't be created, moved or deleted except by admins and GitHub Actions (couldn't list rulesets)"
+  unknown "$TAG_RULE (couldn't list rulesets)"
 else
   found=0
   tag_unknown=0
+  no_release=""
   for id in $(printf '%s' "$SETS" | jq -r '.[] | select(.target == "tag" and .enforcement == "active") | .id'); do
     RS=$(get "repos/$REPO/rulesets/$id") || { tag_unknown=1; continue; }
-    is "$RS" '(.conditions.ref_name.include | index("~ALL")) and ([.rules[].type] | contains(["creation", "update", "deletion"]))' || continue
+    is "$RS" "(.conditions.ref_name.include | index(\"~ALL\")) and ([.rules[].type] | contains($TAG_TYPES))" || continue
     if ! is "$RS" '.bypass_actors != null'; then
       tag_unknown=1
     elif is "$RS" "all(.bypass_actors[]; (.actor_type == \"RepositoryRole\" and .actor_id == 5) or .actor_type == \"OrganizationAdmin\" or (.actor_type == \"Integration\" and .actor_id == $ACTIONS_APP))"; then
       found=1
+      # No bypass GitHub accepts here lets the release job past this rule.
+      if [ "$PERSONAL" = 1 ] && is "$RS" 'any(.rules[]; .type == "creation") and all(.bypass_actors[]; .actor_type != "Integration")'; then no_release=$id; fi
     fi
   done
-  if [ "$found" = 1 ]; then
-    ok "tags can't be created, moved or deleted except by admins and GitHub Actions"
+  if [ -n "$no_release" ]; then
+    missing "the release job can create a tag (tag ruleset $no_release blocks it)" \
+      "# By hand: turn off \"Restrict creations\" in ruleset $no_release. On a repo a person owns, GitHub refuses the bypass the release job would need."
+  elif [ "$found" = 1 ]; then
+    ok "$TAG_RULE"
   elif [ "$tag_unknown" = 1 ]; then
-    unknown "tags can't be created, moved or deleted except by admins and GitHub Actions (couldn't read a tag ruleset's bypass list; $ADMIN_ONLY)"
+    unknown "$TAG_RULE (couldn't read a tag ruleset's bypass list; $ADMIN_ONLY)"
   else
-    missing "tags can't be created, moved or deleted except by admins and GitHub Actions" \
-      "gh api -X POST repos/$REPO/rulesets --input templates/github/ruleset-tags.json"
+    missing "$TAG_RULE" "gh api -X POST repos/$REPO/rulesets --input templates/github/$TAG_FILE"
+  fi
+fi
+
+# The approver app, when asked: its client ID is a variable and its key a secret
+# of the approver-app environment. The loop below checks that the environment is
+# limited to the default branch.
+if [ "$APPROVER" = 1 ]; then
+  APP_RULE="the approver app can approve admins' pull requests"
+  if ! VARS=$(get_all "repos/$REPO/actions/variables?" .variables) && ! not_found; then
+    unknown "$APP_RULE ($ADMIN_ONLY)"
+  elif ! KEYS=$(get_all "repos/$REPO/environments/approver-app/secrets?" .secrets) && ! not_found; then
+    unknown "$APP_RULE ($ADMIN_ONLY)"
+  else
+    lacking=""
+    is "$VARS" 'any(.[]; .name == "APPROVER_APP_CLIENT_ID" and .value != "")' || lacking="the variable APPROVER_APP_CLIENT_ID"
+    is "$KEYS" 'any(.[]; .name == "APPROVER_APP_PRIVATE_KEY")' \
+      || lacking="$lacking${lacking:+, }the secret APPROVER_APP_PRIVATE_KEY in the environment approver-app"
+    if [ -z "$lacking" ]; then
+      ok "$APP_RULE"
+    else
+      missing "$APP_RULE (not set: $lacking)" "# By hand: set up the approver app: github-setup.md, step 3."
+    fi
   fi
 fi
 
@@ -761,6 +804,35 @@ else
   unknown "Dependabot updates GitHub Actions (couldn't read .github/dependabot.yml)"
 fi
 
+# labels_exist <file> <color> <names, one per line>: whether the repo has every
+# label the file names. GitHub matches label names without regard to case. The
+# plan creates each label once, whichever files name it: a second try would fail
+# and stop apply-github-settings.sh.
+HAVE=""
+PLANNED=""
+labels_exist() {
+  local rule="every label in $1 exists" label lacking="" fixes low
+  fixes=()
+  if [ -z "$3" ]; then ok "$rule (it names none)"; return; fi
+  if [ -z "$HAVE" ] && ! HAVE=$(get_all "repos/$REPO/labels?"); then
+    HAVE=""
+    unknown "$rule (couldn't list the repo's labels)"
+    return
+  fi
+  while IFS= read -r label; do
+    [ -n "$label" ] || continue
+    if ! printf '%s' "$HAVE" | jq -e --arg l "$label" 'any(.[]; (.name | ascii_downcase) == ($l | ascii_downcase))' >/dev/null; then
+      lacking="$lacking${lacking:+, }$label"
+      low=$(printf '%s' "$label" | tr '[:upper:]' '[:lower:]')
+      printf '%s\n' "$PLANNED" | grep -Fxqe "$low" && continue
+      PLANNED="$PLANNED$low
+"
+      fixes+=("gh api -X POST repos/$REPO/labels -f $(printf '%q' "name=$label") -f color=$2")
+    fi
+  done <<<"$3"
+  if [ -z "$lacking" ]; then ok "$rule"; else missing "$rule (not: $lacking)" ${fixes[@]+"${fixes[@]}"}; fi
+}
+
 # Area labels: every label .github/labeler.yml names must exist, since the
 # labeler's token can't create one, and one missing label leaves the pull
 # request with none. Only .github/labeler.yml: the labeler reads no other name.
@@ -777,30 +849,60 @@ if LAB=$(file_text .github/labeler.yml); then
   odd=$(printf '%s\n' "$LAB" | grep -E '^[^[:space:]#-]' | grep -Ev "$key" | grep -Ev '^\.\.\.[[:space:]]*$' || true)
   if [ -n "$odd" ]; then
     unknown "every label in .github/labeler.yml exists (couldn't read its label names: $(printf '%s' "$odd" | head -1))"
-  elif [ -z "$want" ]; then
-    ok "every label in .github/labeler.yml exists (it names none)"
-  elif HAVE=$(get_all "repos/$REPO/labels?"); then
-    lacking=""
-    fixes=()
-    while IFS= read -r label; do
-      [ -n "$label" ] || continue
-      # GitHub matches label names without regard to case.
-      if ! printf '%s' "$HAVE" | jq -e --arg l "$label" 'any(.[]; (.name | ascii_downcase) == ($l | ascii_downcase))' >/dev/null; then
-        lacking="$lacking${lacking:+, }$label"
-        fixes+=("gh api -X POST repos/$REPO/labels -f $(printf '%q' "name=$label") -f color=1D76DB")
-      fi
-    done <<<"$want"
-    if [ -z "$lacking" ]; then
-      ok "every label in .github/labeler.yml exists"
-    else
-      missing "every label in .github/labeler.yml exists (not: $lacking)" "${fixes[@]}"
-    fi
   else
-    unknown "every label in .github/labeler.yml exists (couldn't list the repo's labels)"
+    labels_exist .github/labeler.yml 1D76DB "$want"
   fi
 elif ! not_found; then
   unknown "every label in .github/labeler.yml exists (couldn't read it)"
 fi
+
+# Release notes labels: a pull request can't be given a label the repo lacks, so
+# its breaking change would sit under "Other Changes". GitHub reads release.yml,
+# or release.yaml. This reads block lists of plain or simply quoted names, and
+# prints ODD for any other way to write a labels key or its list.
+# shellcheck disable=SC2016 # awk's, not the shell's
+RELEASE_LABELS_AWK='
+function indent(s) { match(s, /^ */); return RLENGTH }
+function odd(s) { print "ODD\t" s; on = 0 }
+{ raw = $0; line = $0; sub(/(^|[ \t])#.*$/, "", line); sub(/[ \t]+$/, "", line) }
+line == "" { next }
+on {
+  i = indent(line)
+  if (line ~ /^ *-( |$)/ && i >= key && (item < 0 || i == item)) {
+    item = i
+    name = raw; sub(/^ *- */, "", name)
+    if (name ~ /^"[^"\\]+"[ \t]*([ \t]#.*)?$/) { sub(/^"/, "", name); sub(/".*$/, "", name) }
+    else if (name ~ /^\047[^\047]+\047[ \t]*([ \t]#.*)?$/) { sub(/^\047/, "", name); sub(/\047.*$/, "", name) }
+    else {
+      name = line; sub(/^ *- */, "", name)
+      if (name == "" || name ~ /^[]["\047&*!|>%@`{},?]/ || name ~ /:([ \t]|$)/) { odd(raw); next }
+    }
+    if (name != "*") print "L\t" name
+    next
+  }
+  if (i > key || (i == key && line ~ /^ *-/)) { odd(raw); next }
+  on = 0
+}
+line ~ /^ *(- +)?["\047]?labels["\047]?[ \t]*:$/ { key = match(line, /["\047]?labels/) - 1; item = -1; on = 1; next }
+line ~ /^ *(- +)?["\047]?labels["\047]?[ \t]*:[ \t]*\[[ \t]*\]$/ { next }
+raw ~ /^[ \t]*#/ { next }
+raw ~ /(^|[ \t{,"\047-])labels["\047]?[ \t]*:/ || raw ~ /(^|[{,?])[ \t]*["\047]?labels["\047]?[ \t]*$/ || raw ~ /^ *(- +)?\?([ \t]|$)/ || raw ~ /\\[xuU]/ { odd(raw) }
+'
+for REL_FILE in .github/release.yml .github/release.yaml; do
+  if REL=$(file_text "$REL_FILE"); then
+    REL=$(printf '%s\n' "$REL" | tr -d '\r' | awk "$RELEASE_LABELS_AWK")
+    odd=$(printf '%s\n' "$REL" | sed -n "s/^ODD$TAB//p" | head -n 1)
+    if [ -n "$odd" ]; then
+      unknown "every label in $REL_FILE exists (couldn't read its label names: $odd)"
+    else
+      labels_exist "$REL_FILE" D93F0B "$(printf '%s\n' "$REL" | sed -n "s/^L$TAB//p" | sort -u)"
+    fi
+    break
+  elif ! not_found; then
+    unknown "every label in $REL_FILE exists (couldn't read it)"
+    break
+  fi
+done
 
 # Pull request template. GitHub reads pull_request_template.md, in any case,
 # from .github/, the root or docs/, and when the repo has none, from the

@@ -30,7 +30,7 @@ To answer yes or no to each of those commands instead of copying them, an admin 
 ./apply-github-settings.sh --repo OWNER/REPO --check build --check test
 ```
 
-It covers the commands in steps 1, 2 and 6, the labels, and limiting an environment that holds a secret to the default branch, and lists what is left to do by hand. An environment with reviewers or a wait timer is one of those, because the command could drop them. It doesn't set up the approver app (step 3) or add files (step 4), and it leaves the ruleset until the review gate is on the default branch. Do step 3 before you accept the ruleset: it requires an approval, and until the app gives one, an admin's own pull requests merge only through the admin bypass.
+It covers the commands in steps 1, 2 and 6, the labels, and limiting an environment that holds a secret to the default branch, and lists what is left to do by hand. An environment with reviewers or a wait timer is one of those, because the command could drop them. It doesn't add files (step 4) or set up the approver app (step 3): with `--approver-app` it lists the app among the steps to do by hand, and exits 1, until the app is set up. It leaves the ruleset until the review gate is on the default branch. Do step 3 before you accept the ruleset: it requires an approval, and until the app gives one, an admin's own pull requests merge only through the admin bypass.
 
 ## 1. Repository settings
 
@@ -200,10 +200,16 @@ checks/check-github-repo.sh --repo OWNER/REPO --update-ruleset RULESET_ID --drop
 
 Dropping the old check first leaves a window in which no check is required. Deleting its workflow while the check is still required holds every pull request, since the check never reports; the audit warns about such a check.
 
-The tag ruleset:
+The tag ruleset, on a repo an organization owns:
 
 ```
 gh api -X POST repos/OWNER/REPO/rulesets --input templates/github/ruleset-tags.json
+```
+
+On a repo a person owns, where GitHub refuses the first one:
+
+```
+gh api -X POST repos/OWNER/REPO/rulesets --input templates/github/ruleset-tags-personal.json
 ```
 
 If the branch also has classic branch protection, read what it holds first, since the ruleset may not require all of it. Remove it once the active ruleset does:
@@ -218,4 +224,4 @@ gh api -X DELETE repos/OWNER/REPO/branches/DEFAULT_BRANCH/protection
 checks/check-github-repo.sh --repo OWNER/REPO --check build --check test
 ```
 
-It exits 0 when every rule holds. A `warning:` line names a required check that no workflow on the default branch seems to produce, a guess from the workflows' text that doesn't change the exit code: see Replacing a required check above. The warning names the ruleset that requires the check. It offers `--update-ruleset` only for the ruleset the template lives in, the repo's ruleset with the lowest id, since the command merges the whole template into the ruleset it names. A check another repository ruleset requires is dropped in the repo's ruleset settings, and one an organization ruleset requires in the organization's. A check that any app may set can come from another service, such as CircleCI or Codecov: if one reports it on pull requests, keep it. A rule that still shows as unknown is one only an admin can read: run it signed in as one. Then open a small pull request as an admin and confirm the gate passes and the approver app approves it.
+Add `--approver-app` if you did step 3. It exits 0 when every rule holds. A `warning:` line names a required check that no workflow on the default branch seems to produce, a guess from the workflows' text that doesn't change the exit code: see Replacing a required check above. The warning names the ruleset that requires the check. It offers `--update-ruleset` only for the ruleset the template lives in, the repo's ruleset with the lowest id, since the command merges the whole template into the ruleset it names. A check another repository ruleset requires is dropped in the repo's ruleset settings, and one an organization ruleset requires in the organization's. A check that any app may set can come from another service, such as CircleCI or Codecov: if one reports it on pull requests, keep it. A rule that still shows as unknown is one only an admin can read: run it signed in as one. Then open a small pull request as an admin and confirm the gate passes and the approver app approves it.
