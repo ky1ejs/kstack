@@ -13,7 +13,8 @@ On one repo that runs the agent loop, [Pillar](https://github.com/ky1ejs/pillar)
 - **One list, in one place:** `any-tech.md` (Interruptions, errors and outside input) names the cases to answer. Everything else points at it and repeats none of it.
 - **It applies only to a pull request that adds asynchronous work, stored state or outside input.** A call to another service counts as asynchronous work.
 - **Each new step, record, call or input gets one entry in Evidence for each of State, Errors and Input that applies to it, naming its tests.** Text needs no entry. A situation with no test goes under Not verified, and one that can't happen is named with the reason, so it can't be mistaken for one the author missed. The pull request template says so, and so does the loop's author brief (`LOOP.md`, step 6).
-- It is a default, not a required rule (0015).
+- **The list is a default,** not a required rule (0015).
+- **The loop names the interruptions and failures that matter when it plans a task** (`LOOP.md`, step 2, [issue 265](https://github.com/ky1ejs/kstack/issues/265)): for a task that adds asynchronous work, stored state or calls to another service, the acceptance criteria give the outcome of each case the task can meet. An outcome that is a product choice becomes a question for the human before work starts. A goal's first thin path (0055) names only the cases that would lose, leak or corrupt data. Input cases stay with the author's own check.
 
 ## Reason
 
@@ -26,6 +27,7 @@ On one repo that runs the agent loop, [Pillar](https://github.com/ky1ejs/pillar)
 - The author decides whether the list applies, so a pull request can skip it by mistake. The cold reviewer checks the change against the engineering rules, this one included.
 - The Text line is useful on every pull request, but only those that answer the list are asked it.
 - It costs tests and time on each pull request it applies to. It pays off only if it removes later rounds.
+- Breaking a goal into tasks takes longer, and criteria written before the code exists miss some cases. The author's own check covers those.
 - The numbers come from one repo, an iOS app and a Go service, and the causes were assigned in one pass, so the shares are approximate.
 
 ## What would reopen it
