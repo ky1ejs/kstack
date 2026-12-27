@@ -23,13 +23,13 @@ These comments don't show on the pull request.
 
 ## Evidence
 
-<!-- One line per acceptance criterion: the criterion, the command that verified it, and its output trimmed to the lines that show the result. The command must measure the criterion itself, not something near it. -->
+<!-- One line per acceptance criterion: the criterion, the command that verified it, and its output trimmed to the lines that show the result. The command must measure the criterion itself, not something near it. When the change adds asynchronous work (a call to another service included), stored state or outside input, also add one line per case that applies from the engineering rules (any-tech.md, Interruptions, errors and outside input), with the test that shows its outcome. -->
 
 - **Criterion:** `command`: result
 
 ## Not verified
 
-<!-- What you couldn't check, and why. "Nothing" only when every criterion has evidence. -->
+<!-- What you couldn't check, and why. Include any interruption, error or input case from Evidence that has no test. "Nothing" only when every criterion and case has evidence. -->
 
 ## Rules, decisions and follow-ups
 

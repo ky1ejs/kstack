@@ -11,7 +11,7 @@ Read only the area your task touches. Each file beside this one is one area:
 
 | File | Read it when the task touches |
 |---|---|
-| `any-tech.md` | any project: shipping and releases, forced updates for installed clients, the repo's layout and scripts, pull request descriptions, dead code, warnings, API schemas and generated code, CI, which targets it tests and flaky tests, dependencies, writing and restructuring code, handling errors, testability, tokens and secrets |
+| `any-tech.md` | any project: shipping and releases, forced updates for installed clients, the repo's layout and scripts, pull request descriptions, dead code, warnings, API schemas and generated code, CI, which targets it tests and flaky tests, dependencies, writing and restructuring code, handling errors, the interruptions, errors and outside input to check before opening a pull request, testability, tokens and secrets |
 | `github.md` | a repository on GitHub: its settings, rulesets, how pull requests get described, approved and labelled, Actions permissions, environments and secrets, Dependabot. For a new repo, `github-setup.md` (Start a new repository) has the installer, `start-repo.sh` |
 | `dependency-updates.md` | an update pull request that waits for a person (a major, an action CI runs, a stuck minor) or a major upgrade: the procedure to group, read, adopt, get CI green and hand over. Read the Dependencies sections of `any-tech.md` and `github.md` too |
 | `apple.md` | an iOS or macOS app: the Xcode project, warnings from its build and tests, signing, notarization, distribution, the forced update screen, entitlements, platform services. Read `any-tech.md` too |
