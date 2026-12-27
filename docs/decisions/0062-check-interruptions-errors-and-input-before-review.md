@@ -12,7 +12,7 @@ On one repo that runs the agent loop, [Pillar](https://github.com/ky1ejs/pillar)
 
 - **One list, in one place:** `any-tech.md` (Interruptions, errors and outside input) names the cases to answer. Everything else points at it and repeats none of it.
 - **It applies only to a pull request that adds asynchronous work, stored state or outside input.** A call to another service counts as asynchronous work.
-- **Each case that applies gets a test's name in Evidence, or an entry under Not verified.** The pull request template says so, and so does the loop's author brief (`LOOP.md`, step 6).
+- **Each new step, record, call or input gets one entry per question in Evidence, naming its tests.** A situation with no test goes under Not verified, and one that can't happen is named with the reason, so it can't be mistaken for one the author missed. The pull request template says so, and so does the loop's author brief (`LOOP.md`, step 6).
 - It is a default, not a required rule (0015).
 
 ## Reason
