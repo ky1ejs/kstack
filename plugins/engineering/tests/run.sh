@@ -116,6 +116,14 @@ expect "--check fails on a tracked path no target covers" 1 sh -c "printf '%s\n'
 expect_out "--check groups the uncovered paths by folder" "  android/app/ (2 files)"
 expect_out "--check names a second uncovered folder" "  apps/admin/ (1 file)"
 expect_out "--check says what to do" "add each one to the target that builds from it"
+expect "--check fails on a build manifest where loose files pass" 1 sh -c "{ cat '$tracked'; printf '%s\n' docs/site/package.json go.mod scripts/gen/Cargo.toml .server/pom.xml docs/api/Api.csproj; } | '$AFF' --map '$map' --check"
+expect_out "--check names a manifest under docs" "  docs/site/ (1 file)"
+expect_out "--check names a manifest in the top folder" "  go.mod (1 file)"
+expect_out "--check names a manifest under scripts" "  scripts/gen/ (1 file)"
+expect_out "--check names a manifest in a dot folder" "  .server/ (1 file)"
+expect_out "--check names a project file" "  docs/api/ (1 file)"
+expect "--check passes on loose files there, and on a manifest a target names" 0 sh -c "{ cat '$tracked'; printf '%s\n' docs/conf.py scripts/a.py .config/x.ts Makefile site/package.json; } | '$AFF' --map '$map' --check"
+affected "a changed manifest under docs still runs nothing" "docs/site/package.json" ""
 
 "$AFF" --map "$map" --labeler >"$WORK/map/labeler.yml"
 expect "--labeler" 0 "$AFF" --map "$map" --labeler
@@ -202,7 +210,7 @@ expect "starter: its labels match its map" 0 sh -c "cd '$starter' && .github/scr
 sed -n '/^      - name: Find affected targets/,/^$/p' "$ci" | sed -n '/^        run: |/,$p' | sed '1d; s/^          //' >"$WORK/find-step"
 find_step() { # find_step <event>: runs the step in the starter, leaves its output in $WORK/out
   : >"$WORK/gh-output"
-  (cd "$starter" && GITHUB_EVENT_NAME=$1 GITHUB_OUTPUT="$WORK/gh-output" bash -e "$WORK/find-step") >"$WORK/out" 2>&1
+  (cd "$starter" && GITHUB_EVENT_NAME=$1 GITHUB_OUTPUT="$WORK/gh-output" bash -eo pipefail "$WORK/find-step") >"$WORK/out" 2>&1
 }
 merge_pr() { # merge_pr <branch>: leaves HEAD on a merge commit of <branch> into main, as actions/checkout does
   git -C "$starter" checkout -q --detach main
@@ -246,8 +254,23 @@ if find_step push && grep -q '^targets=\[{"name":"lib",.*{"name":"cli",' "$WORK/
 # as running a checker for a part the repo adds.
 git -C "$starter" checkout -q main
 printf '{ "name": "x", "scripts": { "dead-code": "knip" } }\n' >"$starter/package.json"
+printf 'module x\n\ntool golang.org/x/tools/cmd/deadcode\n' >"$starter/go.mod"
 git -C "$starter" add -A
-expect "starter: its CI counts as running a dead code checker" 0 "$CHECKS/check-dead-code.sh" "$starter"
+dead_code_map() { # dead_code_map <dead-code command>: a map with one target that runs it
+  jq -n --arg c "$1" '{targets: [{name: "x", paths: ["package.json", "go.mod"], "runs-on": "ubuntu-latest", test: "t", "dead-code": $c}]}' >"$starter/.github/targets.json"
+}
+dead_code_map "npm run dead-code && go tool deadcode ./..."
+expect "starter: its CI counts as running the checkers its map names" 0 "$CHECKS/check-dead-code.sh" "$starter"
+dead_code_map "npm run dead-code"
+expect "starter: a map that runs one stack's checker of two" 1 "$CHECKS/check-dead-code.sh" "$starter"
+expect_out "starter: names the stack and the map" "FAIL: no workflow in .github/workflows, and no target's dead-code command in .github/targets.json, runs a Go dead code check"
+dead_code_map true
+expect "starter: a map whose command checks nothing" 1 "$CHECKS/check-dead-code.sh" "$starter"
+echo '{ "targets": [], "ignored": ["package.json", "go.mod"] }' >"$starter/.github/targets.json"
+expect "starter: a map with no targets" 1 "$CHECKS/check-dead-code.sh" "$starter"
+echo '{' >"$starter/.github/targets.json"
+expect "starter: a map that isn't JSON" 2 "$CHECKS/check-dead-code.sh" "$starter"
+expect "starter: every step runs in bash, on Windows too" 0 awk '/^defaults:$/ { d = 1 } d && /^  run:$/ { r = 1 } r && /^    shell: bash$/ { ok = 1 } /^ .*shell:/ && !/^    shell: bash$/ { other = 1 } END { exit !(ok && !other) }' "$ci"
 expect "starter: its actions are pinned" 0 "$CHECKS/check-actions-pinned.sh" "$starter"
 
 # Template pins are real commits, and kstack's Dependabot reads every folder of

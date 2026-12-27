@@ -51,7 +51,13 @@
 #      folder whose name starts with a dot: every target
 #   5. anything else is unmapped. A changed one runs every target, so a
 #      missed dependency costs runner time, not a broken merge. --check fails
-#      on a tracked one, so new code can't sit where no target tests it.
+#      on a tracked one, so a new app or package can't sit where no target
+#      tests it.
+# --check also fails on a build manifest (package.json, go.mod, Package.swift
+# and the like) that only rule 3 or 4 covers, because it marks an app or a
+# package: a documentation site under docs/, or a module in the top folder. Name
+# it in the target that builds it, or in `shared` when every target does. Loose
+# code under rules 3 and 4, with no manifest, still passes: review covers it.
 # While the map has no target, "every target" tests nothing. So --check then
 # also fails on a file in the top folder or under scripts/, other than *.md, a
 # name starting with a dot, and LICENSE, COPYING or NOTICE (with or without an
@@ -211,7 +217,10 @@ READING=$(
     echo "---"
     cat
   } | awk -v check="$([ "$MODE" = check ] && echo 1)" -v targets="$(jq '.targets | length' "$MAP")" '
-    BEGIN { FS = "\t"; n = 0; paths = 0 }
+    BEGIN {
+      FS = "\t"; n = 0; paths = 0
+      manifest = "(^|/)(package[.]json|go[.]mod|(Package|Project)[.]swift|Cargo[.]toml|pyproject[.]toml|setup[.]py|build[.]gradle([.]kts)?|pom[.]xml|Gemfile|composer[.]json|mix[.]exs|CMakeLists[.]txt|[^/]+[.](cs|fs|vb)proj)$"
+    }
     function under(f, e,   len, tail) {
       len = length(e)
       if (substr(e, len, 1) == "/") return substr(f, 1, len) == e
@@ -236,6 +245,7 @@ READING=$(
         else if (!(target[i] in seen)) { seen[target[i]] = 1; print "T " target[i] }
       }
       if (hit) next
+      if (check && f ~ manifest) { print "U " f; next }
       if (f ~ /\.md$/ || substr(f, 1, 5) == "docs/") next
       if (check && targets == 0 && substr(f, 1, 1) != "." && f !~ /^(LICENSE|COPYING|NOTICE)(\.[a-z]+)?$/) { print "U " f; next }
       if (index(f, "/") == 0 || substr(f, 1, 1) == "." || substr(f, 1, 8) == "scripts/") { all = 1; next }
@@ -258,7 +268,7 @@ if [ "$MODE" = check ]; then
     printf '%s\n' "$UNMAPPED" | awk -F/ '
       { key = (NF > 2) ? $1 "/" $2 "/" : (NF == 2) ? $1 "/" : $1; if (!(key in count)) order[++m] = key; count[key]++ }
       END { for (i = 1; i <= m; i++) printf "  %s (%d %s)\n", order[i], count[order[i]], count[order[i]] == 1 ? "file" : "files" }' >&2
-    echo "affected: add each one to the target that builds from it, or a new target with its test and dead-code commands." >&2
+    echo "affected: add each one to the target that builds from it, to shared when every target does, or to a new target with its test and dead-code commands." >&2
   fi
   UNUSED=$(printf '%s\n' "$READING" | sed -n 's/^E //p')
   if [ -n "$UNUSED" ]; then

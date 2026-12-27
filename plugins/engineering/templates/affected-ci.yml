@@ -30,6 +30,13 @@ on:
 permissions:
   contents: read
 
+# bash on every runner: a Windows one defaults to PowerShell, where $COMMAND
+# is empty, so a target would pass without running its commands. Naming it also
+# turns on pipefail, so a failed `git ls-files` can't pass the path check.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   changes:
     runs-on: ubuntu-latest
