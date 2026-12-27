@@ -212,13 +212,16 @@ EOF_NEXT
     | grep -Ev '^[[:space:]]*-?[[:space:]]*[A-Za-z0-9_.-]+:[[:space:]]*$' \
     | grep -Ev '^[[:space:]]*-?[[:space:]]*(name|description|needs|id|if|group|environment|outputs):' \
     | sed -E 's/check-dead-code//g; s/(needs|steps|jobs)\.[A-Za-z0-9_-]+//g; s/\.outputs\.[A-Za-z0-9_-]+//g')
-  # The target map's commands take the place of the expression that runs them.
+  # The target map's commands take the place of the expression that runs them,
+  # without their comments. One target's own script or task, such as
+  # scripts/dead-code-web.sh, counts as dead-code: the map gives each target one.
   MAPPED=""
   if printf '%s\n' "$FILES" | grep -Fxq .github/targets.json && printf '%s\n' "$WF" | grep -Fq 'matrix.target.dead-code'; then
     command -v jq >/dev/null 2>&1 || { echo "check-dead-code: needs jq to read .github/targets.json" >&2; exit 2; }
     COMMANDS=$(jq -r '.targets[] | .["dead-code"]' .github/targets.json 2>/dev/null) \
       || { echo "check-dead-code: can't read the targets in .github/targets.json" >&2; exit 2; }
-    WF=$(printf '%s\n' "$WF" | sed 's/matrix\.target\.dead-code//g'; printf '%s\n' "$COMMANDS" | sed 's/check-dead-code//g')
+    WF=$(printf '%s\n' "$WF" | sed 's/matrix\.target\.dead-code//g'; printf '%s\n' "$COMMANDS" \
+      | sed -E 's/(^|[[:space:]])#.*$//; s/check-dead-code//g; s/(^|[^A-Za-z0-9_-])dead-code-[A-Za-z0-9_-]+/\1dead-code/g')
     MAPPED=", and no target's dead-code command in .github/targets.json,"
   fi
   # A dead-code target or script, as a whole word. A package manager running

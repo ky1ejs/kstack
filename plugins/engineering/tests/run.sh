@@ -264,6 +264,13 @@ expect "starter: its CI counts as running the checkers its map names" 0 "$CHECKS
 dead_code_map "npm run dead-code"
 expect "starter: a map that runs one stack's checker of two" 1 "$CHECKS/check-dead-code.sh" "$starter"
 expect_out "starter: names the stack and the map" "FAIL: no workflow in .github/workflows, and no target's dead-code command in .github/targets.json, runs a Go dead code check"
+dead_code_map "$(sed -n 's/^#.*"dead-code": "\([^"]*\)".*/\1/p' "$starter/.github/scripts/affected.sh")"
+expect "starter: the command affected.sh shows as its example" 0 "$CHECKS/check-dead-code.sh" "$starter"
+dead_code_map "npm run dead-code-web"
+expect "starter: a package.json script for one target counts for its own stack only" 1 "$CHECKS/check-dead-code.sh" "$starter"
+expect_out "starter: the other stack is the one it names" "runs a Go dead code check"
+dead_code_map "true # TODO run knip and go tool deadcode"
+expect "starter: a map that names the checkers in a comment" 1 "$CHECKS/check-dead-code.sh" "$starter"
 dead_code_map true
 expect "starter: a map whose command checks nothing" 1 "$CHECKS/check-dead-code.sh" "$starter"
 echo '{ "targets": [], "ignored": ["package.json", "go.mod"] }' >"$starter/.github/targets.json"

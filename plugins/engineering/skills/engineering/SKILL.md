@@ -39,7 +39,7 @@ Their reasons cost more to rediscover than the rules cost to follow, so they don
 - **The repo's own guidance wins.** Where the repo's agent guidance or a decision record in it settles a point differently, follow the repo and don't raise it again.
 - **Fix it when you are already there.** If your task touches something a rule covers and the repo breaks the rule, fix it in your change when the fix is small and inside your task's scope. Otherwise name it in the pull request as a follow-up, so it isn't lost.
 - **Some rules can be checked in CI.** The plugin's `checks/` folder has optional scripts for the rules a script can see, such as release artifact verification, a committed Xcode project and parts of the repo with no dead code check. A repo opts in by copying them; its README says how. When you set up CI or a release for a repo, offer them.
-- **Some rules need a person first.** Signing identities, certificates, app registrations, storage buckets and protected CI environments are set up by a person with the right access, and a repo whose guidance has agents ask before changing CI needs the owner's recorded yes for each workflow change. List what the work needs from a person before you start, not when you stall on it.
+- **Some rules need a person first.** Signing identities, certificates, app registrations, storage buckets and protected CI environments are set up by a person with the right access, and a repo whose guidance has agents ask before changing CI needs the owner's recorded yes for each workflow change, and for each one that weakens `.github/targets.json`. List what the work needs from a person before you start, not when you stall on it.
 
 ## Reviewing against them
 
