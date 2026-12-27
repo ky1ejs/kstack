@@ -30,7 +30,7 @@ To answer yes or no to each of those commands instead of copying them, an admin 
 ./apply-github-settings.sh --repo OWNER/REPO --check build --check test
 ```
 
-It covers the commands in steps 1, 2 and 6 and the labels, and lists what is left to do by hand. It doesn't set up the approver app (step 3) or add files (step 4), and it leaves the ruleset until the review gate is on the default branch. Do step 3 before you accept the ruleset: it requires an approval, and until the app gives one, an admin's own pull requests merge only through the admin bypass.
+It covers the commands in steps 1, 2 and 6, the labels, and limiting an environment that holds a secret to the default branch, and lists what is left to do by hand. An environment with reviewers or a wait timer is one of those, because the command could drop them. It doesn't set up the approver app (step 3) or add files (step 4), and it leaves the ruleset until the review gate is on the default branch. Do step 3 before you accept the ruleset: it requires an approval, and until the app gives one, an admin's own pull requests merge only through the admin bypass.
 
 ## 1. Repository settings
 
