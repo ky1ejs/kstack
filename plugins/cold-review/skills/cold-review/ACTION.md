@@ -32,7 +32,7 @@ Go by the thread's newest reply. Tell the reviewer's replies from the author's b
 - **The reviewer says the finding still stands:** the finding is open again. Pick a new outcome, and fix it if it is blocking.
 - **No reply yet:** work through it.
 
-A point in the newest review's summary that has no thread of its own is a finding too (step 5).
+A point in the newest review's summary that has no thread of its own is a finding too (step 5). A case the summary lists as not checked is not one: it is where the next review starts.
 
 ## 2. Check you can change the PR
 
