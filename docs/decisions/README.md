@@ -2,6 +2,8 @@
 
 One file per settled choice: the context, the choice, the reason, the date and what would reopen it. A changed decision gets a new record that supersedes the old one; the old one stays.
 
+Name a new record by its date and a short title, such as `2026-12-27-decision-records-named-by-date-and-title.md`, and add its line at the end. The records up to 0062 keep their numbers; no new one gets a number.
+
 - [0001](0001-approvals-through-a-review-gate.md): pull requests are approved through a review gate and an approver app, never with GitHub Actions' own token
 - [0002](0002-admins-bypass-only-through-pull-requests.md): on the default branch, admins bypass rules only through a pull request
 - [0003](0003-minor-dependency-updates-merge-on-their-own.md): Dependabot's minor and patch updates merge on their own once CI passes; majors and GitHub Actions updates wait for a person
@@ -64,3 +66,4 @@ One file per settled choice: the context, the choice, the reason, the date and w
 - [0060](0060-agent-loop-hook-refuses-answering-a-decision.md): while a run is active, the hard stops refuse any MCP tool whose name ends in `answer_decision`, since only the decider answers; `reopen_decision` passes, because it is how the loop asks back, and an answer the loop gave itself cannot be told from the decider's in Orca's data
 - [0061](0061-engineering-warnings-fail-ci-by-default.md): CI fails on every compiler and linter warning in a repo's own code and every warning its test run records, after every test has run, as a default and not a fifth required rule; `checks/check-apple-warnings.sh` does it for Xcode apps, and touches the files that warned so an incremental build can't hide them
 - [0062](0062-check-interruptions-errors-and-input-before-review.md): before an author opens a pull request that adds asynchronous work, stored state or outside input, they answer one list of interruptions, errors and input limits in `any-tech.md`, naming the tests in Evidence and the untested situations under Not verified; other pull requests skip it; in the agent loop, a task's acceptance criteria name the interruptions and failures that matter for it, with the outcome of each, and the cold reviewer goes through the same list and says in its summary which cases it checked and which it didn't
+- [2026-12-27, records named by date and title](2026-12-27-decision-records-named-by-date-and-title.md): a new decision record is named by its date and a short title, in kstack and in the engineering rules, so two open pull requests can't take the same number; numbered records keep their names, and `scripts/validate.sh` fails on a new numbered one

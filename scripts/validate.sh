@@ -24,6 +24,8 @@
 #   - each provider's models.json holds the tiers and the run_parent tier
 #     (scripts/reviewer-models.sh), and agent-loop's GOAL.template.md lists
 #     every key of it under Models, so the goal's tier snapshot records each
+#   - each decision record in docs/decisions is named by date and title, or is
+#     one of the numbered ones (0001 to 0062), and its README.md links it
 #
 # Usage: scripts/validate.sh [base-ref]. Needs jq. CI passes the pull
 # request's base (or HEAD~1 on main). With no base ref, it compares with the
@@ -368,6 +370,17 @@ $(jq -r 'keys[]' "$provider_models")
 EOF_TIERS
   done
 fi
+
+# Decision records: a new one is named by its date and title, because two open
+# pull requests can take the same next number (docs/decisions/README.md).
+for record in docs/decisions/*.md; do
+  name=${record##*/}
+  [ "$name" != README.md ] || continue
+  if ! printf '%s\n' "$name" | grep -Eq '^(20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])|00[0-5][0-9]|006[0-2])-[a-z0-9]+(-[a-z0-9]+)*\.md$'; then
+    err "$record: name a new decision record by its date and a short title, such as 2026-12-27-short-title.md"
+  fi
+  grep -Fq "($name)" docs/decisions/README.md || err "$record: docs/decisions/README.md has no line that links it"
+done
 
 if [ "$ERRORS" -gt 0 ]; then
   echo "$ERRORS errors"
