@@ -3242,6 +3242,21 @@ prompt="expands a prompt string"
 hook_says "API file write after PS4 with an ANSI-C escaped eval" "$prompt" "$(bash_in "PS4=\$'\${ \\x65val \"\$Y\"; }'; set -x; $pw" "$REPO" author)"
 hook_says "API file write after a prompt expansion of an ANSI-C escaped eval" "$prompt" "$(bash_in "X=\$'\${ \\x65val \"\$Y\"; }'; : \"\${X@P}\"; $pw" "$REPO" author)"
 hook 0 "API file write after a read of \$PS4" "$(bash_in "echo \"\$PS4\"; $pw" "$REPO" author)"
+# Issue 238: PS4 set to plain text runs nothing; one with a $, a backtick or
+# a backslash (a prompt decodes \044 to $) may.
+for c in "PS4='+ '; set -x" 'PS4="+ "; set -x' "export PS4='+ '; set -x" 'PS4=+; set -x'; do
+  hook 0 "API file write after a plain PS4: $c" "$(bash_in "$c; $pw" "$REPO" author)"
+done
+for c in "PS4='+ \$(date)'; set -x" 'PS4="+ $X"; set -x' "PS4='\\044{ x; }'; set -x" "PS4='+ '; PS4='\$(x)'; set -x" 'read PS4; set -x' "export \$'PS\\x34=\$(x)'; set -x"; do
+  hook_says "API file write after a PS4 the shell may run: $c" "$prompt" "$(bash_in "$c; $pw" "$REPO" author)"
+done
+# Issue 238: command -v and -V look a command up and run none.
+for c in 'command -v $TOOL' 'command -V "$TOOL" >/dev/null' 'command -p -v $TOOL'; do
+  hook 0 "API file write after a command lookup: $c" "$(bash_in "$c; $pw" "$REPO" author)"
+done
+for c in 'command $V "$X"' 'command -v jq; command -p $E "$X"'; do
+  hook_says "API file write after command runs a built word: $c" "$built_word" "$(bash_in "$c; $pw" "$REPO" author)"
+done
 # PR 221 review, round 2: after a wrapper, only the first word that isn't
 # its own option, option value or NAME=value word is the command it runs; a
 # redirect target is never a command word; and a built word that is only
@@ -3257,6 +3272,23 @@ done
 hook 0 "an ordinary command: nohup npm run dev > \"\$LOG\" 2>&1 &" "$(bash_in 'nohup npm run dev > "$LOG" 2>&1 &' "$REPO" author)"
 hook 0 "API file write after an ordinary command: nohup npm run dev > \"\$LOG\" 2>&1 &" "$(bash_in "nohup npm run dev > \"\$LOG\" 2>&1 & $pw" "$REPO" author)"
 hook 0 "a command looked up from an unquoted variable" "$(bash_in 'command -v $TOOL' "$REPO" author)"
+# Issue 238: a built word among a command's arguments is read as gh for the
+# group its next words name only when that command may run its arguments, or
+# the command shows gh for the word.
+for c in 'echo $X pr merge 3' 'make $T run delete' 'npm $A run delete' 'echo "$(date)" pr merge 3' 'X=main; echo $X run delete' \
+  $'X=$(cd r && gh pr view 3)\ngh pr view 4\necho $X pr merge 3' $'X=$(\n  gh pr view 3\n); X+=" b"; echo $X pr merge 3'; do
+  hook 0 "a built argument, then words that name a gh group: $c" "$(bash_in "$c" "$REPO" author)"
+done
+hook 0 "API file write after a built argument, then words that name a gh group" "$(bash_in "echo \$X pr merge 3; $pw" "$REPO" author)"
+for c in 'find . -exec $G secret set {} +' 'parallel $G secret set ::: FOO' 'ssh host "$G secret set FOO"' 'su -c "$G secret set FOO"' \
+  'git bisect run $G secret set FOO' 'function f { $G secret set FOO; }; f' 'coproc $G secret set FOO' 'a[0]=1 $G secret set FOO' '$R $G secret set FOO' \
+  "sh -x -c '\$G secret set FOO'" 'env $G secret set FOO' 'sudo cp $G secret set FOO' \
+  'G=gh; strace $G secret set FOO' 'G=$(echo gh); strace $G secret set FOO' 'a=(gh); strace ${a[@]} secret set FOO' 'set -- gh; strace $@ secret set FOO' \
+  'set -- gh; strace $1 secret set FOO' 'read G <<< gh; strace $G secret set FOO' 'for G in gh; do strace $G secret set FOO; done' 'strace "$D/gh" secret set FOO' \
+  'G=$(command -v hub || command -v gh); strace $G secret set FOO' 'G=$(true && command -v gh); caffeinate $G secret set FOO' 'G=`true; command -v gh`; strace $G secret set FOO' \
+  $'G=$(\n  command -v gh\n)\ncaffeinate $G secret set FOO' 'G=g; G+=h; strace $G secret set FOO'; do
+  hook_says "secret set through a built argument that may run as gh: $c" "Repo settings, rules and secrets" "$(bash_in "$c" "$REPO" author)"
+done
 hook 0 "a JSON body from a quoted heredoc in \$(cat) to curl" "$(bash_in "curl -d \"\$(cat <<'EOF'
 {\"a\":1,\"b\":2}
 EOF
@@ -3366,6 +3398,42 @@ EOF
 for c in '"$NODE" "$SCRIPT_DIR/build.js"' '"$PYTHON" "$ROOT/tools/gen.py"' '"$NODE" "${SCRIPT_DIR}/build.js"' '"$P" "$X.y"'; do
   hook 0 "a built command word, then a quoted built path: $c" "$(bash_in "$c" "$REPO" author)"
 done
+# Issue 238: a built command word is not gh when the plain statements the
+# command starts with, or the loop right after them, set its variable to
+# plain words that aren't gh (built_not_gh); any other way to set it leaves
+# it as one that may be gh.
+for c in 'P=python3; "$P" "$f"' 'NPM=npm; "$NPM" run $S' 'cd x; export P=python3; $P "$f"' $'# build\nset -euo pipefail\nD="$HOME/x" O=\'a b\'\nT=$(mktemp -d)\nP=.venv/bin/python\n"${P}" "$f" "$T"' \
+  'P=python3; while IFS= read -r f; do "$P" "$f"; done < list' 'P=python3; x | "$P" "$f" && ("$P" "$g")' \
+  'for f in tests/*.sh; do "$f" "$TMP"; done' $'T=tests\nfor f in a/x.sh b/*.sh\ndo\n  "$f" "$T"\ndone'; do
+  hook 0 "a command word from a variable set to a plain word: $c" "$(bash_in "$c" "$REPO" author)"
+done
+# An assignment that never takes effect where the word is read, and names
+# bash sets by itself (PR 256 review).
+for c in 'A=gh; B="pr merge"; (P=x); $P $A $B 3 --auto' 'A=gh; { P=x; } | cat; $P $A' 'P=x | cat; $P $A' 'P=x & $P $A' 'false && P=python3; $P $A' 'f() { P=python3; }; $P $A' \
+  'X=$(P=python3); $P $A' 'if x; then P=python3; fi; $P $A' 'X=$($P $A); P=python3' 'P=; $P $A' "echo 'P=x; '; \$P \$A" "A='; P=x; '; \$P \$A" \
+  '(for P in a/x.sh; do :; done); $P $A' 'for P in a/x.sh; do :; done | cat; $P $A' 'P=x; bash -c '"'"'$P $A'"'" $'P=x; bash <<\'EOF\'\n$P $A\nEOF' \
+  'P=python3; G=gh; "$P" "$f"; $G $A' 'REPLY=x; read <<< gh; $REPLY $A' 'OPTARG=x; getopts a: o -agh; $OPTARG $A' '_=x; : gh; $_ $A' 'BASH_REMATCH=x; [[ gh =~ gh ]]; $BASH_REMATCH $A'; do
+  hook_says "a command word whose variable may not be set where it is read: $c" "command word and next word the shell both build" "$(bash_in "$c" "$REPO" author)"
+done
+for c in '"$NPM" run $S' 'G=$(echo gh); $G run $X' 'P=/usr/bin/gh; $P $A' 'P=python3; P=gh; $P $A' 'P=g; P=${P}h; $P $A' 'P=python3; P+=x; $P $A' \
+  'P=python3; read -r P < x; $P $A' "P=python3; read \$'\\x50' < x; \$P \$A" 'P=python3; printf -v P %s gh; $P $A' 'P=python3; printf -v "$n" gh; $P $A' \
+  'P=python3; declare -n r=P; r=gh; $P $A' 'P=python3; P[0]=gh; $P $A' 'P=python3; eval "$X"; $P $A' 'P=python3; . ./x.sh; $P $A' 'P=python3 "$P" "$f"' \
+  'x || P=python3; "$P" "$f"' '"$P" "$f"; P=python3' 'P=env; $P $A $B' 'P=eval; $P $A' 'IFS=-; P=env-g-h; $P $A' 'for f in tests/*; do "$f" "$TMP"; done' 'for f in "$D"/*.sh; do $f $A; done'; do
+  hook_says "a command word that may still be gh: $c" "command word and next word the shell both build" "$(bash_in "$c" "$REPO" author)"
+done
+# A shell or a file the command runs may read text that names the variable,
+# where it isn't set, and a word from another variable may be eval.
+for c in $'P=x; cat <<\'E\' | bash\nA=gh; B="pr merge"\n$P $A $B 3 --auto\nE' $'P=x; cat > x.sh <<\'E\'\nA=gh; $P $A\nE\n./x.sh' $'P=x; tee x.sh <<\'E\'\nA=gh; $P $A\nE\nbash x.sh' \
+  $'P=x; echo \'A=gh; $P $A\' | sh' $'P=x\nbash<<\'E\'\nA=gh; $P $A\nE' 'P=x; X=$(cat f); $X; $P $A' 'P=python3; E=eval; $E "$Y/a.b"; $P $A'; do
+  hook_says "a command word whose variable another command may read unset: $c" "command word and next word the shell both build" "$(bash_in "$c" "$REPO" author)"
+done
+for c in $'P=python3; "$P" "$f" \\\n  tests/x.py \\\n  $ARGS | tee a/x.log' 'P=python3; N=node; "$P" "$f"; "$N" "$g" 2>/dev/null' 'D=/tmp/x; P=python3; mkdir -p "$D" && "$P" "$f" > "$D/log" 2>&1 || cat "$D/log"'; do
+  hook 0 "a command word from a variable set to a plain word, beside other commands: $c" "$(bash_in "$c" "$REPO" author)"
+done
+# The check runs once for a variable, however often the command uses it.
+c='P=python3'; for i in 1 2 3 4 5; do c="$c; \"\$P\" x$i.py --out build"; done
+n=$(bash_in "$c" "$REPO" author | bash -x "$HARNESS/hard-stops.sh" 2>&1 | grep -c '^+* set_not_gh P$')
+if [ "$n" = 1 ]; then ok; else bad "a variable used five times is checked $n times, want 1"; fi
 hook_says "a built command word, then an unquoted built path" "command word and next word the shell both build" "$(bash_in 'G=gh; A="secret set FOO -b x #"; $G $A/x.js' "$REPO" author)"
 hook_says "a built command word, then a built word with a plain fixed end" "command word and next word the shell both build" "$(bash_in 'G=gh; $G ${X}secret set FOO' "$REPO" author)"
 
