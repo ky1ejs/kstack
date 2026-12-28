@@ -1,0 +1,197 @@
+#!/usr/bin/env bash
+# One command over the engineering plugin's scripts, for a repo made from
+# kstack's starter.
+#
+#   kstack version             prints the engineering version this command holds
+#   kstack check               runs the repo's .github/scripts/kstack-check.sh
+#   kstack update [--check]    brings the files kstack owns to this version
+#   kstack start DIR           installs the starter (start-repo.sh)
+#   kstack audit ARGUMENT...   reads a GitHub repo's settings (checks/check-github-repo.sh)
+#   kstack settings ARGUMENT...  offers to fix them (apply-github-settings.sh)
+#
+# update reads .github/kstack.json in the repo you are in. It replaces each file
+# under `managed`, adds a file this version has and that one didn't, removes one
+# this version dropped, and records the new version and hashes. It never writes
+# a file under `owned`. An action keeps the repo's pin when that is newer; a pin
+# with no version comment is replaced, and named. It prints a line per file,
+# leaves the result uncommitted, and ends with the repo's own check. It changes
+# nothing when a managed file was edited, a path in the list goes through a
+# symlink, the checkout has uncommitted changes, or the repo has a newer version.
+# With --check it writes nothing and exits 1 when the repo is behind.
+#
+# The files come from the folder this script is in, never the network: the
+# version you run is the version you get. Needs bash 3.2 or later, git, jq and
+# awk; audit and settings also need gh. Exits 0, 1 when a check fails, 2 when it
+# can't run.
+
+# shellcheck disable=SC2016 # jq's variables, not the shell's
+
+set -u
+SELF=$0
+while [ -L "$SELF" ]; do # a link to this script, such as one in ~/bin
+  link=$(readlink "$SELF")
+  case "$link" in /*) SELF=$link ;; *) SELF=$(dirname "$SELF")/$link ;; esac
+done
+HERE=$(cd "$(dirname "$SELF")" && pwd)
+CHECK="$HERE/templates/github/scripts/kstack-check.sh"
+LOCK=.github/kstack.json
+
+die() { echo "kstack: $1" >&2; exit 2; }
+usage() { sed -n 's/^#   \(kstack .*\)/\1/p' "$SELF"; }
+command -v jq >/dev/null 2>&1 || die "jq isn't installed"
+VERSION=$(jq -er .version "$HERE/plugin.json") || die "can't read $HERE/plugin.json"
+
+# at_root: goes to the top folder of the repo you are in, made from the starter.
+at_root() {
+  local top
+  top=$(git rev-parse --show-toplevel 2>/dev/null) || die "$PWD isn't in a git checkout"
+  cd "$top" || exit 2
+  [ -f "$LOCK" ] || die "$top has no $LOCK, so it isn't from kstack's starter"
+}
+
+# linked <path>: whether the path, or a folder above it, is a symlink.
+linked() {
+  local p=$1
+  while [ "$p" != . ]; do
+    [ ! -L "$p" ] || return 0
+    p=$(dirname "$p")
+  done
+  return 1
+}
+
+# older <version> <version>: whether the first is older.
+older() {
+  awk -v a="$1" -v b="$2" 'BEGIN {
+    split(a, x, "."); split(b, y, ".")
+    for (i = 1; i <= 3; i++) if (x[i] + 0 != y[i] + 0) exit !(x[i] + 0 < y[i] + 0)
+    exit 1
+  }'
+}
+
+run_check() {
+  [ -x .github/scripts/kstack-check.sh ] || die ".github/scripts/kstack-check.sh isn't there to run"
+  .github/scripts/kstack-check.sh "$@"
+}
+
+update() {
+  local only_check=0 have work edited path want
+  case "$#:${1:-}" in 0:) ;; 1:--check) only_check=1 ;; *) die "usage: kstack update [--check]" ;; esac
+  at_root
+  "$CHECK" --list "$LOCK" || die "$LOCK is wrong. Nothing was changed"
+  have=$(jq -er '.versions.engineering' "$LOCK" 2>/dev/null) || die "$LOCK has no engineering version"
+  if older "$VERSION" "$have"; then die "this repo has engineering $have, newer than this command's $VERSION"; fi
+  if [ "$have" = "$VERSION" ]; then echo "ok: up to date (engineering $VERSION)"; return 0; fi
+  if [ "$only_check" = 1 ]; then echo "failed: engineering $have here, and $VERSION is out. Run kstack update."; return 1; fi
+  [ -z "$(git status --porcelain --untracked-files=normal)" ] || die "uncommitted changes. Commit them first"
+
+  work=$(mktemp -d) || exit 2
+  # shellcheck disable=SC2064 # the folder's name now, not at exit
+  trap "rm -rf '$work'" EXIT
+  mkdir "$work/new"
+  "$HERE/start-repo.sh" "$work/new" >/dev/null || die "start-repo.sh failed"
+
+  # A write through a link could land outside the repo, or in a file it owns.
+  while IFS= read -r path; do
+    if linked "$path"; then die "$path is a symlink or under one. Nothing was changed"; fi
+  done <<EOF
+$LOCK
+$(jq -r --slurpfile have "$LOCK" '.managed | keys[] | . as $p | select(any($have[0].owned[]; . == $p) | not)' "$LOCK" "$work/new/$LOCK")
+EOF
+
+  # Any edit stops it before the first write.
+  edited=0
+  while IFS=$'\t' read -r path want; do
+    [ -n "$path" ] || continue
+    if [ ! -f "$path" ]; then
+      echo "failed: $path is missing"; edited=1
+    elif [ "$("$CHECK" --hash "$path")" != "$want" ]; then
+      echo "failed: $path was edited here"; edited=1
+    fi
+  done <<EOF
+$(jq -r '.managed | to_entries[] | "\(.key)\t\(.value.hash)"' "$LOCK")
+EOF
+  if [ "$edited" = 1 ]; then
+    echo "Nothing was changed. Undo each, or move its path to \"owned\" in $LOCK, commit, and run this again."
+    return 1
+  fi
+
+  # The list is written last, so a run that fails halfway leaves a checkout with
+  # changes, which the next run refuses.
+  # The undo names only what this run touched, each unedited until then.
+  touched=""
+  added=""
+  stopped() {
+    echo "kstack: couldn't $1. Undo what was written with:" >&2
+    printf '  cd %q && git checkout -q -- %s%s%s\n' "$PWD" "$LOCK" "$touched" "${added:+ && rm -f$added}" >&2
+    exit 2
+  }
+  cp "$LOCK" "$work/lock"
+  set_lock() { jq "$@" "$work/lock" >"$work/lock.new" && mv "$work/lock.new" "$work/lock"; }
+
+  while IFS= read -r path; do
+    if jq -e --arg p "$path" 'any(.owned[]; . == $p)' "$LOCK" >/dev/null; then
+      echo "kept: $path (yours)"
+      continue
+    fi
+    if jq -e --arg p "$path" '.managed[$p] // {source: "plugins/engineering/"} | .source | startswith("plugins/engineering/") | not' "$LOCK" >/dev/null; then
+      echo "kept: $path (from another plugin)"
+      continue
+    fi
+    if jq -e --arg p "$path" '.managed | has($p)' "$LOCK" >/dev/null; then
+      awk -f "$HERE/newer-pins.awk" "$path" "$work/new/$path" >"$work/file" || stopped "read the pins in $path"
+      if ! cmp -s "$work/file" "$path"; then
+        touched="$touched $(printf '%q' "$path")"
+        cat "$work/file" >"$path" || stopped "write $path"
+        echo "updated: $path"
+      fi
+      if [ -x "$work/new/$path" ] && [ ! -x "$path" ]; then
+        touched="$touched $(printf '%q' "$path")"
+        chmod +x "$path" || stopped "make $path executable"
+      fi
+    elif [ -e "$path" ] || [ -L "$path" ]; then
+      echo "kept: $path (yours: kstack now has one too, so it is listed under \"owned\")"
+      set_lock --arg p "$path" '.owned += [$p]'
+      continue
+    else
+      added="$added $(printf '%q' "$path")"
+      { mkdir -p "$(dirname "$path")" && cp "$work/new/$path" "$path"; } || stopped "add $path"
+      echo "added: $path"
+    fi
+    set_lock --arg p "$path" --slurpfile n "$work/new/$LOCK" '.managed[$p] = $n[0].managed[$p]'
+  done <<EOF
+$(jq -r '.managed | keys[]' "$work/new/$LOCK")
+EOF
+  while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    if jq -e --arg p "$path" 'any(.owned[]; . == $p)' "$work/new/$LOCK" >/dev/null; then
+      echo "kept: $path (yours from this version on)"
+      set_lock --arg p "$path" 'del(.managed[$p]) | .owned += [$p]'
+      continue
+    fi
+    touched="$touched $(printf '%q' "$path")"
+    rm "$path" || stopped "remove $path"
+    set_lock --arg p "$path" 'del(.managed[$p])'
+    echo "removed: $path"
+  done <<EOF
+$(jq -r --slurpfile n "$work/new/$LOCK" '.managed | to_entries[] | select(.value.source | startswith("plugins/engineering/")) | .key as $p | select($n[0].managed | has($p) | not) | $p' "$LOCK")
+EOF
+  set_lock --arg v "$VERSION" '.versions.engineering = $v'
+  "$CHECK" --list "$work/lock" || stopped "make the new list"
+  cat "$work/lock" >"$LOCK" || stopped "write $LOCK"
+  echo "updated: engineering $have to $VERSION. Read the diff, then commit it."
+  echo
+  run_check
+}
+
+command=${1:-}
+[ $# = 0 ] || shift
+case "$command" in
+  version | --version) echo "engineering $VERSION" ;;
+  check) at_root; run_check "$@" ;;
+  update) update "$@" ;;
+  start) exec "$HERE/start-repo.sh" "$@" ;;
+  audit) exec "$HERE/checks/check-github-repo.sh" "$@" ;;
+  settings) exec "$HERE/apply-github-settings.sh" "$@" ;;
+  help | --help | -h) usage ;;
+  *) usage >&2; exit 2 ;;
+esac

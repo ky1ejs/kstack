@@ -40,6 +40,8 @@ engineering/
     check-github-repo.sh            a GitHub repo's settings against github.md; read-only, prints fixes with --plan
     check-dead-code.sh              every TypeScript, JavaScript, Swift and Go part has a dead code checker, and a workflow runs one per stack
     check-copies.sh                 each file a repo copied from this plugin against the plugin's current version
+  kstack                            one command over these scripts: checks a repo made from the starter, and updates the files kstack owns in it
+  newer-pins.awk                    keeps a repo's action pin over an older one, for kstack and scripts/template-repo.sh
   start-repo.sh                     installs the GitHub starter into a new repository
   apply-github-settings.sh          a GitHub repo's settings, labels and rulesets: runs the --plan commands an admin says yes to, one at a time
   templates/starter.json            the starter's files: which kstack manages and which the repo owns

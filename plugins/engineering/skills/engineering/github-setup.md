@@ -2,11 +2,19 @@
 
 ## Start a new repository
 
-Choose **Use this template** on [kstack-repo-template](https://github.com/ky1ejs/kstack-repo-template) and follow the steps in its README, `templates/starter/README.md` here. Each step names the command that passes once it is done.
+Choose **Use this template** on [kstack-repo-template](https://github.com/ky1ejs/kstack-repo-template) and follow the steps in its README, `templates/starter/README.md` here. Each step names the check that passes once it is done.
 
 For a repository that exists and has no `.github` directory, run `./start-repo.sh /path/to/repo` from `plugins/engineering` in a checkout of kstack. It writes the same files, and the steps continue from step 2.
 
-- **To see which files have a newer version,** run `bash checks/check-copies.sh /path/to/repo`. To take it, copy each file in `managed` from its `source` again, set its `hash` to what `.github/scripts/kstack-check.sh --hash FILE` prints, and set `versions.engineering`.
+- **To see which files have a newer version,** run `bash checks/check-copies.sh /path/to/repo`. To take it, run `plugins/engineering/kstack update` from a checkout of kstack while you are in the repo. The header of `kstack` has its other commands. Once `release-kstack.yml` has published a version, a repo can pin it in `mise.toml` instead of using a checkout; the release's notes have the checksum:
+
+  ```
+  [tools."http:kstack"]
+  version = "0.23.0"
+  url = "https://github.com/ky1ejs/kstack/releases/download/kstack-{{ version }}/kstack-{{ version }}.tar.gz"
+  checksum = "sha256:CHECKSUM"
+  ```
+
 - **List an API schema's folder under `shared` in `.github/targets.json`,** so a change to it tests every target.
 - **The files don't include the approver app.** Step 3 below sets it up.
 
