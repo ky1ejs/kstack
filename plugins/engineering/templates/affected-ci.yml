@@ -3,9 +3,9 @@
 # target on a push to the default branch. See any-tech.md in the engineering
 # rules (CI) and github.md (GitHub Actions).
 #
-# Copy to .github/workflows/ci.yml, with templates/github/scripts/affected.sh
-# as .github/scripts/affected.sh and templates/github/targets.json as
-# .github/targets.json. Then:
+# start-repo.sh installs it in a new repo. To adopt it in another one, copy it to
+# .github/workflows/ci.yml, templates/github/scripts/affected.sh to
+# .github/scripts/ and templates/github/targets.json to .github/. Then:
 #   - Name the repo's targets in .github/targets.json: each one's paths,
 #     runner, test command and dead code command. affected.sh's header has the
 #     format. This file names no target, so adding one changes no workflow.
@@ -49,10 +49,17 @@ jobs:
           # parent is the base branch; depth 2 brings that parent.
           fetch-depth: 2
           persist-credentials: false
-      # Fails while a tracked path is in no target, so new code can't sit
-      # where nothing tests it, and while the labels are behind the map.
-      - name: Every path belongs to a target
-        run: git -c core.quotePath=false ls-files | .github/scripts/affected.sh --check
+      # Fails on a tracked path in no target, so new code can't sit where
+      # nothing tests it, and on labels behind the map. In a repo made from the
+      # starter, also on an edit to a file kstack owns and the other rules in
+      # kstack-check.sh's header.
+      - name: Repo files
+        run: |
+          if [ -f .github/kstack.json ] || [ -f .github/scripts/kstack-check.sh ]; then
+            .github/scripts/kstack-check.sh
+          else
+            git -c core.quotePath=false ls-files | .github/scripts/affected.sh --check
+          fi
       - name: Find affected targets
         id: affected
         run: |

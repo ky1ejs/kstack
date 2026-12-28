@@ -47,6 +47,162 @@ expect "no example left in Dependabot config" 1 grep -i 'example' "$starter/.git
 expect "aggregate needs the changes job and the target jobs" 0 grep -F 'needs: [changes, target]' "$ci"
 expect "starter names no platform" 1 grep -Ew 'backend|server|ios|web' "$ci" "$starter/.github/labeler.yml" "$starter/.github/targets.json"
 expect "starter's script is executable" 0 test -x "$starter/.github/scripts/affected.sh"
+
+# Who owns which file (.github/kstack.json), and the check that holds a repo to
+# it. Each case starts from the starter as installed and committed.
+KC=.github/scripts/kstack-check.sh
+own="$WORK/own repo"
+fresh() {
+  rm -rf "$own"
+  cp -R "$starter" "$own"
+  git -C "$own" init -q -b main
+  git -C "$own" add -A
+}
+kc() { (cd "$own" && "$KC"); }
+relock() { jq "$1" "$own/.github/kstack.json" >"$WORK/lock" && mv "$WORK/lock" "$own/.github/kstack.json"; }
+expect "every starter file is in one list" 0 jq -e -s '
+  (.[0].managed | keys) == (.[1].managed | keys) and .[0].owned == (.[1].owned | keys)
+  and .[0].versions.engineering == .[2].version' "$starter/.github/kstack.json" "$HERE/../templates/starter.json" "$HERE/../plugin.json"
+listed=$(jq -r '(.managed | keys[]), .owned[], ".github/kstack.json"' "$starter/.github/kstack.json" | sort)
+expect "and no other file is installed" 0 test "$listed" = "$(cd "$starter" && find . -type f | sed 's#^\./##' | sort)"
+expect "each managed file is its template, unchanged" 0 sh -c "cd '$starter' && jq -r '.managed | to_entries[] | \"\(.key) \(.value.source)\"' .github/kstack.json | while read -r f t; do cmp \"\$f\" '$HERE/../../../'\"\$t\" || exit 1; done"
+expect "the starter's AGENTS.md line is the README's" 0 grep -Fxqe "$(grep '^- Engineering rules:' "$HERE/../README.md")" "$starter/AGENTS.md"
+fresh
+expect "the starter passes its own check" 0 kc
+expect_out "it says which version it has" "ok: kstack's files are as installed (engineering $(jq -r .version "$HERE/../plugin.json"))"
+sed -i.bak -E 's/@[0-9a-f]{40} # v[0-9.]+/@0123456789012345678901234567890123456789 # v99.0.0/' "$own/.github/workflows/ci.yml" && rm "$own/.github/workflows/ci.yml.bak"
+expect "a moved action pin isn't an edit" 0 kc
+awk '{ printf "%s\r\n", $0 }' "$starter/.github/release.yml" >"$own/.github/release.yml"
+expect "nor is a CRLF checkout" 0 kc
+echo '# more' >>"$own/.github/workflows/ci.yml"
+expect "an edit to a managed file" 1 kc
+expect_out "names the file" "failed: .github/workflows/ci.yml was edited here, and kstack owns it"
+relock 'del(.managed[".github/workflows/ci.yml"])'
+expect "a copy from kstack in neither list" 1 kc
+expect_out "names the unlisted copy" "failed: .github/workflows/ci.yml names kstack as its source"
+relock '.owned += [".github/workflows/ci.yml"]'
+expect "an edit to a file the repo took over" 0 kc
+rm "$own/.github/scripts/review-gate.cjs"
+expect "a managed file that is gone" 1 kc
+expect_out "names the missing file" "failed: .github/scripts/review-gate.cjs is missing"
+for change in '.managed = []' '.["numbered-records"] = "8"' '.owned = [1]' '.owned += [".github/release.yml"]' '.versions = {}' '.more = 1' '.managed["../x"] = {source: "a", hash: ("0" * 40)}' '.managed[".github/release.yml"].hash = "x"'; do
+  fresh
+  relock "$change"
+  expect "a wrong kstack.json: $change" 1 kc
+done
+fresh
+echo '{' >"$own/.github/kstack.json"
+expect "a kstack.json that isn't JSON" 2 kc
+rm "$own/.github/kstack.json"
+expect "no kstack.json" 2 kc
+
+fresh
+mkdir "$own/src"
+echo x >"$own/src/a.go"
+expect "code with no target" 1 kc
+expect_out "names the folder" "  src/ (1 file)"
+cat >"$own/.github/targets.json" <<'MAP_EOF'
+{"targets": [{"name": "app", "paths": ["src/"], "runs-on": "ubuntu-latest", "test": "true", "dead-code": "true"}]}
+MAP_EOF
+expect "labels behind the map" 1 kc
+expect_out "names the command" "affected.sh --labeler > .github/labeler.yml"
+(cd "$own" && .github/scripts/affected.sh --labeler >.github/labeler.yml)
+expect "the template's README with a target" 1 kc
+expect_out "names the README" "failed: README.md is still the template's"
+echo '# App' >"$own/README.md"
+expect "a repo with its first target" 0 kc
+mkdir -p "$own/docs/decisions"
+touch "$own/docs/decisions/README.md" "$own/docs/decisions/2026-12-27-one-database.md"
+expect "a decision record named by date and title" 0 kc
+for name in 0001-one-database 2026-13-01-one-database 2026-12-27 2026-12-27-One_database; do
+  touch "$own/docs/decisions/$name.md"
+  expect "a decision record named $name" 1 kc
+  rm "$own/docs/decisions/$name.md"
+done
+touch "$own/src/pnpm-lock.yaml"
+expect "a lockfile Dependabot doesn't update" 1 kc
+expect_out "names the entry" "src/pnpm-lock.yaml needs a package-ecosystem: npm entry"
+printf '  - package-ecosystem: "npm" # the site\n    directory: /src\n' >>"$own/.github/dependabot.yml"
+expect "a lockfile with its entry" 0 kc
+expect_out "and what that shows" "ok: Dependabot has an entry for each package manager with a lockfile"
+mkdir -p "$own/design/x"
+touch "$own/design/x/Cargo.lock"
+expect "a lockfile of another package manager" 1 kc
+jq '.ignored = ["design/"]' "$own/.github/targets.json" >"$WORK/map.json" && mv "$WORK/map.json" "$own/.github/targets.json"
+expect "a lockfile in an ignored folder" 0 kc
+jq '.ignored = ["*x/Cargo.lock"]' "$own/.github/targets.json" >"$WORK/map.json" && mv "$WORK/map.json" "$own/.github/targets.json"
+expect "or under an ignored suffix" 0 kc
+touch "$own/src/go.sum" "$own/renovate.json"
+expect "a repo that uses Renovate" 0 kc
+expect_out "says so" "ok: Renovate updates the dependencies (renovate.json)"
+rm -r "$own/src/go.sum" "$own/renovate.json" "$own/design"
+echo '# AGENTS' >"$own/AGENTS.md"
+expect "no engineering rules line" 1 kc
+expect "a wrong argument" 2 sh -c "cd '$own' && $KC --all"
+
+# A repo with its own README and AGENTS.md keeps them.
+mkdir "$WORK/kept"
+echo '# Mine' >"$WORK/kept/README.md"
+ln -s nowhere "$WORK/kept/AGENTS.md"
+mkdir -p "$WORK/kept/docs/decisions" && touch "$WORK/kept/docs/decisions/0007-2fa-login.md" "$WORK/kept/docs/decisions/0008-a.md" "$WORK/kept/docs/decisions/0012-One.md" "$WORK/kept/docs/decisions/2026-12-15_x.md"
+expect "install beside a README" 0 "$HERE/../start-repo.sh" "$WORK/kept"
+rm "$WORK/kept/docs/decisions/2026-12-15_x.md"
+(cd "$WORK/kept" && git init -q && git add -A)
+kept() { (cd "$WORK/kept" && "$KC"); }
+kept >"$WORK/out" 2>&1
+expect_out "a numbered record it had is fine" "ok: decision records are named by date and title"
+touch "$WORK/kept/docs/decisions/0013-new.md"
+expect "a date written another way isn't a number" 0 jq -e '."numbered-records" == 12' "$WORK/kept/.github/kstack.json"
+expect "a new numbered one isn't" 1 kept
+expect_out "and is named" "failed: docs/decisions/0013-new.md isn't named"
+expect "the README is kept" 0 grep -qx '# Mine' "$WORK/kept/README.md"
+expect "a dangling AGENTS.md isn't written through" 1 test -e "$WORK/kept/nowhere"
+
+# scripts/template-repo.sh holds kstack-repo-template to the starter.
+TR="$HERE/../../../scripts/template-repo.sh"
+tpl="$WORK/template"
+commit_tpl() { git -C "$tpl" add -A && git -C "$tpl" -c user.name=t -c user.email=t@example.com commit -qm x; }
+git init -q -b main "$tpl"
+echo '# kstack-repo-template' >"$tpl/README.md"
+echo old >"$tpl/old.txt"
+commit_tpl
+expect "a template that differs from the starter" 1 "$TR" --check "$tpl"
+expect_out "names a file it shouldn't have" "-100644 old.txt"
+expect "the starter is written to it" 0 "$TR" --write "$tpl"
+expect "uncommitted changes stop another write" 2 "$TR" --write "$tpl"
+commit_tpl
+expect "it then matches" 0 "$TR" --check "$tpl"
+expect "and passes its own check" 0 sh -c "cd '$tpl' && $KC"
+sed -i.bak -E 's/@[0-9a-f]{40} # v[0-9.]+/@0123456789012345678901234567890123456789 # v99.0.0/' "$tpl/.github/workflows/ci.yml" && rm "$tpl/.github/workflows/ci.yml.bak"
+jq '.versions.engineering = "0.0.1"' "$tpl/.github/kstack.json" >"$WORK/lock" && mv "$WORK/lock" "$tpl/.github/kstack.json"
+commit_tpl
+expect "a moved pin and an older version still match" 0 "$TR" --check "$tpl"
+expect "another write" 0 "$TR" --write "$tpl"
+expect "keeps the template's pin" 0 grep -q 'uses: actions/checkout@0123456789012345678901234567890123456789 # v99.0.0' "$tpl/.github/workflows/ci.yml"
+commit_tpl
+chmod -x "$tpl/$KC"
+commit_tpl
+expect "a script that lost its executable bit" 1 "$TR" --check "$tpl"
+chmod +x "$tpl/$KC"
+echo x >"$tpl/notes.bak"
+commit_tpl
+expect "an extra .bak file" 1 "$TR" --check "$tpl"
+rm "$tpl/notes.bak"
+printf 'hidden.txt export-ignore\n.gitattributes export-ignore\n' >"$tpl/.gitattributes"
+echo x >"$tpl/hidden.txt"
+commit_tpl
+expect "files git archive leaves out" 1 "$TR" --check "$tpl"
+rm "$tpl/.gitattributes" "$tpl/hidden.txt"
+commit_tpl
+expect "and it matches again" 0 "$TR" --check "$tpl"
+echo more >>"$tpl/AGENTS.md"
+expect "an uncommitted edit" 2 "$TR" --check "$tpl"
+commit_tpl
+expect "a changed file the repo would own" 1 "$TR" --check "$tpl"
+echo '# Mine' >"$tpl/README.md"
+commit_tpl
+expect "a repo that isn't the template isn't overwritten" 2 "$TR" --write "$tpl"
+
 sed -n '/^          echo "results:/,$p' "$ci" > "$WORK/aggregate"
 expect "unaffected targets can skip" 0 env RESULTS='success skipped' bash -e "$WORK/aggregate"
 expect "failed target blocks" 1 env RESULTS='success failure' bash -e "$WORK/aggregate"
@@ -195,6 +351,22 @@ expect "a bad map fails a pull request's run too" 1 sh -c "echo a | '$AFF' --map
 expect "no map" 2 "$AFF" --map "$WORK/map/none.json" --all
 expect "an unknown option" 2 "$AFF" --bogus
 expect "--map with no file" 2 "$AFF" --map
+
+# The "Repo files" step runs kstack-check.sh in a repo from the starter, and
+# only the target map's check in one that copied the workflow.
+sed -n '/- name: Repo files/,/- name: Find/p' "$ci" | sed -n '/^          /s/^ *//p' >"$WORK/files-step"
+fresh
+repo_files() { (cd "$own" && bash -eo pipefail "$WORK/files-step"); }
+expect "Repo files, from the starter" 0 repo_files
+expect_out "checks who owns each file" "ok: kstack's files are as installed"
+echo '# more' >>"$own/.github/release.yml"
+expect "and fails on an edit" 1 repo_files
+rm "$own/.github/kstack.json"
+expect "and with kstack.json gone" 2 repo_files
+rm "$own/$KC"
+expect "Repo files, in a repo that copied ci.yml" 0 repo_files
+mkdir "$own/src" && echo x >"$own/src/a.go" && git -C "$own" add -A
+expect "still fails on code with no target" 1 repo_files
 
 # The starter as installed: no target yet, so documentation and CI changes
 # pass, and code no target covers fails until the map names it.
@@ -1372,13 +1544,15 @@ if [ "$2" = -X ]; then
   exit 0
 fi
 key=$(printf '%s' "$2" | sed 's#[/?&=]#_#g')
-if [ -f "$FIX/$key.403" ]; then echo "gh: Forbidden (HTTP 403)" >&2; exit 1; fi
+# Like gh, it prints an error's body on standard output.
+if [ -f "$FIX/$key.403" ]; then echo '{"message": "Forbidden", "status": "403"}'; echo "gh: Forbidden (HTTP 403)" >&2; exit 1; fi
 if [ -f "$FIX/$key" ]; then
   cat "$FIX/$key"
   # A test can have a path answer its first read only.
   [ ! -f "$FIX/read-once-${key#repos_o_r_branches_}" ] || mv "$FIX/$key" "$FIX/$key.403"
   exit 0
 fi
+echo '{"message": "Not Found", "status": "404"}'
 echo "gh: Not Found (HTTP 404)" >&2
 exit 1
 STUB
@@ -1392,7 +1566,7 @@ good_repo() { # every setting as github.md wants it
   rm -rf "$FIX"
   mkdir -p "$FIX"
   : >"$FIX/calls"
-  fix repos/o/r '{"default_branch": "main", "private": false, "permissions": {"admin": true}, "owner": {"type": "User"}, "delete_branch_on_merge": true, "allow_auto_merge": true, "security_and_analysis": {"secret_scanning": {"status": "enabled"}, "secret_scanning_push_protection": {"status": "enabled"}}}'
+  fix repos/o/r '{"default_branch": "main", "private": false, "permissions": {"admin": true}, "owner": {"type": "User"}, "delete_branch_on_merge": true, "allow_auto_merge": true, "allow_merge_commit": true, "allow_squash_merge": true, "allow_rebase_merge": true, "security_and_analysis": {"secret_scanning": {"status": "enabled"}, "secret_scanning_push_protection": {"status": "enabled"}}}'
   fix repos/o/r/vulnerability-alerts ''
   fix repos/o/r/automated-security-fixes '{"enabled": true, "paused": false}'
   fix repos/o/r/private-vulnerability-reporting '{"enabled": true}'
@@ -1420,6 +1594,11 @@ good_repo() { # every setting as github.md wants it
 good_repo
 expect "repo set up as the rules say" 0 "$G" --repo o/r --check build
 if grep -q "warning" "$WORK/out"; then FAILS=$((FAILS + 1)); echo "FAIL: a produced check was warned about"; cat "$WORK/out"; else PASS=$((PASS + 1)); fi
+fix repos/o/r "$(jq -c '.private = true | del(.security_and_analysis)' "$FIX/repos_o_r")"
+fix repos/o/r/actions/permissions/fork-pr-workflows-private-repos '{"run_workflows_from_fork_pull_requests": false}'
+expect "a private repo with no paid secret scanning" 0 "$G" --repo o/r --check build
+expect_out "says what it goes without" "note: secret scanning push protection is off"
+good_repo
 expect "a required check the ruleset lacks" 1 "$G" --repo o/r --check build --check lint
 expect_out "names the missing check" "missing: required check: lint"
 
@@ -1574,6 +1753,8 @@ for form in \
   'changelog:\n  exclude:\n    labels:\n      - long\n        name\n' \
   'changelog:\n  categories:\n    - {title: "Fix #1", labels: [bug]}\n' \
   '{"changelog":{"categories":[{"title":"A #1","labels":["skip"]}]}}\n' \
+  'changelog:\n  exclude: {authors: ["a\n    # b"], labels: [skip]}\n' \
+  'changelog:\n  categories: [{title: "a\n    # b", labels: [skip]}]\n' \
   'changelog:\n  exclude:\n    ? labels\n    : - skip\n' \
   'changelog:\n  exclude: {\n    labels\n    : [skip]}\n' \
   'changelog:\n  exclude:\n    "l\\\\x61bels":\n      - skip\n' \
@@ -1601,13 +1782,31 @@ expect "the approver app isn't checked unless asked" 0 "$G" --repo o/r
 if grep -q "approver app" "$WORK/out"; then FAILS=$((FAILS + 1)); echo "FAIL: approver app checked unasked"; else PASS=$((PASS + 1)); fi
 expect "no approver app" 1 "$G" --repo o/r --approver-app --plan
 expect_out "what the app lacks" "(not set: the variable APPROVER_APP_CLIENT_ID, the secret APPROVER_APP_PRIVATE_KEY in the environment approver-app)"
-expect_out "plan points at the steps" "# By hand: set up the approver app: github-setup.md, step 3."
+expect_out "plan points at the steps" "# By hand: set up the approver app: skills/engineering/github-setup.md, step 3."
 fix 'repos/o/r/actions/variables?&per_page=100&page=1' '{"variables": [{"name": "APPROVER_APP_CLIENT_ID", "value": "Iv1"}]}'
 expect "an approver app with no key" 1 "$G" --repo o/r --approver-app
 expect_out "the key is named alone" "(not set: the secret APPROVER_APP_PRIVATE_KEY"
 fix 'repos/o/r/environments/approver-app/secrets?&per_page=100&page=1' '{"secrets": [{"name": "APPROVER_APP_PRIVATE_KEY"}]}'
 expect "an approver app that is set up" 0 "$G" --repo o/r --approver-app
 expect_out "the app is ok" "ok: the approver app can approve admins' pull requests"
+expect_out "and merges as the repo allows" "ok: the approver app's merge method is one the repo allows (merge)"
+fix repos/o/r "$(jq -c '.allow_merge_commit = false' "$FIX/repos_o_r")"
+expect "a repo that doesn't allow merge commits" 1 "$G" --repo o/r --approver-app --plan
+expect_out "needs the variable" "gh api -X POST repos/o/r/actions/variables -f name=MERGE_METHOD -f value=SQUASH"
+fix 'repos/o/r/actions/variables?&per_page=100&page=1' '{"variables": [{"name": "APPROVER_APP_CLIENT_ID", "value": "Iv1"}, {"name": "MERGE_METHOD", "value": "SQUASH"}]}'
+expect "with it set" 0 "$G" --repo o/r --approver-app
+fix repos/o/r "$(jq -c '.allow_squash_merge = false' "$FIX/repos_o_r")"
+expect "set to one the repo has stopped allowing" 1 "$G" --repo o/r --approver-app --plan
+expect_out "changes it" "gh api -X PATCH repos/o/r/actions/variables/MERGE_METHOD -f value=REBASE"
+fix repos/o/r "$(jq -c '.allow_merge_commit = true' "$FIX/repos_o_r")"
+fix 'repos/o/r/actions/variables?&per_page=100&page=1' '{"variables": [{"name": "APPROVER_APP_CLIENT_ID", "value": "Iv1"}]}'
+expect "merge commits, allowed again" 0 "$G" --repo o/r --approver-app
+fix repos/o/r/rules/branches/main "$(jq -c '. + [{"type": "required_linear_history", "ruleset_id": 1, "ruleset_source_type": "Repository"}]' "$FIX/repos_o_r_rules_branches_main")"
+expect "but not by a branch with a linear history" 1 "$G" --repo o/r --approver-app --plan
+expect_out "which needs another method" "gh api -X POST repos/o/r/actions/variables -f name=MERGE_METHOD -f value=REBASE"
+touch "$FIX/repos_o_r_rules_branches_main.403"
+expect "rules it can't read" 3 "$G" --repo o/r --approver-app
+expect_out "leave the method unknown" "unknown: the approver app's merge method is one the repo allows"
 touch "$FIX/repos_o_r_actions_variables__per_page_100_page_1.403"
 expect "variables only an admin can read" 3 "$G" --repo o/r --approver-app
 
@@ -1633,6 +1832,12 @@ for form in 'on: pull_request_target\n' 'on: [push, pull_request_target]\n' 'on:
   expect "pull_request_target found in: $form" 1 "$G" --repo o/r
 done
 good_repo
+SRC='# Source: https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/templates/affected-ci.yml. x\n'
+fix_file .github/workflows/ci.yml "${SRC}on:\n  push:\n    branches: [ master ] # here\npermissions: {}\njobs: {}\n"
+expect "kstack's workflow on a repo with another default branch" 1 "$G" --repo o/r --plan
+expect_out "names both branches" "missing: .github/workflows/ci.yml names the default branch, main (it names master)"
+fix_file .github/workflows/ci.yml "${SRC}on:\n  push:\n    branches: [\"main\", next]\npermissions: {}\njobs: {}\n"
+expect "or one that names it among others" 0 "$G" --repo o/r
 fix_file .github/workflows/ci.yml 'on: pull_request # not pull_request_target\npermissions: {}\njobs: {}\n'
 expect "pull_request_target only in a comment" 0 "$G" --repo o/r
 
@@ -1651,7 +1856,7 @@ expect "security updates off" 1 "$G" --repo o/r --plan
 expect_out "security updates fix" "gh api -X PUT repos/o/r/automated-security-fixes"
 
 good_repo
-fix repos/o/r '{"default_branch": "main", "private": false, "permissions": {"admin": false}, "owner": {"type": "User"}, "delete_branch_on_merge": true, "allow_auto_merge": true, "security_and_analysis": {"secret_scanning": {"status": "enabled"}, "secret_scanning_push_protection": {"status": "enabled"}}}'
+fix repos/o/r '{"default_branch": "main", "private": false, "permissions": {"admin": false}, "owner": {"type": "User"}, "delete_branch_on_merge": true, "allow_auto_merge": true, "allow_merge_commit": true, "allow_squash_merge": true, "allow_rebase_merge": true, "security_and_analysis": {"secret_scanning": {"status": "enabled"}, "secret_scanning_push_protection": {"status": "enabled"}}}'
 expect "not an admin" 3 "$G" --repo o/r
 expect_out "immutable releases unknown without admin" "unknown: releases are immutable"
 expect_out "security updates unknown without admin" "unknown: Dependabot security updates are on"
@@ -2034,6 +2239,7 @@ expect_out "is listed to do by hand" "- set ruleset 1's bypass list"
 expect_writes "a fix with no command" 0
 good_repo
 expect "the approver app, when asked for" 1 settings y --approver-app
+expect_writes "and nothing else is wrong" 0
 expect_out "is listed to do by hand too" "- set up the approver app"
 fix_file .github/release.yml 'changelog:\n  exclude:\n    labels:\n      - skip\n'
 fix 'repos/o/r/labels?&per_page=100&page=1' '[]'
@@ -2156,13 +2362,14 @@ check "skill description triggers on writing or changing code" \
 
 # Every file a repo copies names its own source in its first five lines,
 # where check-copies.sh reads it. The JSON rulesets are applied through the
-# API, not copied, and JSON can't hold a comment.
+# API, not copied, and JSON can't hold a comment. The starter's README and
+# AGENTS.md belong to the repo once installed.
 first_five_name() { head -n 5 "$2" | grep -q "Source: https://raw.githubusercontent.com/ky1ejs/kstack/main/plugins/engineering/$1\\."; }
 while IFS= read -r f; do
   n=${f#"$HERE/../"}
   check "$n names its own source" first_five_name "$n" "$f"
 done <<COPIED_EOF
-$(find "$CHECKS" "$HERE/../templates" -type f ! -name '*.json' | sort)
+$(find "$CHECKS" "$HERE/../templates" -type f ! -name '*.json' ! -path '*/templates/starter/*' | sort)
 COPIED_EOF
 
 echo

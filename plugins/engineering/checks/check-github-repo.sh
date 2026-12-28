@@ -26,10 +26,11 @@
 # changes or keeps, and warns about a required check no workflow produces.
 #
 # Prints one line per rule: "ok: ...", "missing: ..." or "unknown: ..." (it
-# couldn't read the setting, usually because only an admin can), and
-# "warning: ..." for a required check that no workflow on the default branch
-# seems to produce (a guess from the workflows' text; it doesn't change the exit
-# code). Exit 0 when everything is ok, 1 when something is missing, 3 when
+# couldn't read the setting, usually because only an admin can), "note: ..." for
+# a paid feature a private repo goes without (github.md), which doesn't change
+# the exit code, and "warning: ..." for a required check that no workflow on the
+# default branch seems to produce (a guess from the workflows' text; it doesn't
+# change the exit code). Exit 0 when everything is ok, 1 when something is missing, 3 when
 # nothing is missing but something couldn't be read or the script can't run.
 # Needs gh and jq.
 
@@ -421,12 +422,12 @@ fi
 
 for feature in secret_scanning secret_scanning_push_protection; do
   rule="$(printf '%s' "$feature" | tr _ ' ') is on"
-  if ! is "$REPO_JSON" '.security_and_analysis != null'; then
-    unknown "$rule ($ADMIN_ONLY)"
-  elif is "$REPO_JSON" ".security_and_analysis.$feature.status == \"enabled\""; then
+  if is "$REPO_JSON" ".security_and_analysis.$feature.status == \"enabled\""; then
     ok "$rule"
+  elif [ "$ADMIN" = 0 ] && ! is "$REPO_JSON" '.security_and_analysis != null'; then
+    unknown "$rule ($ADMIN_ONLY)"
   elif [ "$PRIVATE" = 1 ]; then
-    unknown "$rule (a private repo needs GitHub Secret Protection for it)"
+    echo "note: ${rule% is on} is off (on a private repo it is part of GitHub Secret Protection, a paid product)"
   else
     missing "$rule" "gh api -X PATCH repos/$REPO -f 'security_and_analysis[$feature][status]=enabled'"
   fi
@@ -564,6 +565,7 @@ fi
 # The default branch's rules, from every ruleset that applies to it.
 REQUIRED=""
 if ! RULES=$(get "repos/$REPO/rules/branches/$BRANCH"); then
+  RULES="" # gh prints the error's body
   unknown "rules on $BRANCH (couldn't read them)"
 else
   # Each required check carries the ruleset it comes from, so a warning about it
@@ -679,7 +681,33 @@ if [ "$APPROVER" = 1 ]; then
     if [ -z "$lacking" ]; then
       ok "$APP_RULE"
     else
-      missing "$APP_RULE (not set: $lacking)" "# By hand: set up the approver app: github-setup.md, step 3."
+      missing "$APP_RULE (not set: $lacking)" "# By hand: set up the approver app: skills/engineering/github-setup.md, step 3."
+    fi
+    # The app merges Dependabot's updates the way MERGE_METHOD says, which the
+    # repo's settings and its ruleset have to allow. Only an admin sees the settings.
+    METHOD_RULE="the approver app's merge method is one the repo allows"
+    method=$(printf '%s' "$VARS" | jq -r '[.[]? | select(.name == "MERGE_METHOD") | .value | ascii_downcase] | first // ""')
+    method=${method:-merge}
+    allowed=$(jq -cn --argjson r "$REPO_JSON" --argjson b "${RULES:-null}" '
+      [["merge", $r.allow_merge_commit and ($b // [] | any(.[]; .type == "required_linear_history") | not)],
+        ["squash", $r.allow_squash_merge], ["rebase", $r.allow_rebase_merge]]
+      | if $b == null or $r.allow_merge_commit == null then null
+        else map(select(.[1]) | .[0]) - (["merge", "squash", "rebase"] as $all
+          | [$b[] | select(.type == "pull_request") | .parameters.allowed_merge_methods // empty | $all - .] | add // []) end')
+    if [ "$allowed" = null ]; then
+      unknown "$METHOD_RULE (couldn't read the settings or the rules; $ADMIN_ONLY)"
+    elif is "$allowed" "index(\"$method\")"; then
+      ok "$METHOD_RULE ($method)"
+    elif is "$allowed" 'length > 0'; then
+      first=$(printf '%s' "$allowed" | jq -r '.[0] | ascii_upcase')
+      if is "$VARS" 'any(.[]; .name == "MERGE_METHOD")'; then
+        fix="gh api -X PATCH repos/$REPO/actions/variables/MERGE_METHOD -f value=$first"
+      else
+        fix="gh api -X POST repos/$REPO/actions/variables -f name=MERGE_METHOD -f value=$first"
+      fi
+      missing "$METHOD_RULE (it is $method)" "$fix"
+    else
+      missing "$METHOD_RULE (none is)" "# By hand: allow the same merge method in the repo's settings and in its ruleset."
     fi
   fi
 fi
@@ -885,6 +913,7 @@ on {
 }
 line ~ /^ *(- +)?["\047]?labels["\047]?[ \t]*:$/ { key = match(line, /["\047]?labels/) - 1; item = -1; on = 1; next }
 line ~ /^ *(- +)?["\047]?labels["\047]?[ \t]*:[ \t]*\[[ \t]*\]$/ { next }
+raw ~ /(^|[[ \t,:-])[{]/ { odd(raw); next }
 raw ~ /^[ \t]*#/ { next }
 raw ~ /(^|[ \t{,"\047-])labels["\047]?[ \t]*:/ || raw ~ /(^|[{,?])[ \t]*["\047]?labels["\047]?[ \t]*$/ || raw ~ /^ *(- +)?\?([ \t]|$)/ || raw ~ /\\[xuU]/ { odd(raw) }
 '
@@ -975,6 +1004,16 @@ if [ "$wf_state" = 0 ]; then
     if [ -z "$top" ] || printf '%s\n' "$top" | grep -Eq 'write-all'; then
       wf_bad=1
       missing "$f sets top-level permissions, not write-all" "# By hand: add a top-level permissions: block to $f (permissions: {} or contents: read), and grant more per job."
+    fi
+    # kstack's ci.yml and pr-events.yml name the default branch. On a repo with
+    # another one, pr-events.yml never starts the review gate for a push.
+    if printf '%s\n' "$text" | head -n 1 | grep -q '^# Source: https://raw\.githubusercontent\.com/ky1ejs/kstack/'; then
+      named=$(printf '%s\n' "$text" | sed 's/#.*//' | sed -nE 's/^[[:space:]]+branches:[[:space:]]*\[(.*)\][[:space:]]*$/\1/p' | tr ',' '\n' | tr -d "\"' \t" | sort -u)
+      if [ -n "$named" ] && ! printf '%s\n' "$named" | grep -Fxqe "$BRANCH"; then
+        wf_bad=1
+        named=$(printf '%s' "$named" | tr '\n' ' ')
+        missing "$f names the default branch, $BRANCH (it names $named)" "# By hand: rename the default branch to $named, which kstack's workflows name, or name $BRANCH in $f."
+      fi
     fi
   done <"$WORK/wf.list"
   [ "$wf_bad" = 0 ] && ok "workflows use no pull_request_target and set top-level permissions, not write-all"
