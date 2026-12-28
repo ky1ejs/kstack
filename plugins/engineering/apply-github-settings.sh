@@ -5,7 +5,7 @@
 # signed in to gh: a repo made from a template gets the template's files, but
 # none of its settings, labels or rulesets.
 #
-# Usage: apply-github-settings.sh --repo owner/repo --check name [--check name]...
+# Usage: apply-github-settings.sh --repo owner/repo --check name [--check name]... [--approver-app]
 #
 # Each --check names a CI job the default branch must require besides
 # review-gate. At least one is needed, since auto-merge waits only for required
@@ -21,7 +21,8 @@
 # every --check, of everyone but admins. It prints the protection first, because that can hold a rule
 # the ruleset doesn't. What no command can fix, such as a missing
 # file or an environment with reviewers a command could drop, it lists for you
-# to do by hand. The approver app isn't covered: github-setup.md has its steps.
+# to do by hand. With --approver-app that list names the approver app until it
+# is set up; github-setup.md has its steps.
 #
 # Exits with the audit's code once done (0 when every rule holds, 1 when
 # something is missing, 3 when something couldn't be read), 1 at the first
@@ -39,6 +40,7 @@ ARGS=()
 WANTED=(review-gate)
 while [ $# -gt 0 ]; do
   case "$1" in
+    --approver-app) ARGS+=(--approver-app); shift; continue ;;
     --repo|--check) [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value" ;;
     *) die "unknown argument $1" ;;
   esac

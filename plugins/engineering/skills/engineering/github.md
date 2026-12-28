@@ -55,9 +55,9 @@ The tests for the gate's logic are `scripts/review-gate.test.cjs` (`node --test`
 
 ## Tags and releases
 
-- **A tag ruleset on all tags blocks creating, updating and deleting them, with a bypass only for admins and the GitHub Actions app** (`templates/github/ruleset-tags.json`). A moved tag changes what every user of that version installs. Cover all tags, not just `v*`: some package managers read a tag with or without the `v` as a version.
+- **A tag ruleset on all tags blocks creating, updating and deleting them, with a bypass only for admins and the GitHub Actions app** (`templates/github/ruleset-tags.json`). In a repo a person owns, GitHub refuses the Actions app as a bypass actor, so there the ruleset blocks only updating and deleting (`ruleset-tags-personal.json`): a rule against creating tags would stop the release job. A moved tag changes what every user of that version installs. Cover all tags, not just `v*`: some package managers read a tag with or without the `v` as a version.
 - **The release workflow creates tags with GitHub Actions' own token, in a job that runs on the default branch.** Nobody tags by hand.
-- **Release notes come from pull request titles and labels** (`templates/github/release.yml`). Label a breaking change `breaking-change` and a feature `enhancement`; `ignore-for-release` leaves a pull request out. A release pull request opened by the approver app can let the labels pick the version bump; its approval by an admin is the decision to release.
+- **Release notes come from pull request titles and labels** (`templates/github/release.yml`). Label a breaking change `breaking-change` and a feature `enhancement`; `ignore-for-release` leaves a pull request out. `check-github-repo.sh` checks that every label the file names exists. A release pull request opened by the approver app can let the labels pick the version bump; its approval by an admin is the decision to release.
 - **Release jobs use `concurrency` with `cancel-in-progress: false`,** so two merges close together queue rather than race for the same version.
 
 ## GitHub Actions
