@@ -10,7 +10,10 @@
 # Each --check names a status check the default branch must require besides
 # review-gate, as the repo host shows it (a CI job's name). --plan also prints,
 # for each thing missing, the gh command that would fix it, for a person to
-# read and run; nothing is run. --print-ruleset prints
+# read and run; nothing is run. A comment that starts "# By hand:" is a step no
+# command does; any other comment is about the command under it.
+# --plan also warns about each --check that no workflow on the default branch
+# seems to produce. --print-ruleset prints
 # templates/github/ruleset-default-branch.json with the checks added.
 # --update-ruleset prints the repo's ruleset <id> with the template's rules and
 # bypass list merged in, for a PUT: it keeps the ruleset's name, enforcement,
@@ -548,7 +551,7 @@ else
   else
     list=$(printf '%s\n%s\n' "$writers" "$teams" | grep -v '^$' | tr '\n' ' ')
     missing "only admins can push (also: ${list% })" \
-      "# Lower each of these to triage in Settings > Collaborators and teams: ${list% }"
+      "# By hand: lower each of these to triage in Settings > Collaborators and teams: ${list% }"
   fi
 fi
 
@@ -603,13 +606,13 @@ CHECKS_EOF
       ok "ruleset $id lets only admins bypass it, through a pull request"
     else
       missing "ruleset $id lets only admins bypass it, through a pull request" \
-        "# Set ruleset $id's bypass list to the repository admin role, \"For pull requests only\"."
+        "# By hand: set ruleset $id's bypass list to the repository admin role, \"For pull requests only\"."
     fi
   done
 fi
 if get "repos/$REPO/branches/$BRANCH/protection" >/dev/null; then
   missing "$BRANCH uses a ruleset, not classic branch protection" \
-    "# Once the ruleset above is active, remove classic protection:" \
+    "# Remove classic protection, once a ruleset on $BRANCH requires a pull request and the checks:" \
     "gh api -X DELETE repos/$REPO/branches/$BRANCH/protection"
 fi
 
@@ -650,7 +653,7 @@ else
     fi
     is "$SECRETS" '.total_count > 0' || continue
     policy=$(printf '%s' "$ENVS" | jq -c --arg e "$env" '.[] | select((.name | @uri) == $e) | .deployment_branch_policy')
-    fix0="# A PUT may reset what it leaves out: add environment $name's reviewers and wait_timer to it if it has them."
+    protections=$(printf '%s' "$ENVS" | jq -c --arg e "$env" '.[] | select((.name | @uri) == $e) | .protection_rules')
     fix1="gh api -X PUT repos/$REPO/environments/$env -F 'deployment_branch_policy[protected_branches]=false' -F 'deployment_branch_policy[custom_branch_policies]=true'"
     fix2="gh api -X POST repos/$REPO/environments/$env/deployment-branch-policies -f name=$BRANCH -f type=branch"
     if is "$policy" '.custom_branch_policies == true'; then
@@ -659,11 +662,22 @@ else
       elif printf '%s' "$POL" | jq -e --arg b "$BRANCH" 'length > 0 and all(.[]; .name == $b and (.type // "branch") == "branch")' >/dev/null; then
         ok "environment $name is limited to $BRANCH"
       else
-        missing "environment $name is limited to $BRANCH" "# Remove every branch and tag rule but $BRANCH from environment $name." "$fix2"
+        fix0=""
+        printf '%s' "$POL" | jq -e --arg b "$BRANCH" 'all(.[]; .name == $b and (.type // "branch") == "branch")' >/dev/null \
+          || fix0="# By hand: remove every branch and tag rule but $BRANCH from environment $name."
+        if printf '%s' "$POL" | jq -e --arg b "$BRANCH" 'any(.[]; .name == $b and (.type // "branch") == "branch")' >/dev/null; then fix2=""; fi
+        missing "environment $name is limited to $BRANCH" "$fix0" "$fix2"
       fi
     else
       # "Protected branches" lets every protected branch in, and every branch when none is protected.
-      missing "environment $name is limited to $BRANCH" "$fix0" "$fix1" "$fix2"
+      # The PUT may reset what it leaves out, so it is a fix only for an
+      # environment that has no reviewers and no wait timer to lose.
+      if is "$protections" 'type == "array" and all(.[]; .type == "branch_policy")'; then
+        missing "environment $name is limited to $BRANCH" "$fix1" "$fix2"
+      else
+        missing "environment $name is limited to $BRANCH" \
+          "# By hand: in Settings > Environments, limit environment $name to the selected branch $BRANCH. The command for it could drop the environment's reviewers and wait timer."
+      fi
     fi
   done
 fi
@@ -733,16 +747,16 @@ if DEP=$(file_text .github/dependabot.yml) || DEP=$(file_text .github/dependabot
   if printf '%s\n' "$DEP" | grep -Eq '^[[:space:]]*-?[[:space:]]*package-ecosystem:[[:space:]]*["'\'']?github-actions'; then
     ok "Dependabot updates GitHub Actions"
   else
-    missing "Dependabot updates GitHub Actions" "# Add the github-actions entry from templates/github/dependabot.yml to .github/dependabot.yml."
+    missing "Dependabot updates GitHub Actions" "# By hand: add the github-actions entry from templates/github/dependabot.yml to .github/dependabot.yml."
   fi
   short=$(printf '%s\n' "$DEP" | tr -d '\r' | awk "$COOLDOWN_AWK")
   if [ -z "$short" ]; then
     ok "every Dependabot entry waits seven days before proposing a release"
   else
-    missing "every Dependabot entry waits seven days before proposing a release (not: $short)" "# Give every entry in .github/dependabot.yml 'cooldown: default-days: 7', as templates/github/dependabot.yml does, with no semver-*-days below 7 and no include or exclude list under cooldown."
+    missing "every Dependabot entry waits seven days before proposing a release (not: $short)" "# By hand: give every entry in .github/dependabot.yml 'cooldown: default-days: 7', as templates/github/dependabot.yml does, with no semver-*-days below 7 and no include or exclude list under cooldown."
   fi
 elif not_found; then
-  missing "Dependabot updates GitHub Actions" "# Copy templates/github/dependabot.yml to .github/dependabot.yml and add the repo's package managers."
+  missing "Dependabot updates GitHub Actions" "# By hand: copy templates/github/dependabot.yml to .github/dependabot.yml and add the repo's package managers."
 else
   unknown "Dependabot updates GitHub Actions (couldn't read .github/dependabot.yml)"
 fi
@@ -809,7 +823,7 @@ template_in() {
 }
 OWNER=${REPO%%/*}
 TPL_RULE="pull requests get a description template"
-TPL_FIX="# Copy templates/github/pull_request_template.md to .github/pull_request_template.md, keeping its Source: line, and merge it as a pull request."
+TPL_FIX="# By hand: copy templates/github/pull_request_template.md to .github/pull_request_template.md, keeping its Source: line, and merge it as a pull request."
 where=$(template_in "$REPO" "$BRANCH")
 here=$?
 if [ "$here" = 0 ]; then
@@ -853,12 +867,12 @@ if [ "$wf_state" = 0 ]; then
     # Any mention outside a comment: on: pull_request_target, a flow list, a block list or a key.
     if printf '%s\n' "$text" | sed 's/#.*//' | grep -Eq '(^|[^[:alnum:]_-])pull_request_target([^[:alnum:]_-]|$)'; then
       wf_bad=1
-      missing "$f doesn't use pull_request_target" "# Move $f to a pull_request run plus a workflow_run, as templates/github/workflows/ does."
+      missing "$f doesn't use pull_request_target" "# By hand: move $f to a pull_request run plus a workflow_run, as templates/github/workflows/ does."
     fi
     top=$(printf '%s\n' "$text" | sed 's/#.*//' | grep -E '^permissions:' | head -1)
     if [ -z "$top" ] || printf '%s\n' "$top" | grep -Eq 'write-all'; then
       wf_bad=1
-      missing "$f sets top-level permissions, not write-all" "# Add a top-level permissions: block to $f (permissions: {} or contents: read), and grant more per job."
+      missing "$f sets top-level permissions, not write-all" "# By hand: add a top-level permissions: block to $f (permissions: {} or contents: read), and grant more per job."
     fi
   done <"$WORK/wf.list"
   [ "$wf_bad" = 0 ] && ok "workflows use no pull_request_target and set top-level permissions, not write-all"
@@ -875,6 +889,21 @@ if [ -n "$REQUIRED" ] && [ "$wf_state" != 1 ] && [ ! -s "$WORK/wf.bad" ]; then
   unproduced_checks "$REQUIRED" | while IFS="$TAB" read -r c src rs; do
     unproduced_warning "$c" "$src" "$rs" waits
   done
+fi
+
+# A --check that isn't required yet and that nothing produces would make every
+# pull request wait once the ruleset requires it: often a mistyped name.
+if [ "$PLAN" = 1 ] && [ -n "$CHECKS" ]; then
+  NEW_CHECKS=$(printf '%s\n' "$CHECKS" | jq -R . | jq -cs --argjson had "${REQUIRED:-[]}" 'map(select(length > 0)) - [$had[].context] | map({context: .})')
+  if [ "$wf_state" = 1 ] || [ -s "$WORK/wf.bad" ]; then
+    printf '%s' "$NEW_CHECKS" | jq -r '.[].context' | while IFS= read -r c; do
+      echo "warning: --check $c: couldn't read every workflow on $BRANCH, so nothing here shows whether one produces it; if none does, every pull request would wait for it once the ruleset requires it"
+    done
+  else
+    unproduced_checks "$NEW_CHECKS" | while IFS="$TAB" read -r c src rs; do
+      echo "warning: --check $c: no workflow on $BRANCH seems to produce it; unless another app or service sets it, every pull request would wait for it once the ruleset requires it"
+    done
+  fi
 fi
 
 if [ "$PLAN" = 1 ] && [ -s "$FIXES" ]; then

@@ -24,6 +24,14 @@ Start with the audit. It changes nothing, and `--plan` prints the commands for w
 checks/check-github-repo.sh --repo OWNER/REPO --plan
 ```
 
+To answer yes or no to each of those commands instead of copying them, an admin runs this, with a `--check` for every CI job that must pass:
+
+```
+./apply-github-settings.sh --repo OWNER/REPO --check build --check test
+```
+
+It covers the commands in steps 1, 2 and 6, the labels, and limiting an environment that holds a secret to the default branch, and lists what is left to do by hand. An environment with reviewers or a wait timer is one of those, because the command could drop them. It doesn't set up the approver app (step 3) or add files (step 4), and it leaves the ruleset until the review gate is on the default branch. Do step 3 before you accept the ruleset: it requires an approval, and until the app gives one, an admin's own pull requests merge only through the admin bypass.
+
 ## 1. Repository settings
 
 ```
@@ -198,7 +206,7 @@ The tag ruleset:
 gh api -X POST repos/OWNER/REPO/rulesets --input templates/github/ruleset-tags.json
 ```
 
-If the branch also has classic branch protection, remove it once the ruleset is active:
+If the branch also has classic branch protection, read what it holds first, since the ruleset may not require all of it. Remove it once the active ruleset does:
 
 ```
 gh api -X DELETE repos/OWNER/REPO/branches/DEFAULT_BRANCH/protection

@@ -1363,9 +1363,22 @@ cat >"$BIN/gh" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >>"$FIX/calls"
 [ "$1" = api ] || { echo "stub gh: only api" >&2; exit 1; }
+# A write: record the body it was sent, and fail where FAIL_WRITE matches.
+if [ "$2" = -X ]; then
+  case "$*" in *"--input -") cat >"$FIX/sent" ;; esac
+  # A ruleset write makes the branch's rules what rules-after holds, if a test set it.
+  case "$4" in */rulesets*) [ ! -f "$FIX/rules-after" ] || cp "$FIX/rules-after" "$FIX/repos_o_r_rules_branches_main" ;; esac
+  if [ -n "${FAIL_WRITE:-}" ]; then case "$4" in *"$FAIL_WRITE"*) echo "gh: Forbidden (HTTP 403)" >&2; exit 1 ;; esac; fi
+  exit 0
+fi
 key=$(printf '%s' "$2" | sed 's#[/?&=]#_#g')
 if [ -f "$FIX/$key.403" ]; then echo "gh: Forbidden (HTTP 403)" >&2; exit 1; fi
-if [ -f "$FIX/$key" ]; then cat "$FIX/$key"; exit 0; fi
+if [ -f "$FIX/$key" ]; then
+  cat "$FIX/$key"
+  # A test can have a path answer its first read only.
+  [ ! -f "$FIX/read-once-${key#repos_o_r_branches_}" ] || mv "$FIX/$key" "$FIX/$key.403"
+  exit 0
+fi
 echo "gh: Not Found (HTTP 404)" >&2
 exit 1
 STUB
@@ -1400,6 +1413,7 @@ good_repo() { # every setting as github.md wants it
   fix 'repos/o/r/contents/.github/workflows?ref=main' '[{"type": "file", "name": "ci.yml", "path": ".github/workflows/ci.yml"}, {"type": "file", "name": "review-gate.yml", "path": ".github/workflows/review-gate.yml"}]'
   fix_file .github/workflows/ci.yml 'on: pull_request\npermissions:\n  contents: read\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - name: lint\n        run: make\n'
   fix_file .github/workflows/review-gate.yml 'on:\n  workflow_run:\npermissions: {}\njobs:\n  gate:\n    permissions:\n      statuses: write\n    steps:\n      - name: Set the review-gate status\n'
+  fix_file .github/workflows/pr-events.yml 'on: pull_request\npermissions: {}\n'
   fix 'repos/o/r/contents/.github?ref=main' '[{"type": "dir", "name": "workflows", "path": ".github/workflows"}, {"type": "file", "name": "pull_request_template.md", "path": ".github/pull_request_template.md"}]'
 }
 
@@ -1427,7 +1441,7 @@ expect "a writer who isn't an admin" 1 "$G" --repo o/r
 expect_out "writer named" "missing: only admins can push (also: pat)"
 
 good_repo
-fix 'repos/o/r/environments?&per_page=100&page=1' '{"environments": [{"name": "release", "deployment_branch_policy": null}]}'
+fix 'repos/o/r/environments?&per_page=100&page=1' '{"environments": [{"name": "release", "deployment_branch_policy": null, "protection_rules": []}]}'
 expect "environment open to every branch" 1 "$G" --repo o/r --plan
 expect_out "environment fix" "gh api -X POST repos/o/r/environments/release/deployment-branch-policies -f name=main -f type=branch"
 
@@ -1491,7 +1505,7 @@ good_repo
 fix 'repos/o/r/contents/.github?ref=main' '[{"type": "dir", "name": "PULL_REQUEST_TEMPLATE", "path": ".github/PULL_REQUEST_TEMPLATE"}]'
 expect "no pull request template, only a folder of them" 1 "$G" --repo o/r --plan
 expect_out "template missing" "missing: pull requests get a description template"
-expect_out "plan copies the template" "# Copy templates/github/pull_request_template.md to .github/pull_request_template.md"
+expect_out "plan copies the template" "# By hand: copy templates/github/pull_request_template.md to .github/pull_request_template.md"
 fix 'repos/o/r/contents?ref=main' '[{"type": "file", "name": "PULL_REQUEST_TEMPLATE.md", "path": "PULL_REQUEST_TEMPLATE.md"}]'
 expect "pull request template at the root, in upper case" 0 "$G" --repo o/r
 expect_out "root template found" "ok: pull requests get a description template (PULL_REQUEST_TEMPLATE.md)"
@@ -1748,6 +1762,197 @@ if command -v node >/dev/null 2>&1; then
 else
   echo "skip: review gate tests (no node)"
 fi
+
+# apply-github-settings.sh, on the same fixtures. The stub logs every write.
+S="$HERE/../apply-github-settings.sh"
+writes() { grep -c -- '^api -X' "$FIX/calls"; }
+expect_writes() { # expect_writes <name> <count>
+  if [ "$(writes)" = "$2" ]; then PASS=$((PASS + 1)); else FAILS=$((FAILS + 1)); echo "FAIL: $1 (want $2 writes)"; cat "$FIX/calls"; fi
+}
+settings() { # settings <answers, one letter each> [<argument>]...
+  local answers=$1
+  shift
+  printf '%s' "$answers" | sed 's/./&\
+/g' | "$S" --repo o/r --check build "$@"
+}
+two_missing() { # auto-merge and branch deletion are off
+  good_repo
+  fix repos/o/r '{"default_branch": "main", "private": false, "permissions": {"admin": true}, "owner": {"type": "User"}, "security_and_analysis": {"secret_scanning": {"status": "enabled"}, "secret_scanning_push_protection": {"status": "enabled"}}}'
+}
+
+good_repo
+expect "settings need a --check" 2 "$S" --repo o/r
+expect "settings need a repo" 2 "$S" --check build
+# shellcheck disable=SC2016 # the script must refuse it unexpanded
+expect "a --check the shell would expand" 2 "$S" --repo o/r --check 'a$(id)'
+expect "nothing to set" 0 settings ""
+expect_writes "a repo set up as the rules say gets no write" 0
+fix repos/o/r '{"default_branch": "main", "permissions": {"admin": false}}'
+expect "someone who isn't an admin" 2 settings yyyy
+expect_out "says so" "you aren't an admin of o/r"
+fix repos/o/r '{"default_branch": "a;id", "permissions": {"admin": true}}'
+expect "a branch name the shell would split" 2 settings yyyy
+
+two_missing
+expect "no answer runs nothing" 1 settings ""
+expect_writes "no answer" 0
+expect "each command is asked about on its own" 1 settings ny
+expect_writes "one yes" 1
+expect "the yes was for the second" 0 grep -qx -- 'api -X PATCH repos/o/r -F allow_auto_merge=true' "$FIX/calls"
+
+two_missing
+export FAIL_WRITE=repos/o/r
+expect "a failed command stops the run" 1 settings yy
+unset FAIL_WRITE
+expect_out "says it stopped" "Nothing after it was run"
+expect_writes "a failed command" 1
+
+GOOD_RULES=$(good_repo; cat "$FIX/repos_o_r_rules_branches_main")
+no_rules() { # no ruleset on main, which has classic protection
+  good_repo
+  fix repos/o/r/rules/branches/main '[]'
+  fix repos/o/r/branches/main/protection '{}'
+}
+no_rules
+fix rules-after "$GOOD_RULES"
+expect "ruleset applied, then classic protection removed" 1 settings yy
+expect_writes "the ruleset and the protection" 2
+expect "the ruleset requires the gate and the check" 0 jq -e '[.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] == ["review-gate", "build"]' "$FIX/sent"
+expect "the protection went last" 0 sh -c "grep -- '^api -X' '$FIX/calls' | tail -n 1 | grep -qx 'api -X DELETE repos/o/r/branches/main/protection'"
+no_rules
+expect "a ruleset that isn't active yet" 1 settings yy
+expect_out "classic protection stays until it is" "Kept classic branch protection"
+expect_writes "a ruleset that isn't active yet" 1
+no_rules
+expect "ruleset declined" 1 settings ny
+expect_out "classic protection stays without the ruleset" "Kept classic branch protection"
+expect_writes "a declined ruleset" 0
+no_rules
+rm "$FIX/repos_o_r_rules_branches_main"
+true >"$FIX/repos_o_r_rules_branches_main.403"
+expect "rules that can't be read" 1 settings yyyy
+expect_out "classic protection stays when they can't be read" "Kept classic branch protection"
+expect_writes "rules that can't be read" 0
+no_rules
+fix repos/o/r/rules/branches/main '[{"type": "pull_request", "ruleset_id": 1, "ruleset_source_type": "Repository", "parameters": {}}]'
+expect "a ruleset with no required checks" 1 settings ny
+expect_out "classic protection stays without required checks" "Kept classic branch protection"
+expect_writes "a ruleset with no required checks" 0
+# An older ruleset that asks for less than the plan's: classic protection may be
+# what requires the rest, so it stays.
+weaker() { # weaker <name> <jq edit of the good rules>
+  no_rules
+  fix repos/o/r/rules/branches/main "$(printf '%s' "$GOOD_RULES" | jq -c "$2")"
+  expect "$1: the ruleset declined" 1 settings nyyy
+  expect_out "$1: classic protection stays" "Kept classic branch protection: couldn't read rules on main"
+  expect "$1: and isn't removed" 1 grep -q -- DELETE "$FIX/calls"
+}
+weaker "no approval" 'map(if .type == "pull_request" then .parameters.required_approving_review_count = 0 else . end)'
+weaker "no review-gate" 'map(if .type == "required_status_checks" then .parameters.required_status_checks |= map(select(.context != "review-gate")) else . end)'
+weaker "a --check missing" 'map(if .type == "required_status_checks" then .parameters.required_status_checks |= map(select(.context != "build")) else . end)'
+weaker "force pushes allowed" 'map(select(.type != "non_fast_forward"))'
+weaker "deletion allowed" 'map(select(.type != "deletion"))'
+no_rules
+fix repos/o/r/rules/branches/main "$GOOD_RULES"
+fix repos/o/r/rulesets/1 '{"id": 1, "bypass_actors": [{"actor_id": 4, "actor_type": "RepositoryRole", "bypass_mode": "always"}]}'
+expect "rules that more than admins can bypass" 1 settings yyyy
+expect_out "classic protection stays while they can" "Kept classic branch protection: couldn't read rules on main"
+expect "and isn't sent a DELETE" 1 grep -q -- DELETE "$FIX/calls"
+no_rules
+fix repos/o/r/rules/branches/main "$GOOD_RULES"
+fix read-once-main_protection ''
+# Exits 0: the audit says nothing of protection it can't read.
+expect "classic protection that can't be read back" 0 settings yyyy
+expect_out "says so" "Kept classic branch protection: couldn't read what it holds"
+expect "and keeps it" 1 grep -q -- DELETE "$FIX/calls"
+no_rules
+fix repos/o/r/rules/branches/main '[{"type": "pull_request", "ruleset_id": 1, "parameters": {"required_approving_review_count": 0}}, {"type": "required_status_checks", "ruleset_id": 1, "parameters": {"required_status_checks": [{"context": "lint"}]}}]'
+rm "$FIX/repos_o_r_contents_.github_workflows_review-gate.yml_ref_main"
+expect "an older ruleset, and the new one skipped" 1 settings yyyy
+expect_out "classic protection stays with an older ruleset" "Kept classic branch protection"
+expect "and isn't removed" 1 grep -q -- 'DELETE' "$FIX/calls"
+no_rules
+fix repos/o/r/rules/branches/main "$GOOD_RULES"
+fix repos/o/r/branches/main/protection '{"url": "https://example.com/x", "required_signatures": {"url": "https://example.com/y", "enabled": true}}'
+expect "rules that hold everything" 1 settings y
+cp "$WORK/out" "$WORK/apply-out"
+expect "what classic protection holds is shown before the question" 0 sh -c "sed '/Run it/q' '$WORK/apply-out' | grep -q required_signatures"
+expect "without its links" 1 grep -q example.com "$WORK/apply-out"
+expect_writes "and it is removed" 1
+no_rules
+rm "$FIX/repos_o_r_contents_.github_workflows_review-gate.yml_ref_main"
+expect "no gate on the default branch" 1 settings yy
+expect_out "the ruleset waits for the gate" "Skipped the ruleset: .github/workflows/review-gate.yml isn't on main"
+expect_writes "no gate" 0
+no_rules
+rm "$FIX/repos_o_r_contents_.github_workflows_pr-events.yml_ref_main"
+expect "no workflow that starts the gate" 1 settings yy
+expect_out "the ruleset waits for it too" "Skipped the ruleset: .github/workflows/pr-events.yml isn't on main"
+expect_writes "no workflow that starts the gate" 0
+true >"$FIX/repos_o_r_contents_.github_workflows_pr-events.yml_ref_main.403"
+expect "a workflow that can't be read" 1 settings yy
+expect_out "isn't called missing" "couldn't read whether .github/workflows/pr-events.yml is on main (gh: Forbidden (HTTP 403))"
+expect_writes "a workflow that can't be read" 0
+no_rules
+expect "a --check nothing produces" 1 settings n --check biuld
+cp "$WORK/out" "$WORK/apply-out" # expect writes over out
+expect "is warned about right before the ruleset's question" 0 sh -c "grep -B1 'Run it' '$WORK/apply-out' | grep -q '^warning: --check biuld: no workflow on main seems to produce it'"
+expect "a --check a job produces isn't" 1 grep -q 'warning: --check build' "$WORK/apply-out"
+no_rules
+true >"$FIX/repos_o_r_contents_.github_workflows_ci.yml_ref_main.403"
+rm "$FIX/repos_o_r_contents_.github_workflows_ci.yml_ref_main"
+expect "a --check when a workflow can't be read" 1 settings n --check biuld
+cp "$WORK/out" "$WORK/apply-out"
+expect "says beside the question that it wasn't compared" 0 sh -c "grep -B1 'Run it' '$WORK/apply-out' | grep -q '^warning: --check biuld: couldn.t read every workflow on main'"
+
+# Environments: the two commands go together, and one with something to lose is
+# done by hand.
+environment() { # environment <deployment_branch_policy> <protection_rules>
+  good_repo
+  fix 'repos/o/r/environments?&per_page=100&page=1' "{\"environments\": [{\"name\": \"release\", \"deployment_branch_policy\": $1, \"protection_rules\": $2}]}"
+}
+environment null '[]'
+expect "an environment open to every branch" 1 settings y
+expect_writes "one yes runs both of its commands" 2
+expect "in order" 0 sh -c "grep -- '^api -X' '$FIX/calls' | tail -n 1 | grep -q '^api -X POST repos/o/r/environments/release/deployment-branch-policies -f name=main'"
+# The first command goes through and the second fails: no branch may deploy
+# until a second run adds the one that is missing.
+environment null '[]'
+export FAIL_WRITE=deployment-branch-policies
+expect "an environment whose second command fails" 1 settings y
+unset FAIL_WRITE
+expect_out "says it stopped there" "Nothing after it was run"
+expect_writes "both were tried" 2
+environment '{"protected_branches": false, "custom_branch_policies": true}' '[]'
+fix 'repos/o/r/environments/release/deployment-branch-policies?&per_page=100&page=1' '{"branch_policies": []}'
+expect "a second run after that" 1 settings y
+expect_writes "sends one command" 1
+expect "the one that adds the branch" 0 grep -q '^api -X POST repos/o/r/environments/release/deployment-branch-policies -f name=main' "$FIX/calls"
+environment null '[]'
+expect "an environment declined" 1 settings n
+expect_writes "an environment declined" 0
+environment null '[{"type": "required_reviewers", "reviewers": [{"type": "User", "reviewer": {"id": 1}}]}, {"type": "branch_policy"}]'
+expect "an environment with reviewers" 1 settings yy
+expect_out "is done by hand" "- in Settings > Environments, limit environment release to the selected branch main"
+expect_writes "an environment with reviewers" 0
+environment '{"protected_branches": true, "custom_branch_policies": false}' '[{"type": "wait_timer", "wait_timer": 30}]'
+expect "an environment with a wait timer" 1 settings yy
+expect_writes "an environment with a wait timer" 0
+good_repo
+fix 'repos/o/r/environments/release/deployment-branch-policies?&per_page=100&page=1' '{"branch_policies": [{"name": "main", "type": "branch"}, {"name": "release/*", "type": "branch"}]}'
+expect "an environment open to one more branch" 1 settings y
+expect_out "that branch is removed by hand" "- remove every branch and tag rule but main from environment release."
+expect_writes "main is already allowed" 0
+fix 'repos/o/r/environments/release/deployment-branch-policies?&per_page=100&page=1' '{"branch_policies": [{"name": "release/*", "type": "branch"}]}'
+expect "an environment without the default branch" 1 settings y
+expect_out "the other branch is still removed by hand" "- remove every branch and tag rule but main from environment release."
+expect_writes "and main is added" 1
+
+good_repo
+fix repos/o/r/rulesets/1 '{"id": 1, "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]}'
+expect "a fix with no command" 1 settings y
+expect_out "is listed to do by hand" "- set ruleset 1's bypass list"
+expect_writes "a fix with no command" 0
 
 # Session-start pointer: hooks/session-context.sh and the files that run it.
 PLUGIN="$HERE/.."

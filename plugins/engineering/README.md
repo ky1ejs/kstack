@@ -41,6 +41,7 @@ engineering/
     check-dead-code.sh              every TypeScript, JavaScript, Swift and Go part has a dead code checker, and a workflow runs one per stack
     check-copies.sh                 each file a repo copied from this plugin against the plugin's current version
   start-repo.sh                     Install the GitHub starter into a new repository
+  apply-github-settings.sh          a GitHub repo's settings, labels and rulesets: runs the --plan commands an admin says yes to, one at a time
   templates/engineering-checks.yml  GitHub Actions workflow that runs the repo checks
   templates/affected-ci.yml         CI that tests only affected targets, read from the target map, with one aggregate required job
   templates/github/                 rulesets, Dependabot config, release notes config, review gate and labeler workflows and script, labeler config, pull request template,
