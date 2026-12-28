@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Tests for scripts/validate.sh's checks against a base: LOOP.md's list of
-# answer-check defaults the plugin has had must hold the base's defaults and
-# every value the base's list held. Each case copies this checkout (its working
+# Tests for scripts/validate.sh's decision record names and its checks against a
+# base: LOOP.md's list of answer-check defaults the plugin has had must hold the
+# base's defaults and every value the base's list held. Each case copies this checkout (its working
 # tree, with uncommitted changes) into a scratch repo, commits a base there,
 # changes the head and runs the copy's validate.sh.
 # Run from anywhere: scripts/tests/run.sh
@@ -189,6 +189,30 @@ expect "  but says it was skipped" "$(has "can't read the list of defaults the p
 # 7. A base ref that isn't a commit.
 repo badref
 expect "a base ref that isn't a commit fails" "$(validate no-such-ref)" 1
+
+# 8. Decision records: a new one is named by date and title, and listed.
+repo records
+b=$(cd "$R" && git rev-parse HEAD)
+D_DIR=docs/decisions
+record() { # record <file name>: adds a record and its line in the index
+  echo "# x" >"$R/$D_DIR/$1"
+  echo "- [x]($1): x" >>"$R/$D_DIR/README.md"
+}
+record 2027-01-05-a-dated-record.md
+expect "a new record named by date and title passes" "$(validate "$b")" 0
+record 0062-a-reused-number.md
+expect "a new record that reuses a number fails" "$(validate "$b")" 1
+expect "  and the number is named" "$(has "error: $D_DIR: two records are numbered 0062; name the newer one by its date")" yes
+rm "$R/$D_DIR/0062-a-reused-number.md"
+for name in 0000-zero.md 0063-a-numbered-record.md 2027-13-05-no-such-month.md 2027-01-05.md 2027-01-05-Capitals.md; do
+  record "$name"
+  expect "a new record named $name fails" "$(validate "$b")" 1
+  expect "  and is named" "$(has "error: $D_DIR/$name: name a new decision record by its date")" yes
+  rm "$R/$D_DIR/$name"
+done
+echo "# x" >"$R/$D_DIR/2027-01-06-not-listed.md"
+expect "a record the index doesn't link fails" "$(validate "$b")" 1
+expect "  and is named" "$(has "error: $D_DIR/2027-01-06-not-listed.md: $D_DIR/README.md has no line that links it")" yes
 
 echo
 echo "$pass passed, $fail failed"
