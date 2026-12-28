@@ -20,6 +20,9 @@
 # counts for every stack. Otherwise the setup never runs. Running this script,
 # a job, step, output or local action named dead-code, or reading or setting
 # such an output (needs.<job>.outputs.dead-code, dead-code=...), doesn't count.
+# Where the repo has a target map (.github/targets.json) and a workflow runs its
+# targets' commands (matrix.target.dead-code), each target's dead-code command
+# is read from the map as if the workflow held it. That needs jq.
 #
 # Limits: it reads text, not YAML. An action from another repo, or a local
 # action that isn't committed, isn't read. A # starts a comment at a line's
@@ -209,6 +212,18 @@ EOF_NEXT
     | grep -Ev '^[[:space:]]*-?[[:space:]]*[A-Za-z0-9_.-]+:[[:space:]]*$' \
     | grep -Ev '^[[:space:]]*-?[[:space:]]*(name|description|needs|id|if|group|environment|outputs):' \
     | sed -E 's/check-dead-code//g; s/(needs|steps|jobs)\.[A-Za-z0-9_-]+//g; s/\.outputs\.[A-Za-z0-9_-]+//g')
+  # The target map's commands take the place of the expression that runs them,
+  # without their comments. One target's own script or task, such as
+  # scripts/dead-code-web.sh, counts as dead-code: the map gives each target one.
+  MAPPED=""
+  if printf '%s\n' "$FILES" | grep -Fxq .github/targets.json && printf '%s\n' "$WF" | grep -Fq 'matrix.target.dead-code'; then
+    command -v jq >/dev/null 2>&1 || { echo "check-dead-code: needs jq to read .github/targets.json" >&2; exit 2; }
+    COMMANDS=$(jq -r '.targets[] | .["dead-code"]' .github/targets.json 2>/dev/null) \
+      || { echo "check-dead-code: can't read the targets in .github/targets.json" >&2; exit 2; }
+    WF=$(printf '%s\n' "$WF" | sed 's/matrix\.target\.dead-code//g'; printf '%s\n' "$COMMANDS" \
+      | sed -E 's/(^|[[:space:]])#.*$//; s/check-dead-code//g; s/(^|[^A-Za-z0-9_-])dead-code-[A-Za-z0-9_-]+/\1dead-code/g')
+    MAPPED=", and no target's dead-code command in .github/targets.json,"
+  fi
   # A dead-code target or script, as a whole word. A package manager running
   # package.json's script (npm run dead-code, pnpm -r run dead-code, yarn
   # workspaces foreach run dead-code) counts for TypeScript and JavaScript
@@ -230,7 +245,7 @@ EOF_NEXT
   ran() { # ran <stack> <checker pattern>
     [ "$ANY" = 1 ] && return 0
     printf '%s\n' "$WF" | grep -Eq "$2" && return 0
-    echo "FAIL: no workflow in .github/workflows runs a $1 dead code check (templates/dead-code/dead-code.yml)"
+    echo "FAIL: no workflow in .github/workflows$MAPPED runs a $1 dead code check (templates/dead-code/dead-code.yml)"
     FAILED=1
   }
   if [ "$HAS_JS" = 1 ] && [ "$JS" = 0 ]; then ran "TypeScript/JavaScript" 'knip'; fi
