@@ -40,14 +40,14 @@ jobs:
   actions-pinned:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Actions pinned to a commit SHA
         run: bash scripts/engineering/check-actions-pinned.sh
 
   apple-project:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Generated project, deployment target, Xcode selected
         run: bash scripts/engineering/check-apple-project.sh
 
@@ -57,11 +57,11 @@ jobs:
   swift-modules:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Read the pinned Swift version
         id: swift
         run: echo "version=$(cat .swift-version)" >>"$GITHUB_OUTPUT"
-      - uses: swift-actions/setup-swift@7ca6abe6b3b0e8b5421b88be48feee39cbf52c6a # v2.4.0
+      - uses: swift-actions/setup-swift@364295d9c23900ce04d4e5cc708387921b4e50f9 # v3
         with:
           swift-version: ${{ steps.swift.outputs.version }}
       - name: Extension-safe modules, feature and Testing directions
@@ -70,6 +70,6 @@ jobs:
   dead-code-setup:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Every part has a dead code checker, and CI runs one
         run: bash scripts/engineering/check-dead-code.sh
