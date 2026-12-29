@@ -140,6 +140,43 @@ echo '# AGENTS' >"$own/AGENTS.md"
 expect "no engineering rules line" 1 kc
 expect "a wrong argument" 2 sh -c "cd '$own' && $KC --all"
 
+# The closing job waits for every other job, in a ci.yml the repo took over.
+CLOSING="ok: the closing job ci waits for every other job"
+closing() { # closing <what it shows> <exit> <line it prints>, with ci.yml on
+  # stdin: redirected, not piped, or its results are lost in a subshell
+  cat >"$own/.github/workflows/ci.yml"
+  expect "$1" "$2" kc
+  expect_out "and says so: $3" "$3"
+}
+taken() { # the starter's ci.yml with a lint job before ci, and ci's needs: set to $1
+  awk -v needs="$1" '
+    /^  ci:$/ { print "  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n" }
+    /^    needs: \[changes, target\]$/ { print "    needs: " needs; next }
+    { print }' "$ci"
+}
+fresh
+relock 'del(.managed[".github/workflows/ci.yml"]) | .owned += [".github/workflows/ci.yml"]'
+expect "the starter's closing job" 0 kc
+expect_out "says so" "$CLOSING"
+closing "a job ci doesn't wait for" 1 "  ci doesn't need lint, so lint could fail" < <(taken '[changes, target]')
+closing "the same job in needs:" 0 "$CLOSING" < <(taken '[changes, target, lint]')
+closing "in a CRLF checkout" 0 "$CLOSING" < <(taken '[changes, target, lint]' | awk '{ printf "%s\r\n", $0 }')
+closing "a job after ci" 1 "  ci doesn't need last," < <({ taken '[changes, target]' | sed '/^  lint:$/,/^$/d'; printf '\n  last:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n'; })
+closing "needs: one a line" 0 "$CLOSING" < <(taken "$(printf '\\n      - changes # first\\n      - "target"\\n\\n      - lint')")
+closing "one a line, not indented, with a job left out" 1 "  ci doesn't need lint," < <(taken "$(printf '\\n    - changes\\n    - target')")
+closing "needs: in brackets over several lines" 0 "$CLOSING" < <(taken "$(printf '\\n      [\\n        changes,\\n        target,\\n        lint,\\n      ]')")
+closing "needs: naming no job" 1 "  ci needs gone, which isn't another job here" < <(taken '[changes, target, lint, gone]')
+for cond in "'!cancelled()'" "success()" "always() \&\& github.event_name == 'push'"; do
+  closing "ci with if: $cond" 1 "  ci needs if: always()." < <(taken '[changes, target, lint]' | sed "s/^    if: always()\$/    if: $cond/")
+done
+closing "ci with no if:" 1 "  ci needs if: always()." < <(taken '[changes, target, lint]' | sed '/^    if: always()$/d')
+# shellcheck disable=SC2016 # the braces are for the workflow
+closing "always() as an expression" 0 "$CLOSING" < <(taken '[changes, target, lint]' | sed 's/^    if: always()$/    if: ${{ always() }}/')
+closing "a job line it can't read" 1 "  can't read this line as a job: lint: &lint" < <(taken '[changes, target, lint]' | sed 's/^  lint:$/  lint: \&lint/')
+closing "no job named ci" 1 "  it has no job named ci" < <(taken '[changes, target, lint]' | sed 's/^  ci:$/  done:/')
+rm "$own/.github/workflows/ci.yml"
+expect "a repo with no ci.yml has no closing job to check" 0 kc
+
 # A repo with its own README and AGENTS.md keeps them.
 mkdir "$WORK/kept"
 echo '# Mine' >"$WORK/kept/README.md"

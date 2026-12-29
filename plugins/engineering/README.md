@@ -45,7 +45,7 @@ engineering/
   templates/starter.json            the starter's files: which kstack manages and which the repo owns
   templates/starter/                the starter's README and AGENTS.md
   templates/engineering-checks.yml  GitHub Actions workflow that runs the repo checks
-  templates/affected-ci.yml         CI that tests only affected targets, read from the target map, with one aggregate required job
+  templates/affected-ci.yml         CI that tests only affected targets, read from the target map, ending with one closing job, `ci`, the only CI check to require
   templates/github/                 rulesets, Dependabot config, release notes config, review gate and labeler workflows and script, labeler config, pull request template,
                                     the target map (targets.json), the script that reads it (scripts/affected.sh)
                                     and the starter's own check (scripts/kstack-check.sh)

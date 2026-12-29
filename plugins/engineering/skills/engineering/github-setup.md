@@ -196,6 +196,8 @@ checks/check-github-repo.sh --repo OWNER/REPO --update-ruleset RULESET_ID --drop
 
 4. Delete the old workflow last, in a pull request.
 
+To replace several with the closing job (`any-tech.md`, CI), first move their jobs into `ci.yml` under the same names, so each old check still reports, and then pass one `--drop-check` for each old check with `--check ci`. After the write, a pull request whose branch has no `ci` job waits for it until it merges the default branch, so list the open ones first.
+
 Dropping the old check first leaves a window in which no check is required. Deleting its workflow while the check is still required holds every pull request, since the check never reports; the audit warns about such a check.
 
 The tag ruleset, on a repo an organization owns:

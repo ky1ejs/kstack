@@ -11,9 +11,11 @@
 #     format. This file names no target, so adding one changes no workflow.
 #   - Require the `ci` job in the default branch's ruleset in place of the
 #     target jobs. A target job that didn't run counts as passing; `ci` fails
-#     when one failed. Also require any check that runs outside this workflow,
-#     such as the API breaking-change check, or a pull request can merge
-#     before it finishes.
+#     when one failed.
+#   - Put every other job a pull request runs, such as a repo check, in this
+#     file and in ci's `needs:`, so the ruleset never changes for a new job.
+#     kstack-check.sh fails on a job ci doesn't wait for. A check that must be
+#     its own workflow, because it needs other triggers, is required beside ci.
 #
 # If the build tool already knows the dependency graph (Nx, Turborepo, Bazel),
 # use its affected command in place of the map.

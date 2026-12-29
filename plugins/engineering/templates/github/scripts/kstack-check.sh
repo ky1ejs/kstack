@@ -27,6 +27,9 @@
 #     endings don't count: Dependabot moves the pins
 #   - every file that names kstack on a Source: line is in one of the lists
 #   - the target map covers every file, and the labels match it (affected.sh)
+#   - in workflows/ci.yml, the closing job `ci` runs with if: always() and its
+#     needs: names every other job. `ci` is the one CI check the ruleset
+#     requires, so a job it doesn't wait for could fail and still merge
 #   - the repo has its own README once it has a target
 #   - AGENTS.md points at the engineering rules
 #   - decision records are named docs/decisions/YYYY-MM-DD-title.md
@@ -142,6 +145,53 @@ if [ -x .github/scripts/affected.sh ]; then
   fi
 else
   failed ".github/scripts/affected.sh isn't there to run"
+fi
+
+# The closing job, `ci`, waits for every other job of its workflow. Reads block
+# style YAML: jobs: with one key a line, and needs: as a name or a list. What it
+# can't read fails.
+CI=.github/workflows/ci.yml
+if [ -f "$CI" ]; then
+  if out=$(tr -d '\r' <"$CI" | awk '
+    function indent(l) { match(l, /^ */); return RLENGTH }
+    function bare(l) { gsub(/["\047]/, "", l); return l }
+    /^[ \t]*(#.*)?$/ { next }
+    { sub(/[ \t]+#.*$/, "") }
+    /^[^ ]/ { injobs = ($0 ~ /^jobs:[ \t]*$/); job = ""; next }
+    !injobs { next }
+    { at = indent($0) }
+    !depth { depth = at }
+    at == depth {
+      name = bare($0); gsub(/^ +|[ \t]*:[ \t]*$/, "", name)
+      if ($0 !~ /:[ \t]*$/ || name !~ /^[A-Za-z_][A-Za-z0-9_-]*$/) { print "can\047t read this line as a job: " substr($0, depth + 1); bad = 1; job = ""; next }
+      job = name; jobs[++n] = name; isjob[name] = 1; inner = 0; key = ""
+      next
+    }
+    job != "ci" { next }
+    !inner { inner = at }
+    at == inner && $0 !~ /^ *-/ && $0 !~ /^ *\]/ {
+      key = bare($0); sub(/^ +/, "", key); sub(/[ \t]*:.*/, "", key)
+      sub(/^[^:]*:/, "")
+    }
+    key == "needs" { l = $0; sub(/^ *- +/, " ", l); gsub(/[][,]/, " ", l); needs = needs " " bare(l) }
+    key == "if" { cond = cond $0 }
+    END {
+      if (!("ci" in isjob)) { print "it has no job named ci"; exit 1 }
+      gsub(/[ \t]|\$\{\{|\}\}/, "", cond); cond = bare(cond)
+      if (cond != "always()") { print "ci needs if: always(). Skipped, it would count as passing"; bad = 1 }
+      k = split(needs, w, " ")
+      for (i = 1; i <= k; i++) {
+        waits[w[i]] = 1
+        if (!(w[i] in isjob) || w[i] == "ci") { print "ci needs " w[i] ", which isn\047t another job here"; bad = 1 }
+      }
+      for (i = 1; i <= n; i++) if (jobs[i] != "ci" && !(jobs[i] in waits)) { print "ci doesn\047t need " jobs[i] ", so " jobs[i] " could fail and the pull request still merge"; bad = 1 }
+      exit bad
+    }'); then
+    ok "the closing job ci waits for every other job"
+  else
+    failed "the closing job ci in $CI"
+    printf '%s\n' "$out" | sed 's/^/  /'
+  fi
 fi
 
 # The template's own README, once there is something else to say.

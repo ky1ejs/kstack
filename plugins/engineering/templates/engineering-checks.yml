@@ -6,6 +6,10 @@
 # pinned: a change to the rules reaches the repo only when someone copies it
 # again.
 #
+# In a repo whose workflows/ci.yml ends with the closing job `ci`, add these
+# jobs to that file and to ci's `needs:` instead of copying this one. The
+# ruleset then requires `ci` alone; a job left here must be required by name.
+#
 # Delete the jobs whose rules the repo doesn't follow, for example
 # apple-project and swift-modules in a repo with no iOS or macOS app. Nothing
 # here needs the agent loop or its harness.
