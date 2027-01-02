@@ -261,6 +261,7 @@ Use the fast author for small tasks and the strong author for large ones. On eve
 - to commit and push its branch after each working step, so a removed worktree loses little
 - that a command the hook refuses ends there: it reports the refusal and doesn't get the same result another way or ask you to run it ("Hard stops")
 - the repo's agent guidance
+- that everything it reads stays in its context and is read again on every later step: it searches for what it needs and reads line ranges, not whole files, and sends long build and test output to a file, then reads only the summary and the failing lines, never the whole log
 - the `engineering` skill, or the address the repo's agent guidance gives for its rules when the skill isn't available, with the areas the task touches: the author reads them before it writes code, and says in the PR which rule it departs from and why
 - in every brief, whatever the task looks like: that where its change adds asynchronous work (a call to another service included), stored state or outside input, it answers the list in those rules (`any-tech.md`, "Interruptions, errors and outside input") in the PR before opening it, and again for what a later commit adds. The author judges whether the list applies, from the change itself
 - its task item, its owner ID, and its part of the tracker as "Tracker conventions" sets out, with the tracker guide (`trackers/<tool>.md`, both guides for GitHub Issues with a board) for how those writes look in the tool `GOAL.md` names

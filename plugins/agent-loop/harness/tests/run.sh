@@ -5836,5 +5836,48 @@ oc_reset; out=$(cd "$WORK" && PATH="$OC/bin:$PATH" ORCA_TOKEN='a"b' "$OW" ws1 --
 if [ "$code" = 2 ] && [ ! -f "$OC/n" ]; then ok; else bad "orca-wait-changes: a token that would break curl's config is refused before any read (exit $code)" "$out"; fi
 unset AGENT_LOOP_ORCA_CURSOR
 
+# --- context-report: the parent hears when it passes the context limit ---------
+
+CT=$WORK/transcript.jsonl
+usage_line() {
+  jq -cn --argjson n "$1" --argjson side "${2:-false}" \
+    '{type:"assistant", isSidechain:$side, message:{usage:{input_tokens:0, cache_creation_input_tokens:1000, cache_read_input_tokens:($n - 1000)}}}'
+}
+report() {
+  jq -cn --arg d "${1:-$REPO}" --arg t "$CT" --arg a "${2:-}" \
+    '{hook_event_name:"PostToolUse", tool_name:"Bash", cwd:$d, session_id:"s1", transcript_path:$t} + (if $a != "" then {agent_id:$a} else {} end)' \
+    | env -u AGENT_LOOP_RUN_DIR "$HARNESS/context-report.sh" 2>&1
+}
+says() { # <description> <size k, or "" for silence> [cwd] [agent_id]
+  local out code
+  out=$(report "${3:-}" "${4:-}"); code=$?
+  if [ -z "$2" ]; then
+    if [ "$code" = 0 ] && [ -z "$out" ]; then ok; else bad "context-report: $1 (exit $code)" "$out"; fi
+  elif [ "$code" = 0 ] && printf '%s' "$out" | jq -e --arg s "is $2 tokens" '.hookSpecificOutput.additionalContext | contains($s)' >/dev/null 2>&1; then ok
+  else bad "context-report: $1 (exit $code)" "$out"; fi
+}
+
+usage_line 240000 > "$CT"
+says "under the default limit" ""
+usage_line 260000 > "$CT"
+says "a subagent is not told" "" "$REPO" agent-1
+says "no loop run" "" "$WORK/plain"
+says "past the default limit" 260k
+says "not again at the same size" ""
+usage_line 280000 > "$CT"
+says "again 25k later" 280k
+rm -f "$RUN/work/context-s1"
+{ usage_line 100000; usage_line 900000 true; echo 'not json'; } > "$CT"
+says "a sidechain entry and a broken line are ignored" ""
+cp "$RUN/GOAL.md" "$WORK/goal.bak"
+printf -- '- Parent context limit: 100k tokens [answered]\n' >> "$RUN/GOAL.md"
+usage_line 140000 > "$CT"
+says "a limit under 150k is read as 150k" ""
+usage_line 160000 > "$CT"
+says "the goal's own limit" 160k
+cp "$WORK/goal.bak" "$RUN/GOAL.md"
+rm -f "$CT" "$RUN/work/context-s1"
+says "no transcript" ""
+
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
